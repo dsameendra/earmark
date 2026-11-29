@@ -85,6 +85,32 @@
     steps.forEach(function (s) { so.observe(s); });
   } else activate(0);
 
+  // Hero loop: a real recording, light or dark to match the page, played only while on screen
+  $$("video[data-loop]").forEach(function (v) {
+    var mq = window.matchMedia("(prefers-color-scheme: dark)");
+    var forced = theme ? theme[1] : null;
+    function pick() {
+      var t = forced || (mq.matches ? "dark" : "light");
+      var base = "assets/video/" + v.getAttribute("data-loop") + "-" + t;
+      if (v.getAttribute("data-t") === t) return;
+      v.setAttribute("data-t", t);
+      v.poster = base + ".jpg";
+      v.innerHTML = '<source src="' + base + '.webm" type="video/webm"><source src="' + base + '.mp4" type="video/mp4">';
+      v.load();
+      if (v.getAttribute("data-on") === "1") v.play().catch(function () {});
+    }
+    pick();
+    if (mq.addEventListener) mq.addEventListener("change", pick);
+    if (reduce) { v.controls = true; return; }
+    if (!io) return;
+    new IntersectionObserver(function (es) {
+      es.forEach(function (e) {
+        v.setAttribute("data-on", e.isIntersecting ? "1" : "0");
+        if (e.isIntersecting) v.play().catch(function () {}); else v.pause();
+      });
+    }, { threshold: 0.35 }).observe(v);
+  });
+
   // Count up
   $$("[data-count]").forEach(function (el) {
     var to = parseInt(el.getAttribute("data-count"), 10), suffix = el.getAttribute("data-suffix") || "";

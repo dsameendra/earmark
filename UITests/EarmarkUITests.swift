@@ -800,6 +800,32 @@ final class EarmarkUITests: XCTestCase {
         }
     }
 
+    /// Website hero loop. Plays a scripted walk through the app while `scripts/record-site-loop.sh` records the window.
+    /// The script waits for the start marker (which holds the window frame), then records until the done marker appears.
+    func testSiteHeroLoopScenario() throws {
+        let marker = "/tmp/earmark-site-loop"
+        try? FileManager.default.removeItem(atPath: marker + ".start")
+        try? FileManager.default.removeItem(atPath: marker + ".done")
+        let app = launch(appearance: "light", arguments: ["-EarmarkTestSlides", "YES", "-EarmarkTestFolders", "YES"])
+        defer { app.terminate() }
+        let frame = app.windows.firstMatch.frame
+        try "\(Int(frame.minX)),\(Int(frame.minY)),\(Int(frame.width)),\(Int(frame.height))".write(toFile: marker + ".start", atomically: true, encoding: .utf8)
+        Thread.sleep(forTimeInterval: 2.5)
+        openWeeklySync(app)
+        let play = app.buttons["editor.player.play"]
+        XCTAssertTrue(play.waitForExistence(timeout: 8))
+        Thread.sleep(forTimeInterval: 1.0)
+        play.click()
+        Thread.sleep(forTimeInterval: 6.0)
+        app.buttons["Slides"].click()
+        Thread.sleep(forTimeInterval: 3.5)
+        app.buttons["Chat"].click()
+        Thread.sleep(forTimeInterval: 3.0)
+        app.buttons["Transcript"].click()
+        Thread.sleep(forTimeInterval: 2.5)
+        try "done".write(toFile: marker + ".done", atomically: true, encoding: .utf8)
+    }
+
     /// Regression: switching Notes, Chat, Files and Transcript with the slide stage on screen (stacked and two-column) must not hang.
     func testSwitchingTabsWithSlidesDoesNotHang() throws {
         for width in [960, 1440] {

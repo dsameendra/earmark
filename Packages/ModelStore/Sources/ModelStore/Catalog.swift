@@ -116,7 +116,7 @@ public enum BuiltInCatalog {
             license: LicenseInfo(spdx: "NOASSERTION", isNonCommercial: true, attribution: "SinhaSpeech/whisper-small-sinhala-run12-best"),
             minTier: .tier8, isExperimental: true,
             notes:
-                "Upstream is PyTorch and needs CoreML conversion (see spikes/sinhala). "
+                "Upstream is PyTorch and needs CoreML conversion (see archive/spikes/sinhala). "
                 + "Import the converted folder. Licence unverified; treated as non-commercial.",
             capabilities: ModelCapabilities(live: false, file: false)
         ),

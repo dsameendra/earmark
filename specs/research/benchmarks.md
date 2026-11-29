@@ -5,7 +5,7 @@ All numbers are measured unless a line says EXTRAPOLATION. Raw per-run values ar
 
 ## 1. Methodology
 
-- Harness. `spikes/asr/Sources/asr-poc` got two new sub-commands for this work (`bench`, `benchapple`; the original `whisper`/`apple` commands are unchanged). `bench <audio> <model> <runs> [lang]` times model load and each full-file `WhisperKit.transcribe` call (word timestamps off, language forced to `en` unless stated, default decode options incl. temperature fallback) and reads `proc_pid_rusage` peak physical footprint. `benchapple` builds a fresh `SpeechTranscriber` + `SpeechAnalyzer` per run (asset already installed, no permission prompt needed) and times `analyzeSequence` + finalize. Diarization uses the existing `diar-poc` (`diarize fluid|speakerkit`, `stream <kind>`) wrapped in `/usr/bin/time -l`. Sinhala uses a copy of `spikes/sinhala/deferred_timing.py` with load time and 3 timed passes (scratchpad `sin_bench.py`, venv with `mlx-audio` and `torch`/`transformers`, both created outside the repo).
+- Harness. `archive/spikes/asr/Sources/asr-poc` got two new sub-commands for this work (`bench`, `benchapple`; the original `whisper`/`apple` commands are unchanged). `bench <audio> <model> <runs> [lang]` times model load and each full-file `WhisperKit.transcribe` call (word timestamps off, language forced to `en` unless stated, default decode options incl. temperature fallback) and reads `proc_pid_rusage` peak physical footprint. `benchapple` builds a fresh `SpeechTranscriber` + `SpeechAnalyzer` per run (asset already installed, no permission prompt needed) and times `analyzeSequence` + finalize. Diarization uses the existing `diar-poc` (`diarize fluid|speakerkit`, `stream <kind>`) wrapped in `/usr/bin/time -l`. Sinhala uses a copy of `archive/spikes/sinhala/deferred_timing.py` with load time and 3 timed passes (scratchpad `sin_bench.py`, venv with `mlx-audio` and `torch`/`transformers`, both created outside the repo).
 - Builds: Swift **release** (`swift build -c release`) for both PoCs. The earlier spike binaries were debug builds, so do not compare against any debug-build timing.
 - Real-time factor (RTF) = wall seconds / audio seconds; "x realtime" = 1/RTF. Wall time is end-to-end for the call, not model-only.
 - Runs: 3 or more per cell. Each WhisperKit process does a load then 2 or 3 transcribes; separate processes are used for load-time and cross-process repeatability. Spread is quoted as min-max.
@@ -81,7 +81,7 @@ There is a fixed overhead of about 0.6 s for turbo (30 s padded encoder pass) an
 | WhisperKit small | 197 to 222 MB | same |
 | Apple SpeechAnalyzer | 5 to 8 MB in our process | out-of-process |
 
-## 4. Sinhala ASR (spikes/sinhala, Python; not shippable as is)
+## 4. Sinhala ASR (archive/spikes/sinhala, Python; not shippable as is)
 
 Model files local; 40 clips, 237.7 s, greedy, `max_tokens = 64 + 30*dur`. One warm-up clip discarded, then 3 full passes.
 
@@ -90,7 +90,7 @@ Model files local; 40 clips, 237.7 s, greedy, `max_tokens = 64 + 30*dur`. One wa
 | Qwen3-ASR-0.6B-Sinhala 8-bit, Python mlx-audio 0.32.4 (MLX 0.32.4) | 2.4 s | 27.6, 30.7, 28.2 | 0.116, 0.129, 0.119 | **0.119** | **8.4** (7.8-8.6) | 0.65-0.73 s / 0.91-1.04 s | 2.28 GB (RSS 970 MB) |
 | SinhaSpeech whisper-small-sinhala-run12-best, PyTorch MPS fp16 | 12.6 s | 24.5, 21.0, 21.1 | 0.103, 0.088, 0.089 | **0.089** | **11.3** (9.7-11.3) | 0.51-0.58 s / 0.63-0.76 s | 2.27 GB (RSS 1.8 GB) |
 
-Notes: clips are short (4.5 to 9.2 s), so a fixed per-clip overhead is included; long-form chunked throughput was not measured. Qwen is slightly below the 10x file-transcription target on this machine with this Python path; the Whisper-small fine-tune is just above. Accuracy is the other axis (see `sinhala-asr.md`; Qwen CER 6.2% on SLR30 in that spike). Both numbers are a Python reference only: shipping needs Swift (mlx-audio-swift is what the Qwen card was validated with) or a CoreML conversion (`spikes/sinhala/convert_finetune_coreml.md`), and ~2.3 GB peak is large for the 8 GB tier.
+Notes: clips are short (4.5 to 9.2 s), so a fixed per-clip overhead is included; long-form chunked throughput was not measured. Qwen is slightly below the 10x file-transcription target on this machine with this Python path; the Whisper-small fine-tune is just above. Accuracy is the other axis (see `sinhala-asr.md`; Qwen CER 6.2% on SLR30 in that spike). Both numbers are a Python reference only: shipping needs Swift (mlx-audio-swift is what the Qwen card was validated with) or a CoreML conversion (`archive/spikes/sinhala/convert_finetune_coreml.md`), and ~2.3 GB peak is large for the 8 GB tier.
 
 ## 5. Diarization
 
@@ -178,7 +178,7 @@ The "one heavy model resident" policy remains valid and cheap to implement, but 
 - No true cold-cache loads (needs sudo purge); no real mic/live pipeline; no Apple SpeechAnalyzer live latency; no WER scoring in this task (speed only; word counts quoted are a sanity check, not accuracy).
 - ANE-side memory of CoreML models is not captured (section 1).
 - No M1-class hardware was available; section 6 numbers are estimates.
-- Translation models (MADLAD/NLLB/MLX LLM) were not benchmarked: they need large downloads (multi-GB, over the budget) and a Python/GGUF toolchain; see `spikes/translation/scripts` and `translation.md`.
+- Translation models (MADLAD/NLLB/MLX LLM) were not benchmarked: they need large downloads (multi-GB, over the budget) and a Python/GGUF toolchain; see `archive/spikes/translation/scripts` and `translation.md`.
 - Sinhala runs are the Python reference implementation on 4.5 to 9.2 s clips only.
 
 ## 11. Recommendation

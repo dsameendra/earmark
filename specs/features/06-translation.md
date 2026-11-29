@@ -44,4 +44,4 @@ Mixed-language segments; very long segments; empty or ignored segments (skipped)
 Translation never blocks the main actor; NLLB 600M footprint on tier8 requires unloading ASR first (one heavy model resident).
 
 ## Unverified pending user run
-Headless `TranslationSession` triggering downloads (untested; every language reported installed on the dev Mac); offline behaviour with Wi-Fi off; Sinhala model spot-checks (no Sinhala test sentences with references; scripts in `spikes/translation/scripts/`); NLLB/MADLAD runtime in Swift (MLX/CoreML conversion not done).
+Headless `TranslationSession` triggering downloads (untested; every language reported installed on the dev Mac); offline behaviour with Wi-Fi off; Sinhala model spot-checks (no Sinhala test sentences with references; scripts in `archive/spikes/translation/scripts/`); NLLB/MADLAD runtime in Swift (MLX/CoreML conversion not done).

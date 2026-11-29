@@ -36,7 +36,7 @@ public actor GenerativeTranslationEngine: TranslationEngine, PairSupportChecking
     }
 
     /// Directions that passed the frozen 30-sentence FLORES screen for each checkpoint (see
-    /// `specs/research/1.1.0-generative-evidence.json`). English to Japanese and Chinese failed every model but Hy-MT2 7B's
+    /// `specs/research/1.1.0/generative-evidence.json`). English to Japanese and Chinese failed every model but Hy-MT2 7B's
     /// Japanese direction, and no other direction was screened, so nothing else is offered.
     public nonisolated static func screenedDirections(for profile: GenerativeProfile) -> Set<LanguagePair> {
         var pairs: Set<LanguagePair> = []

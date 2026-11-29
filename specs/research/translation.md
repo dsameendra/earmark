@@ -18,7 +18,7 @@ Source: `Translation.framework/Modules/Translation.swiftmodule/arm64e-apple-maco
 - Errors: `unsupportedLanguagePairing`, `unsupportedSourceLanguage/TargetLanguage`, `notInstalled` (26.0+), `unableToIdentifyLanguage`, `nothingToTranslate`, `alreadyCancelled`, `internalError`.
 
 ### 1.2 Supported languages on this machine [V]
-Probe: `spikes/translation/LanguageProbe.swift`, output in `spikes/translation/supported-languages-output.txt`.
+Probe: `archive/spikes/translation/LanguageProbe.swift`, output in `archive/spikes/translation/supported-languages-output.txt`.
 `supportedLanguages` returned 47 identifiers: ar-AE ar-SA da de de-AT de-CH en (+ en-AU/CA/GB/IE/IN/NZ/SG/ZA) es es-CL es-MX es-US fi fr fr-BE fr-CA fr-CH he hi id it it-CH ja ko ms nb nl nl-BE pl pt pt-PT ru sv th tr uk vi zh zh-HK zh-TW.
 - **Sinhala (`si`) is NOT supported.** `contains si: false`; `status(from: si, to: en)` and `status(from: en, to: si)` both return `unsupported`. Confirmed.
 - Every listed language reported `installed` for ->en on this machine (including the pairs we did not download ourselves). Caveat: this is state of this particular macOS 27.2.1 install; on a user's clean macOS 26 machine many pairs will be `supported` (downloadable), not `installed`. Do not assume preinstalled models. [E]
@@ -27,7 +27,7 @@ Probe: `spikes/translation/LanguageProbe.swift`, output in `spikes/translation/s
 - Non-English pairs work directly: ja->ko, de->fr, hi->en, en->ja all `installed`, and a headless de->fr session returned "Bonjour" for "Guten Morgen" [V]. No English pivot needed for Apple pairs.
 
 ### 1.3 Headless use, download flow, batching
-Probe: `spikes/translation/SessionProbe.swift`. Ran as an unsandboxed CLI: `status es->en: installed`, `isReady: true`, `canRequestDownloads: false`; a 3-request batch via `translations(from:)` returned correct English ("Good morning everyone." / "The meeting starts in five minutes." / "Can we review the budget?"). [V] (quality spot-check only, not timed).
+Probe: `archive/spikes/translation/SessionProbe.swift`. Ran as an unsandboxed CLI: `status es->en: installed`, `isReady: true`, `canRequestDownloads: false`; a 3-request batch via `translations(from:)` returned correct English ("Good morning everyone." / "The meeting starts in five minutes." / "Can we review the budget?"). [V] (quality spot-check only, not timed).
 
 Recommended flow for the app:
 1. At language selection, call `LanguageAvailability().status(from:to:)`.
@@ -70,7 +70,7 @@ Primary: openai/whisper discussion #2363 (maintainer statements).
 - Whisper output is English only; no English -> other direction, and no Sinhala output.
 - Whisper does list Sinhala as a source language, but low-resource accuracy is weak [E, not measured here].
 - Compared with "transcribe then translate": Whisper translate loses the source transcript, gives no timestamps alignment to source text, and mixes errors. For the app, prefer transcribe (turbo) then translate text (Apple or local model); offer Whisper translate-to-English only as an optional "quick English" mode using a large model. [E]
-- Script/steps: `spikes/translation/scripts/whisper_translate_probe.md` [U].
+- Script/steps: `archive/spikes/translation/scripts/whisper_translate_probe.md` [U].
 
 ## 4. TRANSLATION ROUTING TABLE
 
@@ -109,7 +109,7 @@ Gemma terms (read at https://gemma.ai/resources/terms/, reached by a 301 from ai
 ## 6. Runtime feasibility notes (CoreML / MLX Swift / other)
 - No NLLB or MADLAD checkpoint exists in MLX or Core ML format on HF (search today). mlx-examples/t5 covers T5/FLAN-T5 only. Porting M2M100/NLLB (enc-dec with sinusoidal positions, 256k vocab) or MADLAD (T5 with relative bias) to MLX Swift is a custom engineering task, not a drop-in. [E]
 - Practical in-app options: (a) **Candle (Rust) is the only documented runtime for the jbochi MADLAD GGUFs** (`cargo run --example quantized-t5`, per the model card [V]); the card does not say llama.cpp can load them. I could not verify llama.cpp T5 support (docs fetch inconclusive), and GGUFs made for candle may use different tensor naming, so treat llama.cpp loading as unproven [U]. For Swift this means Rust FFI (candle) or converting MADLAD yourself (HF -> llama.cpp GGUF, or CT2 `ct2-transformers-converter`; a community CT2 int8_float16 conversion of the 7B-bt model exists [V]); (b) CTranslate2 (C++, CPU, int8) for NLLB or MADLAD; adds a C++ dependency, no GPU; for a 600M model CPU speed is likely acceptable but deferred [U]; (c) MLX LLM via mlx-swift-lm for TranslateGemma/Gemma/Qwen; the cleanest Swift integration. [E]
-- Scripts for the quality/speed spot checks (all [U], none run): `spikes/translation/scripts/{nllb_ct2_probe.py,madlad_gguf_probe.sh,mlx_llm_probe.py}`. Each prints translations for three Sinhala/English test sentences; `nllb_ct2_probe.py` has a `bench` flag for timing, to be used on an idle machine.
+- Scripts for the quality/speed spot checks (all [U], none run): `archive/spikes/translation/scripts/{nllb_ct2_probe.py,madlad_gguf_probe.sh,mlx_llm_probe.py}`. Each prints translations for three Sinhala/English test sentences; `nllb_ct2_probe.py` has a `bench` flag for timing, to be used on an idle machine.
 
 ## Sources
 - MacOSX27.2.sdk Translation.swiftinterface (local), accessed 2026-11-21.

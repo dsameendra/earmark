@@ -3,7 +3,7 @@ import Foundation
 /// The 24 duotone symbols of the M8 `Icons` board plus the listening ear (T33).
 ///
 /// Each case maps to a custom symbol (`assetName`, authored on the SF Symbols 7 template with nine weights and three
-/// scales, ink layer plus one Ember accent layer, see `Tools/generate-symbols.swift`) and to a stock SF Symbol
+/// scales, ink layer plus one Ember accent layer, see `scripts/generate-symbols.swift`) and to a stock SF Symbol
 /// (`systemImageName`) used when the custom asset cannot be resolved. Generic chrome glyphs (chevrons, xmark,
 /// checkmark, ellipsis, plus, minus) are deliberately not covered and stay stock.
 public enum DSSymbol: String, CaseIterable, Sendable, Hashable, Identifiable {

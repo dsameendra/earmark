@@ -1,6 +1,6 @@
 import Foundation
 
-/// Swift port of `spikes/sinhala/sinmetrics.py` (same normaliser as the research numbers, so results are comparable):
+/// Swift port of `archive/spikes/sinhala/sinmetrics.py` (same normaliser as the research numbers, so results are comparable):
 /// NFC, strip ZWJ/ZWNJ, lower-case, punctuation and symbols to spaces, whitespace collapsed; CER ignores spaces.
 enum SinhalaMetrics {
     static func normalise(_ text: String, stripZeroWidth: Bool = true) -> String {

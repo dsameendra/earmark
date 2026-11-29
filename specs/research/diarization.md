@@ -1,7 +1,7 @@
 # Diarization spike: FluidAudio vs SpeakerKit
 
 Phase 0 research. Access date for all sources: 2026-11-21. Machine: M3 Pro, 18 GB, macOS 27.2.1, Xcode 27.2, Swift 6.4.2, SDK 27.2.
-PoC: `spikes/diarization/` (SwiftPM, `swift build` passes with zero warnings in Swift 6 language mode). Raw outputs: `spikes/diarization/results/`.
+PoC: `archive/spikes/diarization/` (SwiftPM, `swift build` passes with zero warnings in Swift 6 language mode). Raw outputs: `archive/spikes/diarization/results/`.
 No speed numbers were collected (shared CPU/GPU/ANE); only DER, memory, size and behaviour.
 
 ## 1. Candidates and sources
@@ -29,7 +29,7 @@ No speed numbers were collected (shared CPU/GPU/ANE); only DER, memory, size and
 
 ## 3. Accuracy (DER)
 
-Method. Independent scorer: `pyannote.metrics` 4.2.0 in a private venv, run with `python -I` (`spikes/diarization/scripts/score_der.py`). Same reference RTTMs and UEMs for both engines. Never compare these against vendor-published DERs; FluidAudio's own docs say their scorer skips overlap and is not comparable to pyannote's.
+Method. Independent scorer: `pyannote.metrics` 4.2.0 in a private venv, run with `python -I` (`archive/spikes/diarization/scripts/score_der.py`). Same reference RTTMs and UEMs for both engines. Never compare these against vendor-published DERs; FluidAudio's own docs say their scorer skips overlap and is not comparable to pyannote's.
 
 Data. AMI meetings ES2004a, ES2004b, IS1009a from the AMI test split. Audio: HF dataset `FluidInference/ami-corpus-mirror` (card license cc-by-4.0, updated 2026-07-06), file `sdm/<id>.Mix-Headset.wav`. **This is the headset mix (close-talk, easy condition), not a distant microphone**, despite the folder name `sdm`. Reference: `BUTSpeechFIT/AMI-diarization-setup` (Apache-2.0) `only_words/rttms/test` + `uems/test`. AMI is CC-BY-4.0 (https://groups.inf.ed.ac.uk/ami/corpus/license.shtml, not re-read this session; verify before redistributing anything). Data stays in the gitignored `.model-cache/datasets/ami`. Only 3 meetings, 4 speakers each; treat as a smoke test, not a benchmark.
 
@@ -48,7 +48,7 @@ Reading. Statistically indistinguishable on this sample (same Community-1-family
 
 ## 4. Voice-profile (cross-session) matching
 
-Test (`scripts/voice_match.py`): diarize ES2004a and ES2004b (same 4 participants, same series), map each hypothesis speaker to the reference person by maximum overlap, then compare centroid cosine distances between meetings.
+Test (`archive/spikes/diarization/scripts/voice_match.py`): diarize ES2004a and ES2004b (same 4 participants, same series), map each hypothesis speaker to the reference person by maximum overlap, then compare centroid cosine distances between meetings.
 
 | | same-person pairs | different-person pairs |
 |---|---|---|
@@ -110,7 +110,7 @@ Proposal, implemented as `diar-poc dualtrack`:
 
 Smoke test status: the `dualtrack` command ran end-to-end (VAD model downloaded into the `.model-cache` redirect; 4 remote speakers found) using two unrelated AMI headset mixes as stand-in "mic" and "remote" tracks. That only proves wiring, **not accuracy**. Real mic+system capture needs the Phase 1 capture PoC (ScreenCaptureKit/CoreAudio tap, mic permission, screen-recording or audio-capture permission): **UNVERIFIED pending user run** with real captured stereo files:
 ```
-cd spikes/diarization && swift build -c release
+cd archive/spikes/diarization && swift build -c release
 .build/release/diar-poc dualtrack mic.wav system.wav --out results --cache ../../.model-cache --engine fluid
 ```
 
@@ -123,7 +123,7 @@ cd spikes/diarization && swift build -c release
 ## 10. Reproduction
 
 ```
-cd spikes/diarization && swift build
+cd archive/spikes/diarization && swift build
 P=.build/debug/diar-poc
 $P diarize fluid      <audio.wav> --out results --cache ../../.model-cache
 $P diarize speakerkit <audio.wav> --out results --cache ../../.model-cache
@@ -138,7 +138,7 @@ Sample data was fetched from the HF AMI mirror and the BUT RTTM repo into `.mode
 
 Added after the coordinator follow-up. Access date 2026-11-21. FluidAudio 0.18.4. Same three AMI headset-mix meetings, same independent scorer and protocols as section 3. Audio was fed in 100 ms chunks as fast as possible (no real-time pacing, **no timing recorded**; other agents were using the machine). Latency below is in **audio time** (seconds of audio that had been fed when a label appeared), not wall clock.
 
-Harness: `diar-poc stream <kind> <audio>` (`FluidStreamEngine`), `scripts/run_stream_matrix.sh` (serial matrix with `/usr/bin/time -l`), `scripts/stream_eval.py`, `diar-poc stream-dual` + `scripts/dual_eval.py`. Raw logs and per-update JSON: `spikes/diarization/results/stream/`, `.../results/dual/`. Kinds: `lseend-ami`, `lseend-dihard3`, `sortformer-fastV2`, `sortformer-balancedV2`, `legacy`.
+Harness: `diar-poc stream <kind> <audio>` (`FluidStreamEngine`), `archive/spikes/diarization/scripts/run_stream_matrix.sh` (serial matrix with `/usr/bin/time -l`), `archive/spikes/diarization/scripts/stream_eval.py`, `diar-poc stream-dual` + `archive/spikes/diarization/scripts/dual_eval.py`. Raw logs and per-update JSON: `archive/spikes/diarization/results/stream/`, `.../results/dual/`. Kinds: `lseend-ami`, `lseend-dihard3`, `sortformer-fastV2`, `sortformer-balancedV2`, `legacy`.
 
 ### 11.1 Accuracy vs offline, stability, latency, memory
 
@@ -171,7 +171,7 @@ Latency to label (audio time).
 | Sortformer v2 fast / balanced | tentative at p50 0.4 s, p90 0.8 to 0.9 s after speech start | p50 0.9 s, p90 1.1 s after segment end |
 | Legacy | none (chunk-batched) | up to the chunk length (p90 7.3 s, max 9.0 s with 10 s chunks) |
 
-All three end-to-end/streaming engines processed faster than real time in a debug build while the machine was shared, but **no timings were recorded**. Serial timing script: run `scripts/run_stream_matrix.sh` on an idle machine and prepend `time` per command (comment in the script).
+All three end-to-end/streaming engines processed faster than real time in a debug build while the machine was shared, but **no timings were recorded**. Serial timing script: run `archive/spikes/diarization/scripts/run_stream_matrix.sh` on an idle machine and prepend `time` per command (comment in the script).
 
 Memory (`/usr/bin/time -l`, debug build, whole-file audio array is resident which is 20 to 150 MB of it, so deltas between engines are only indicative).
 

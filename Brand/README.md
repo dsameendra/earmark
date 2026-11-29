@@ -1,6 +1,6 @@
 # Earmark brand assets (T32)
 
-Source of truth for the listening-ear mark. Geometry is copied from `specs/design/m8-mockups/static/Main.html`
+Source of truth for the listening-ear mark. Geometry is copied from `specs/design/m8/mockups/static/Main.html`
 (100-unit tile grid). Do not redraw by eye; change the numbers here and re-render.
 
 | File | What |

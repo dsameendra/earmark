@@ -19,6 +19,8 @@ class Page(HTMLParser):
         self.problems: list[str] = []
         self.has_title = False
         self.has_description = False
+        self.headings: list[int] = []
+        self.external: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         a = {k: v or "" for k, v in attrs}
@@ -26,6 +28,16 @@ class Page(HTMLParser):
             self.ids.add(a["id"])
         if tag == "title":
             self.has_title = True
+        if len(tag) == 2 and tag[0] == "h" and tag[1] in "123456":
+            self.headings.append(int(tag[1]))
+        # Anything the page loads must come from the site itself (the privacy claim covers the website too).
+        loads = (tag == "script" and a.get("src")) or (tag in ("img", "source", "video", "audio", "iframe") and (a.get("src") or a.get("srcset"))) or (
+            tag == "link" and a.get("rel", "") in ("stylesheet", "preload", "icon", "apple-touch-icon", "prefetch") and a.get("href"))
+        if loads:
+            for value in (a.get("src") or a.get("srcset") or a.get("href") or "").split(","):
+                value = value.strip().split(" ")[0]
+                if value.startswith(("http://", "https://", "//")):
+                    self.external.append(value)
         if tag == "meta" and a.get("name") == "description" and a.get("content"):
             self.has_description = True
         if tag == "img":
@@ -62,6 +74,13 @@ def main() -> int:
             problems.append(f"{page_path.name}: missing <title>")
         if not page.has_description:
             problems.append(f"{page_path.name}: missing meta description")
+        problems += [f"{page_path.name}: loads {url} from another site" for url in page.external]
+        if page.headings.count(1) != 1:
+            problems.append(f"{page_path.name}: expected one <h1>, found {page.headings.count(1)}")
+        for before, after in zip(page.headings, page.headings[1:]):
+            if after > before + 1:
+                problems.append(f"{page_path.name}: heading level jumps from h{before} to h{after}")
+                break
         for kind, ref in page.refs:
             if ref.startswith("#"):
                 if ref[1:] and ref[1:] not in page.ids:
@@ -73,6 +92,20 @@ def main() -> int:
             target = (root / path.lstrip("/")) if path.startswith("/") else (page_path.parent / path)
             if not target.resolve().exists():
                 problems.append(f"{page_path.name}: {kind} {ref} does not exist")
+    budgets = {"assets/site.css": 45_000, "assets/site.js": 15_000}
+    for name, limit in budgets.items():
+        file = root / name
+        if file.exists() and file.stat().st_size > limit:
+            problems.append(f"{name} is {file.stat().st_size} bytes, over the {limit} byte budget")
+    for page_path in pages:
+        if page_path.stat().st_size > 70_000:
+            problems.append(f"{page_path.name} is {page_path.stat().st_size} bytes, over the 70000 byte budget")
+    for video in sorted((root / "assets").glob("**/*.mp4")) + sorted((root / "assets").glob("**/*.webm")):
+        if video.stat().st_size > 2_500_000:
+            problems.append(f"{video.relative_to(root)} is {video.stat().st_size} bytes, over the 2.5 MB budget")
+    css = root / "assets/site.css"
+    if css.exists() and "prefers-reduced-motion" not in css.read_text(encoding="utf-8"):
+        problems.append("assets/site.css has no prefers-reduced-motion rule")
     for name in ("robots.txt", "sitemap.xml", ".nojekyll"):
         if not (root / name).exists():
             problems.append(f"missing {name}")

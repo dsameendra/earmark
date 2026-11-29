@@ -31,7 +31,9 @@
     --nav-bg: rgba(18, 17, 15, .82);
   }
 }
+:root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] {
+    color-scheme: dark;
     --paper: #12110f; --paper-2: #181613; --sheet: #1b1a17; --ink: #f3eee5; --muted: #b3ac9f; --line: rgba(243, 238, 229, .14);
     --ember: #f28a57; --ember-text: #f28a57; --on-ember: #12110f; --ember-soft: rgba(242, 138, 87, .13);
     --green: #6fcf97; --red: #ff6b5e; --teal: #6cc3bd;

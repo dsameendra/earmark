@@ -2,11 +2,31 @@
   "use strict";
   var doc = document.documentElement;
   var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  var theme = /[?&]theme=(light|dark)/.exec(location.search);
-  if (theme) {
-    doc.setAttribute("data-theme", theme[1]);
-    // A forced theme (preview links, screenshots) also picks the matching screenshots.
-    document.querySelectorAll("picture source[media]").forEach(function (src) { if (theme[1] === "light") src.remove(); else src.media = "all"; });
+  var stored = null;
+  try { stored = localStorage.getItem("earmark-theme"); } catch (e) {}
+  var forced = /[?&]theme=(light|dark)/.exec(location.search);
+  var dark = window.matchMedia("(prefers-color-scheme: dark)");
+  var sources = Array.prototype.slice.call(document.querySelectorAll("picture source[media]"));
+  sources.forEach(function (s) { s.setAttribute("data-m", s.media); });
+  function effective() { return doc.getAttribute("data-theme") || (dark.matches ? "dark" : "light"); }
+  function apply(t) {
+    doc.setAttribute("data-theme", t);
+    // Screenshots follow the chosen theme, not only the system one.
+    sources.forEach(function (s) { s.media = t === "dark" ? "all" : "not all"; });
+    var b = document.getElementById("theme-toggle");
+    if (b) { b.setAttribute("data-mode", t); b.setAttribute("aria-label", t === "dark" ? "Switch to light mode" : "Switch to dark mode"); }
+  }
+  var start = forced ? forced[1] : (stored === "light" || stored === "dark" ? stored : null);
+  if (start) apply(start);
+  var toggle = document.getElementById("theme-toggle");
+  if (toggle) {
+    if (!start) toggle.setAttribute("data-mode", effective());
+    if (!start) toggle.setAttribute("aria-label", effective() === "dark" ? "Switch to light mode" : "Switch to dark mode");
+    toggle.addEventListener("click", function () {
+      var next = effective() === "dark" ? "light" : "dark";
+      apply(next);
+      try { localStorage.setItem("earmark-theme", next); } catch (e) {}
+    });
   }
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };

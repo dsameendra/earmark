@@ -4,7 +4,7 @@ Read this first in every session. It records decisions the owner has made and le
 
 ## Product guardrails (non-negotiable)
 - 100% local macOS 26+ app, Apple silicon. No cloud ASR or translation, no telemetry, no analytics. The network is used only for model downloads the user starts and for Sparkle update checks the user opts into (HTTPS only).
-- Swift 6 strict concurrency, warnings as errors. Apple HIG and Liquid Glass; design rules A1-A8 at the top of `specs/tasks.md`; DesignSystem tokens only (no literal colours or fixed fonts in features); at most three glass layers per screen.
+- Swift 6 strict concurrency, warnings as errors. Apple HIG and Liquid Glass; design rules A1-A8 at the top of `specs/product/tasks.md`; DesignSystem tokens only (no literal colours or fixed fonts in features); at most three glass layers per screen.
 - Contracts live in `AppCore` and are frozen. Changes go through a numbered change request in `specs/changes/SCR-NNN-*.md` (next free number).
 - Every interactive control gets an `accessibilityIdentifier`. Reduce Motion, Reduce Transparency and Increase Contrast must keep working.
 
@@ -48,4 +48,4 @@ Read this first in every session. It records decisions the owner has made and le
 - UI tests can stop with "Timed out while enabling automation mode": macOS is showing "XCTest is trying to Enable UI Automation" and needs Touch ID or the password. Approve it and rerun.
 
 ## Where things are
-`specs/` product, architecture, ADRs, change requests, design (`specs/design/m8-*`) and QA records (`specs/qa/README.md`). `scripts/` build, check and release tooling. `docs/` is the GitHub Pages site (deployed from `main`). `Brand/` app icon and brand assets.
+`specs/` product, architecture, ADRs, change requests, design, research, release plans and QA records (map in `specs/README.md`). `archive/` retired spikes (not built). `scripts/` build, check and release tooling. `docs/` is the GitHub Pages site (deployed from `main`). `Brand/` app icon and brand assets.

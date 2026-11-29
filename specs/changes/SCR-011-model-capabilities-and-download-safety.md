@@ -1,6 +1,6 @@
 # SCR-011: Model capabilities, one recommender, and download safety
 
-Status: Implements wave 1 of `specs/qa/triage-C-2026-11-22.md` (sections 3, 5 and 6 items 2 and 3). Additive: no existing
+Status: Implements wave 1 of `specs/qa/archive/triage-C-2026-11-22.md` (sections 3, 5 and 6 items 2 and 3). Additive: no existing
 persisted data or public call changes meaning.
 
 ## AppCore additions

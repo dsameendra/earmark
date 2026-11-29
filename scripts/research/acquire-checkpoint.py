@@ -11,7 +11,7 @@ import urllib.request
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--inventory', type=Path, default=Path('specs/research/1.1.0-checkpoints.json'))
+    parser.add_argument('--inventory', type=Path, default=Path('specs/research/1.1.0/checkpoints.json'))
     parser.add_argument('--repo', required=True)
     parser.add_argument('--destination', type=Path, required=True)
     parser.add_argument('--include', action='append', required=True)

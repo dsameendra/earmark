@@ -1,7 +1,7 @@
 import Foundation
 
 /// Frame-based diarization error rate (10 ms frames), mirroring `pyannote.metrics` DER as used by the diarization spike
-/// (`spikes/diarization/scripts/score_der.py`). Speaker mapping is the exact optimum over injective maps.
+/// (`archive/spikes/diarization/scripts/score_der.py`). Speaker mapping is the exact optimum over injective maps.
 ///
 /// Protocol A: collar 0, overlap scored (strict). Protocol B: collar 0.25 s (0.125 s either side of every reference
 /// boundary), reference-overlap frames skipped (lenient, literature style).

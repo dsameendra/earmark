@@ -5,7 +5,7 @@ import re
 import xml.etree.ElementTree as ET
 
 root = Path(__file__).resolve().parent.parent
-board = (root / 'specs/design/m8-mockups/static/Main.html').read_text()
+board = (root / 'specs/design/m8/mockups/static/Main.html').read_text()
 board_flap = re.search(r'd="(M72 0V24[^"]+)"', board).group(1)
 ns = {'svg': 'http://www.w3.org/2000/svg'}
 for appearance in ['curl', 'curl-dark']:

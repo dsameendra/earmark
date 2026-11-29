@@ -1,7 +1,7 @@
 # Spike: audio capture, meeting detection, recording (Phase 0)
 
 Status: research + compile-checked PoCs. Date 2026-11-21. Machine: M3 Pro, macOS 27.2.1, Xcode 27.2, SDK MacOSX27.2, Swift 6.4.2.
-PoC: `spikes/capture/` (SwiftPM, builds clean: `cd spikes/capture && swift build`). Run steps in section 9.
+PoC: `archive/spikes/capture/` (SwiftPM, builds clean: `cd archive/spikes/capture && swift build`). Run steps in section 9.
 
 Evidence legend: **[HDR]** read from installed SDK 27.2 headers (primary source, accessed 2026-11-21) / **[RAN]** executed here, no permissions needed / **[DOC]** web source / **[UNVERIFIED]** needs user run (permission-gated) or recalled knowledge not confirmed here.
 Note: developer.apple.com doc pages are JS-rendered and WebFetch returned only titles, so Apple doc claims are anchored to SDK headers instead of doc URLs.
@@ -83,7 +83,7 @@ zoom.us.app: id `us.zoom.xos`, v7.1.9, `LSMinimumSystemVersion` 11.0, notarized 
 - `SPM .macOS(.v26)` is not available in tools-version 6.0 manifests; used `.macOS("26.0")`.
 
 ## 9. Manual run steps (UNVERIFIED pending user run)
-Build: `cd spikes/capture && swift build`; binary `.build/debug/capture-spike`. Run from Terminal (TCC attributes to Terminal).
+Build: `cd archive/spikes/capture && swift build`; binary `.build/debug/capture-spike`. Run from Terminal (TCC attributes to Terminal).
 1. No-permission: `capture-spike devices`, `capture-spike detect` (already run by me).
 2. Mic: `capture-spike mic 8` -> grant Microphone to Terminal; speak; expect `rms` > 0.01. Try `capture-spike mic 20 <uid>` and unplug/plug AirPods or change Sound input mid-run: expect "[mic] AVAudioEngineConfigurationChange -> restarting" and samples to continue. `EARMARK_VPIO=1 capture-spike mic 8` to compare.
 3. Detection: start `capture-spike watch 300`, then join a Zoom test meeting (zoom.us/test); expect Zoom audio processes with in/out flags flipping. Record the observed bundle IDs of Zoom's audio processes (confirm `us.zoom.xos` vs helpers) and what happens on mute, leave, and on the Zoom audio-test dialog.

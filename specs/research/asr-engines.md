@@ -7,7 +7,7 @@ No timings were taken (shared CPU/GPU/ANE). Apple's docs pages are JS-rendered a
 ## 1. Apple SpeechAnalyzer / SpeechTranscriber / DictationTranscriber
 
 ### Locales (the key finding)
-[RAN] `spikes/asr` `asr-poc locales` on this machine (macOS 27.2.1):
+[RAN] `archive/spikes/asr` `asr-poc locales` on this machine (macOS 27.2.1):
 - SpeechTranscriber.supportedLocales (45): bn_IN, de_AT/CH/DE, en_AU/CA/GB/IE/IN/NZ/SG/US/ZA, es_CL/ES/MX/US, fr_BE/CA/CH/FR, gu_IN, hi_IN, it_CH/IT, ja_JP, kn_IN, ko_KR, ks_IN, mai_IN, ml_IN, mr_IN, **mul_IN**, ne_IN, or_IN, pa_IN, pt_BR/PT, ta_IN, te_IN, ur_IN, yue_CN, zh_CN/HK/TW.
 - DictationTranscriber.supportedLocales (54): adds ar_SA, ca_ES, cs_CZ, da_DK, el_GR, fi_FI, he_IL, hr_HR, hu_HU, id_ID, ms_MY, nb_NO, nl_BE/NL, pl_PL, ro_RO, ru_RU, sk_SK, sv_SE, th_TH, tr_TR, uk_UA, vi_VN (mostly legacy-dictation set; no bn/ta/te etc.).
 - **Sinhala: NOT supported by either.** `supportedLocale(equivalentTo:)` returned nil for `si-LK` and `si` on both. ta_IN and hi_IN are supported by SpeechTranscriber (not Dictation for ta).
@@ -49,7 +49,7 @@ No timings were taken (shared CPU/GPU/ANE). Apple's docs pages are JS-rendered a
 - Role: fast English/European file transcription; strong candidate as fast batch engine vs Whisper. Not tried (kept downloads small).
 
 ## 4. Benchmark plan (orchestrator runs serially)
-`spikes/asr/.build/release/asr-poc`:
+`archive/spikes/asr/.build/release/asr-poc`:
 1. `asr-poc apple <file> <locale>` and `asr-poc whisper <file> <variant> [lang]` on the same 60 s and 10 min clips (en, plus Tamil/Hindi from FLEURS); record wall time (`/usr/bin/time -l` for RSS), first-volatile latency (add timestamp printing if wanted), WER vs reference.
 2. Variants: whisper small_216MB, large-v3-v20240930_626MB, large-v3-v20240930_turbo_632MB, distil-large-v3_turbo_600MB; Parakeet v3 via FluidAudio CLI.
 3. Sinhala: FLEURS si_lk 100 utterances through whisper large-v3 variants (language `si`) for WER; Apple has no Sinhala.

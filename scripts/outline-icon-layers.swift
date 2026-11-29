@@ -4,7 +4,7 @@
 import CoreGraphics
 import Foundation
 
-// Geometry from specs/design/m8-mockups/static/Main.html (100-unit tile grid).
+// Geometry from specs/design/m8/mockups/static/Main.html (100-unit tile grid).
 let earScale = 1.15, earTX = 12.0, earTY = 16.0   // group transform translate(12 16) scale(1.15)
 let earStroke = 4.8, arcStroke = 4.2
 

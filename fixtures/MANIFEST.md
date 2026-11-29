@@ -42,7 +42,7 @@ Rebuild instructions are in README.md. "Derived" = made by us from the primary s
 
 FLEURS has no Sinhala (verified, see specs/research/sinhala-asr.md) and Common Voice Sinhala is a handful of clips, so no new
 download was made: the T25 measurements reuse the sets the Sinhala spike built under `.model-cache/sinhala-eval/` (resolved by
-walking up from the test file, so it works from worktrees). Rebuild with `spikes/sinhala/prep_slr30_eval.py` and `prep_speak_eval.py`.
+walking up from the test file, so it works from worktrees). Rebuild with `archive/spikes/sinhala/prep_slr30_eval.py` and `prep_speak_eval.py`.
 
 | ID | Path | Content | Licence | Use |
 |---|---|---|---|---|

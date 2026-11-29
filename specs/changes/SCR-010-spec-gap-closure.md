@@ -1,6 +1,6 @@
 # SCR-010: Spec-gap closure (manual ignore flag, copy into library, per-file overrides, storage)
 
-Status: Authorized by the product owner as part of the code-review follow-up, 2026-11-22. Source: "Spec gaps" 1, 3, 4 and 5 in `specs/qa/code-review-2026-11-22.md`.
+Status: Authorized by the product owner as part of the code-review follow-up, 2026-11-22. Source: "Spec gaps" 1, 3, 4 and 5 in `specs/qa/archive/code-review-2026-11-22.md`.
 
 ## Contract and schema changes
 

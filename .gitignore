@@ -65,8 +65,8 @@ fastlane/test_output
 .build/
 DerivedData/
 *.xcodeproj/
-spikes/**/models/
-spikes/**/.venv/
+archive/spikes/**/models/
+archive/spikes/**/.venv/
 .venv/
 .model-cache/
 *.mlmodelc
@@ -96,3 +96,5 @@ Config/Local.xcconfig
 *.xcodeproj
 .DS_Store
 __pycache__/
+* 2.*
+* 2/

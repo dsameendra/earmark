@@ -27,7 +27,7 @@ import Testing
     /// full ES2004a meeting (protocol A: DER 22.2 = miss 16.2 + fa 2.9 + conf 3.1; protocol B: DER 9.8).
     @Test func reproducesSpikePyannoteNumbers() throws {
         guard let cache = LocalAssets.modelCache,
-            let hypURL = LocalAssets.repoFile("spikes/diarization/results/fluid-ES2004a.rttm")
+            let hypURL = LocalAssets.repoFile("archive/spikes/diarization/results/fluid-ES2004a.rttm")
         else { return }
         let refURL = cache.appendingPathComponent("datasets/ami/ref/ES2004a.rttm")
         guard FileManager.default.fileExists(atPath: refURL.path) else { return }

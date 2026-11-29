@@ -2,7 +2,7 @@
 # Regenerate the marketing site screenshots in docs/assets/screens/ from a directory of captures.
 #
 # Usage: scripts/sync-site-assets.sh [SOURCE_DIR]
-#   SOURCE_DIR defaults to specs/design/m8-shots/polish.
+#   SOURCE_DIR defaults to specs/design/m8/shots/polish.
 #
 # Screens: home queue editor workspace live library settings (EARMARK_SKIP_SCREENS="settings" keeps the current image of a screen). Appearances: dark light.
 # For each screen and appearance the first existing source PNG wins:
@@ -17,7 +17,7 @@
 # docs/index.html declares width/height per image; update them if a new capture has a different aspect ratio.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-SRC="${1:-specs/design/m8-shots/polish}"
+SRC="${1:-specs/design/m8/shots/polish}"
 OUT=docs/assets/screens
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT

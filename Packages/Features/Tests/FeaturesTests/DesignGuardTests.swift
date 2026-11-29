@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-/// Source guards for the M8 design rules (T31, `specs/design/m8-handoff.md` section 7):
+/// Source guards for the M8 design rules (T31, `specs/design/m8/handoff.md` section 7):
 /// 1. No glass on content: `GlassCard`/`GlassPanel` are banned in Features, and any file that applies glass
 ///    (`.glassEffect`, `.glassBackground`, `.dsGlass`, glass button styles, `GlassEffectContainer`, `DSGlassGroup`)
 ///    must carry a `// glass-layer: sidebar|toolbar|floater` marker naming which of the three budgeted layers it is.

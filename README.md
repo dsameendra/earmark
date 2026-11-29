@@ -88,7 +88,7 @@ scripts/release.sh local  # local review DMG and verification reports
 scripts/release.sh selfsigned  # self-signed, un-notarized release DMG (see packaging guide)
 ```
 
-See [packaging and release](specs/qa/release.md), [manual acceptance](specs/qa/manual.md) and the [project specifications](specs/00-product.md) for details.
+See [packaging and release](specs/qa/release.md), [manual acceptance](specs/qa/manual.md) and the [project specifications](specs/product/product.md) for details.
 
 ## Repository map
 
@@ -99,7 +99,10 @@ See [packaging and release](specs/qa/release.md), [manual acceptance](specs/qa/m
 | `NativeRuntime/` | Source and build notes for the bundled translation helper |
 | `Brand/`, `App/Earmark.icon` | App icon, menu bar glyphs and brand sources |
 | `scripts/` | Build checks, release packaging, signing, appcast and DMG tooling |
-| `specs/` | Product spec, architecture, decisions (ADRs), change requests, design and QA records |
+| `specs/` | Product spec, architecture, decisions (ADRs), change requests, design, research, release plans and QA records ([index](specs/README.md)) |
+| `docs/` | The GitHub Pages website, deployed from `main` |
+| `UITests/`, `fixtures/` | UI tests and small test fixtures |
+| `archive/` | Retired proof-of-concept spikes, kept for reference |
 
 ## Support
 

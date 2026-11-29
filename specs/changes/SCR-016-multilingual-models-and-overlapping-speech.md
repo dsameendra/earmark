@@ -2,7 +2,7 @@
 
 Status: owner approved the implementation plan. Foundation contract changes below are specified for implementation; remaining model and speaker contracts require their concrete designs here before implementation. This document does not certify runtime feasibility or model quality.
 
-Plan: [Earmark 1.1.0 implementation and release](../releases/1.1.0-plan.md).
+Plan: [Earmark 1.1.0 implementation and release](../releases/1.1.0/plan.md).
 
 ## Problems
 

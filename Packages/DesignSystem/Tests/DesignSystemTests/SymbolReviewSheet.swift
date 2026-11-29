@@ -8,7 +8,7 @@ import Testing
 ///
 ///     EARMARK_WRITE_SYMBOL_SHEET=1 swift test --filter SymbolReviewSheet
 ///
-/// Output: `specs/design/m8-symbol-review.png` (stock vs custom, Regular and Semibold, 17 pt sidebar and 15 pt toolbar,
+/// Output: `specs/design/m8/symbol-review.png` (stock vs custom, Regular and Semibold, 17 pt sidebar and 15 pt toolbar,
 /// each next to system text of the same size and weight) and a metrics table on stdout (and in
 /// `EARMARK_SYMBOL_METRICS_PATH` when set).
 @Suite("SymbolReviewSheet") struct SymbolReviewSheet {
@@ -88,7 +88,7 @@ import Testing
             }
         }
         gc.flushGraphics()
-        let out = repoRoot().appendingPathComponent("specs/design/m8-symbol-review.png")
+        let out = repoRoot().appendingPathComponent("specs/design/m8/symbol-review.png")
         let png = try #require(rep.representation(using: .png, properties: [:]))
         try png.write(to: out)
 

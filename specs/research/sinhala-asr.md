@@ -1,8 +1,8 @@
 # Sinhala ASR quality spike (Phase 0)
 
 Author: Phase 0 research agent. Date: 2026-11-21 (all "accessed" dates are this date).
-Machine: Apple M3 Pro, 18 GB, macOS 27.2.1, Xcode 27.2. **No timing benchmarks were run** (shared machine); speed scripts are deferred (`spikes/sinhala/deferred_timing.py`).
-Scripts and numbers: `spikes/sinhala/` (`results_summary.json` holds scored numbers; no transcripts or audio are committed or stored in the repo).
+Machine: Apple M3 Pro, 18 GB, macOS 27.2.1, Xcode 27.2. **No timing benchmarks were run** (shared machine); speed scripts are deferred (`archive/spikes/sinhala/deferred_timing.py`).
+Scripts and numbers: `archive/spikes/sinhala/` (`results_summary.json` holds scored numbers; no transcripts or audio are committed or stored in the repo).
 
 ## TL;DR
 
@@ -48,7 +48,7 @@ Third-party measurement used as context: Purinda's blog series (https://purinda.
 ## 3. Measurements
 
 ### Method (honest summary)
-- Same scorer for all models (`spikes/sinhala/sinmetrics.py`): Unicode NFC, strip U+200D/U+200C (also reported with them kept), lowercase, drop punctuation/symbols (Unicode categories P*/S*), collapse whitespace. **CER (spaces removed) is the headline**; WER is inflated by inconsistent word spacing in references (observed in the SinhaSpeech and Nerdstorm cards) and is shown for completeness.
+- Same scorer for all models (`archive/spikes/sinhala/sinmetrics.py`): Unicode NFC, strip U+200D/U+200C (also reported with them kept), lowercase, drop punctuation/symbols (Unicode categories P*/S*), collapse whitespace. **CER (spaces removed) is the headline**; WER is inflated by inconsistent word spacing in references (observed in the SinhaSpeech and Nerdstorm cards) and is shown for completeness.
 - "raw" = all output kept. "cut" = repetition loops truncated where they begin (mimics a loop guard). Decoding: greedy, `max_new_tokens`/`max_tokens` = 64 + 30 s of audio (Whisper capped at 440). Whisper forced to `language=sinhala, task=transcribe`; Qwen given no language (as in the author's test). Whisper models ran on CPU fp32, Qwen via Python `mlx-audio` 0.6.7 on MLX; transformers 5.24, torch 2.15, Python 3.14 venvs in the scratchpad.
 - **Set A, clean read speech:** OpenSLR 30 (CC BY-SA 4.0), 40 utterances across 12 speakers, random after excluding any text present in SLR52 (`prep_slr30_eval.py` streamed the tarball and stopped early). Total audio about 3 min. n=40.
 - **Set B, conversation + code-mixed:** `SPEAK-ASR/youtube-sinhala-asr`, restricted to the **5 channels the Qwen model's author held out of training** (Carnage, Newsfirst Sri Lanka, Arogya, Anoma's Kitchen, Hera's Diary), 2-20 s clips, 30 code-mixed + 30 Sinhala-only (random, seed 0), pulled across all three SPEAK splits. n=60. Internal evaluation only.
@@ -80,7 +80,7 @@ Verified facts (2026-11-21):
 - WhisperKit (argmaxinc, MIT) latest release v1.1.1 (2026-10-08). `Models.swift` maps "sinhala"/"sinhalese" to code `si`, so language forcing works.
 - `argmaxinc/whisperkit-coreml` (MIT, sha 0f63a780, 2026-08-19) hosts stock tiny/base/small/medium/large-v2/v3/v3-turbo variants (including 216 MB small, 547-954 MB quantised large variants). **No Sinhala fine-tune in CoreML exists** (HF searches for "sinhala coreml" and "whisperkit sinhala" returned nothing).
 - whisperkittools (MIT, last commit 2026-02-19; no GitHub releases): `whisperkit-generate-model --model-version <hf repo/dir> --output-dir out`. The README does not discuss fine-tunes or LoRA. `setup.py` pins `torch==2.5.0`, `transformers==4.53`, `numpy<2.4.0`; README example uses Python 3.11; Xcode required.
-- **Not executed here**: torch 2.5.0 has no wheels for the Python 3.14/3.15 on this machine, and installing 3.11 is outside the allowed write paths. Steps and risks are in `spikes/sinhala/convert_finetune_coreml.md`.
+- **Not executed here**: torch 2.5.0 has no wheels for the Python 3.14/3.15 on this machine, and installing 3.11 is outside the allowed write paths. Steps and risks are in `archive/spikes/sinhala/convert_finetune_coreml.md`.
 
 Risks: converting a fine-tune is untested territory for this toolchain (tokenizer/added tokens, generation-config forcing, quantisation drift); LoRA adapters need a PEFT merge first; the resulting CoreML model must be re-scored against the PyTorch numbers above before adoption; Whisper's tokenizer is not Sinhala-optimised (observed: stock turbo loops to the token cap), so long outputs may be slow and loop-prone; Whisper-family models have no built-in code-switching handling and 30 s window constraints.
 
@@ -103,7 +103,7 @@ Alternative runtime path: MLX in-process (Qwen3-ASR). The author reports ~256 ms
 2. **Fallback / second candidate (do not default yet): `SinhaSpeech/whisper-small-sinhala-run12-best`** converted to CoreML for WhisperKit. 5.5% CER on read speech (n=40) is as good as Qwen; conversation performance is unknown (contaminated measurement). Promote only if the user's own recordings show it matches or beats Qwen, because it keeps a single runtime (WhisperKit) and avoids the share-alike licence question.
 3. **Do not use stock Whisper (any size) for Sinhala.** Route Sinhala away from it; Whisper stays for English and other supported languages.
 4. Gate "Sinhala" in the UI as lower-accuracy than English; expect roughly one wrong character in five on informal speech.
-5. Before the phase ends, re-run `spikes/sinhala` on the user's recordings (below) and on an idle machine for speed.
+5. Before the phase ends, re-run `archive/spikes/sinhala` on the user's recordings (below) and on an idle machine for speed.
 
 ## Routing-table rows
 

@@ -1,6 +1,6 @@
 # Manual QA: visual, permission and hardware gates
 
-Status (2026-11-22): **pending execution**. M8 implementation and M7 preparation tooling are present. All 18 package suites and the four final mock UI tests passed; see [completion validation](completion-2026-11-22.md). A running development app or a passing mock test does not establish the real behaviours below. Record the tested commit, app build/configuration, signing identity, macOS/hardware, relevant model versions, result and evidence for each check; mark unavailable environments as blocked rather than passed.
+Status (2026-11-22): **pending execution**. M8 implementation and M7 preparation tooling are present. All 18 package suites and the four final mock UI tests passed; see [completion validation](archive/completion-2026-11-22.md). A running development app or a passing mock test does not establish the real behaviours below. Record the tested commit, app build/configuration, signing identity, macOS/hardware, relevant model versions, result and evidence for each check; mark unavailable environments as blocked rather than passed.
 
 Use the real-service Debug app for capture/insertion checks. The `DebugUI` configuration and `-UseMocks` launch argument are for deterministic screen tests only. They must not be used as real capture evidence. Keep test recordings/transcripts separate from valuable data, especially for explicit deletion and crash-recovery checks.
 
@@ -13,7 +13,7 @@ Use the real-service Debug app for capture/insertion checks. The `DebugUI` confi
 
 ## M8 design and accessibility acceptance (T35–T40)
 
-Compare to `specs/design/m8-mockups/png/` and `static/`, using the final-v1 handoff values. Placeholder titles, durations and sample copy need not match actual data.
+Compare to `specs/design/m8/mockups/png/` and `static/`, using the final-v1 handoff values. Placeholder titles, durations and sample copy need not match actual data.
 
 - Capture Home, Queue, Library, Editor, Meetings, Live, Settings, Export and all five onboarding steps at **1440 × 900**, light and dark. Also cover empty, loading, error, Recently Deleted, translation and permission states. Confirm solid content surfaces, Ember primary action, recording red, clear sidebar selection and icon legibility.
 - Resize to **960 × 600** and wide/full-screen. Verify scrollable sidebar/settings, four/two Home action columns, dropped Library columns, readable centred transcript, docked video resizing and a usable player. Below 1100 points verify the inspector toggle, dismissal/reopening and inspector actions that open speaker/bookmark editors. Verify Settings sections hidden by toolbar overflow remain reachable.

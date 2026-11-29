@@ -3,7 +3,7 @@ import Testing
 
 @testable import DesignSystem
 
-/// Size-aware stock fallback (T34 follow-up d, `specs/design/m8-symbol-review.md` recommendation).
+/// Size-aware stock fallback (T34 follow-up d, `specs/design/m8/symbol-review.md` recommendation).
 @Suite("DSIcon size rule") struct IconSizeRuleTests {
     @Test func heavyFiveAreStockAtToolbarAndMenuSizes() {
         let heavy: [DSSymbol] = [.liveCaptions, .recentlyDeleted, .settings, .video, .download]

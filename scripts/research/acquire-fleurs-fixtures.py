@@ -11,7 +11,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--destination', type=Path, default=Path.home() / 'Library/Caches/Earmark110Fixtures/fleurs')
     args = parser.parse_args()
-    inventory = Path(__file__).resolve().parents[2] / 'specs/research/1.1.0-fleurs-fixtures.json'
+    inventory = Path(__file__).resolve().parents[2] / 'specs/research/1.1.0/fleurs-fixtures.json'
     rows = json.loads(inventory.read_text())
     destination = args.destination.expanduser().resolve()
     destination.mkdir(parents=True, exist_ok=True)

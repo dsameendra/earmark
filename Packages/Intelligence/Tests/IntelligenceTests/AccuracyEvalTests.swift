@@ -16,7 +16,7 @@ private var modelIsAvailable: Bool { false }
 ///
 ///     EARMARK_EVAL_INTELLIGENCE=1 swift test --no-parallel --filter AccuracyEval
 ///
-/// Release gate (specs/releases/workspace-plan.md section 5): planted dates, numbers and owners recalled at least 90%, and no
+/// Release gate (specs/releases/1.2.0/plan.md section 5): planted dates, numbers and owners recalled at least 90%, and no
 /// invented answer to an unanswerable question.
 @Suite("Accuracy evaluation (real model)", .serialized, .enabled(if: ProcessInfo.processInfo.environment["EARMARK_EVAL_INTELLIGENCE"] == "1" && modelIsAvailable))
 struct AccuracyEvalTests {

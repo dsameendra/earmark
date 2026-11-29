@@ -1,6 +1,6 @@
 # SCR-009: Contract changes from the 2026-11-22 code review fixes
 
-Status: Implemented with the review fixes (B5, B6, B10, B11, spec gaps 6 to 8). Source: `specs/qa/code-review-2026-11-22.md`.
+Status: Implemented with the review fixes (B5, B6, B10, B11, spec gaps 6 to 8). Source: `specs/qa/archive/code-review-2026-11-22.md`.
 
 Contract-visible changes (all additive or internal-protocol):
 

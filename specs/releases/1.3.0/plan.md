@@ -4,7 +4,7 @@ Status: proposed, not started. Owner approval of this plan is required before im
 Branch (when approved): `feature/1.3.0-multitalker-asr`.
 Baseline: `main` after the 1.2.2 release (`v1.2.2`, `Earmark-1.2.2.dmg`).
 Release identity: Earmark 1.3.0, tag `v1.3.0`, `Earmark-1.3.0.dmg`, checksum and appcast per the rules in `CLAUDE.md`.
-Related: [1.1.0 plan](1.1.0-plan.md) row ASR-09, [SCR-016](../changes/SCR-016-multilingual-models-and-overlapping-speech.md), [QA log](../qa/1.1.0-progress.md).
+Related: [1.1.0 plan](../1.1.0/plan.md) row ASR-09, [SCR-016](../../changes/SCR-016-multilingual-models-and-overlapping-speech.md), [QA log](../../qa/archive/1.1.0-progress.md).
 
 ## Goal
 
@@ -15,7 +15,7 @@ Model: `nvidia/multitalker-parakeet-streaming-0.6b-v1` (English, streaming, cach
 ## Why it was not in 1.1.0 (evidence to build on)
 
 - Upstream transcribe.cpp 0.4.x cannot run the model as designed: `src/arch/parakeet/model.cpp` states that `diarize=ON` is unsupported on the streaming API and decodes a single speaker. The Earmark worker refuses that combination and reports `canStreamWithSpeakers=false`.
-- On two frozen two-voice mixtures, Q4 and F16 recovered one speaker and scored 53.85% to 59.62% cpWER against a floor of 25% (`specs/research/1.1.0-speech-worker-evidence.json`, `1.1.0-fleurs-overlap-evidence.json`).
+- On two frozen two-voice mixtures, Q4 and F16 recovered one speaker and scored 53.85% to 59.62% cpWER against a floor of 25% (`specs/research/1.1.0/speech-worker-evidence.json`, `fleurs-overlap-evidence.json`).
 - The model card's weights (`.nemo`, 2.49 GB) and two converted forms exist: GGUF (`handy-computer/...-gguf`) and MLX (`animaslabs/...-mlx`). Neither has been shown to apply the speaker kernels.
 - Contracts are already in place from SCR-016: `ModelCapabilities.overlapRecognitionSpeakers`, native one-based speaker ids in worker snapshots, retained overlapping intervals. Missing: per-speaker partial identity in `AppCore`, and the app-side pairing with Sortformer.
 
@@ -47,7 +47,7 @@ If G0 fails for all options, 1.3.0 ships without Multitalker, records the eviden
 
 The 1.1.0 diagnostic was two synthetic clips, which is too small to certify. Build a proper benchmark:
 
-- Licensed natural data: AMI/ICSI-style meeting excerpts or LibriCSS if licences allow; otherwise FLEURS/LibriSpeech synthetic mixtures at controlled overlap ratios (0, 10, 20, 40 percent) and 2, 3 and 4 speakers. Record dataset revisions and hashes in `specs/research/1.3.0-overlap-fixtures.json`. Generated audio stays outside Git.
+- Licensed natural data: AMI/ICSI-style meeting excerpts or LibriCSS if licences allow; otherwise FLEURS/LibriSpeech synthetic mixtures at controlled overlap ratios (0, 10, 20, 40 percent) and 2, 3 and 4 speakers. Record dataset revisions and hashes in specs/research/1.3.0/overlap-fixtures.json (to be created). Generated audio stays outside Git.
 - Metrics: cpWER, speaker-attributed token timing error, count accuracy, partial-to-final stability, latency to first partial per speaker.
 - Compare against the baseline of "Parakeet plus Sortformer labelling" so the product claim is a measured improvement, not a feature for its own sake.
 
@@ -80,7 +80,7 @@ Implementation: a `MultitalkerEngine` (id `multitalker.parakeet`) wrapping the c
 - UI tests: Live overlap fixture, editor overlap editing, Models browser entry and licence consent, including a packaged-app model install through the UI (a 1.1.0 gap that this release closes for the new entry).
 - Real-hardware matrix: 8 GB and 16 GB at minimum, with peak memory and real-time factor recorded; sustained 30-minute live session with two speakers, microphone and system-audio sources (also closes the 1.1.0 capture smoke-test gap).
 - Packaged smoke tests on the signed candidate; real Sparkle update 1.2.2 to 1.3.0 over local HTTPS with a temporary trusted certificate, then clean up.
-- Docs: `CHANGELOG.md`, `specs/releases/1.3.0-notes.md`, website changelog entry (what is new, no limits section), Models section and fresh screenshots (light and dark) including an overlap Live capture, README bullet.
+- Docs: `CHANGELOG.md`, specs/releases/1.3.0/notes.md (written at release), website changelog entry (what is new, no limits section), Models section and fresh screenshots (light and dark) including an overlap Live capture, README bullet.
 - Release per `CLAUDE.md`: bump `MARKETING_VERSION` 1.3.0 and `CURRENT_PROJECT_VERSION` 11, self-signed release script, appcast keeps older items, `verify-published-release.py v1.3.0`. Publishing and tag push need owner confirmation.
 
 ## Risks and mitigations

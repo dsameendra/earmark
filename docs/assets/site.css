@@ -335,4 +335,3 @@ footer a:hover { color: var(--ink); text-decoration: underline; }
 .cap-step, .cap-stage, .cap-panel, .ch-copy, .mock, .wallbox, .facts, .card { min-width: 0; }
 @media (max-width: 600px) { .code { flex-wrap: wrap; } .code code { white-space: normal; word-break: break-all; } .copy { margin-left: 0; } }
 .log-wrap, .prose { margin-left: calc((100% - min(1180px, 100% - 2.5rem)) / 2); margin-right: auto; }
-video { display: block; width: 100%; height: auto; background: var(--sheet); }

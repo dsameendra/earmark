@@ -1,6 +1,6 @@
 # Website redesign plan (Earmark, 1.3 cycle)
 
-Status: proposed, needs owner approval. Scope: `docs/` (GitHub Pages) and the scripts that build and check it. No app code changes.
+Status: approved by the owner on 2026-11-29 (tone kept, Newsreader kept, privacy and 404 pages added, GitHub Pages URL kept). Animation delivered as live HTML/CSS scenes over real screenshots; a screen-recorded loop of the real app was attempted and dropped because a clean UI-test build needs a full package fetch (see README). Scope: `docs/` (GitHub Pages) and the scripts that build and check it. No app code changes.
 
 ## 1. What the reference does, and what we take from it
 

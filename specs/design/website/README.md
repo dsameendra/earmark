@@ -13,8 +13,7 @@ Static site on GitHub Pages: `index.html` (the story), `changelog.html`, `privac
 1. Version in four places in `index.html`: the nav badge (`1.2.2`), the hero note, the download card title, and the `aria-label` on the badge.
 2. Add the release to `changelog.html` (and its jump list).
 3. Refresh screenshots with `scripts/sync-site-assets.sh` when the UI changed.
-4. Re-record the hero loop with `scripts/record-site-loop.sh` only if the UI changed noticeably.
-5. `python3 scripts/check-site.py docs`.
+4. `python3 scripts/check-site.py docs`.
 
 ## Preview
 `cd docs && python3 -m http.server 8765`, then open `http://localhost:8765/`.

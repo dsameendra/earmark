@@ -193,6 +193,23 @@ public struct SQLiteAttachmentRepository: AttachmentRepository {
         }
     }
 
+    /// The stored paths of every attachment a permanent delete of `ids` takes with it: theirs (removed ones included) and any
+    /// whose transcript is already gone. Read this before purging, then delete the files.
+    public func relativePaths(purging ids: [TranscriptID]) async throws -> [String] {
+        try await wrapAsync {
+            try await writer.read { db in
+                var paths = try String.fetchAll(
+                    db, sql: "SELECT relativePath FROM attachment WHERE transcriptID NOT IN (SELECT id FROM transcript)")
+                for chunk in chunks(ids.map(\.key)) {
+                    paths += try String.fetchAll(
+                        db, sql: "SELECT relativePath FROM attachment WHERE transcriptID IN (\(placeholders(chunk.count)))",
+                        arguments: StatementArguments(Array(chunk)))
+                }
+                return paths
+            }
+        }
+    }
+
     public func softDelete(_ id: AttachmentID) async throws {
         try await softDeleteRow(writer, table: "attachment", key: id.key)
     }

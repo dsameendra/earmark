@@ -88,7 +88,8 @@ public final class LibraryModel {
 
     private var purger: MediaPurger {
         MediaPurger(
-            transcripts: services.transcripts, media: services.media, meetings: services.meetings, roots: services.mediaRoots)
+            transcripts: services.transcripts, media: services.media, meetings: services.meetings, roots: services.mediaRoots,
+            attachments: services.workspace.attachmentPurge)
     }
 
     // MARK: Query

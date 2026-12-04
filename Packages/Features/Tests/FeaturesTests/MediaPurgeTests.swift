@@ -108,4 +108,19 @@ private func exists(_ root: URL, _ relative: String) -> Bool { FileManager.defau
         #expect(!exists(root, "Old/mix.m4a"))
         #expect(exists(root, "New/mix.m4a"))
     }
+
+    @Test func attachedFilesGoWithThePurgeButNotTheirNeighbours() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for folder in ["draft/gone", "draft/kept", "solo/only"] {
+            try FileManager.default.createDirectory(at: root.appending(path: folder), withIntermediateDirectories: true)
+            try Data("x".utf8).write(to: root.appending(path: "\(folder)/f.pdf"))
+        }
+        let purge = AttachmentPurge(root: { root }, paths: { _ in ["draft/gone/f.pdf", "solo/only", "../escape/x", "solo"] })
+        await purge.removeFiles(purging: [TranscriptID()])
+        #expect(!FileManager.default.fileExists(atPath: root.appending(path: "draft/gone").path))
+        #expect(FileManager.default.fileExists(atPath: root.appending(path: "draft/kept/f.pdf").path))
+        #expect(!FileManager.default.fileExists(atPath: root.appending(path: "solo").path))
+        #expect(FileManager.default.fileExists(atPath: root.path))
+    }
 }

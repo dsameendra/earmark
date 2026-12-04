@@ -22,7 +22,7 @@ struct NotesView: View {
             ZStack(alignment: .topLeading) {
                 MarkdownTextEditor(
                     text: Binding(get: { notes.markdown }, set: { notes.markdown = $0 }), commands: commands,
-                    onSeek: { workspace.seek($0) }, isEditable: !notes.isSummarizing)
+                    onSeek: { workspace.seek($0) }, isEditable: notes.isLoaded && !notes.isSummarizing)
                     .opacity(notes.isSummarizing ? 0.45 : 1)
                 if notes.markdown.isEmpty && notes.isLoaded && !notes.isSummarizing { placeholder }
                 if notes.isSummarizing { SummaryProgressCard(notes: notes).transition(.opacity.combined(with: .scale(scale: 0.98))) }
@@ -90,6 +90,16 @@ struct NotesView: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("notes.summaryNotice")
+        }
+        if let message = notes.errorMessage {
+            notice(symbol: "exclamationmark.triangle", tint: DSColor.danger.opacity(0.12)) {
+                Text(message)
+                Spacer(minLength: DSSpacing.sm)
+                Button("Dismiss", systemImage: "xmark") { notes.dismissError() }.labelStyle(.iconOnly).buttonStyle(.dsHoverIcon)
+                    .accessibilityIdentifier("notes.error.dismiss")
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("notes.error")
         }
         if !notes.skippedParts.isEmpty {
             notice(symbol: "exclamationmark.triangle", tint: DSColor.warning.opacity(0.14)) {

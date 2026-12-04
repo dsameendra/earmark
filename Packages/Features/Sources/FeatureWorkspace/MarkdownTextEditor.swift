@@ -113,6 +113,8 @@ struct MarkdownTextEditor: NSViewRepresentable {
         if view.string != text, !context.coordinator.isEditing {
             let selection = view.selectedRange()
             view.string = text
+            // The undo steps refer to ranges of the old text (a summary or restore replaced it).
+            context.coordinator.undoManager.removeAllActions()
             view.setSelectedRange(NSRange(location: min(selection.location, (text as NSString).length), length: 0))
             MarkdownStyler.apply(to: view)
         }
@@ -123,10 +125,14 @@ struct MarkdownTextEditor: NSViewRepresentable {
         var parent: MarkdownTextEditor
         weak var textView: NSTextView?
         var isEditing = false
+        /// The page's own undo stack, so it can be cleared without touching anything else's.
+        let undoManager = UndoManager()
         /// The lines the caret covered, and the text length, at the last restyle: a caret move inside the same lines needs none.
         private var styled: (lines: NSRange, length: Int)?
 
         init(_ parent: MarkdownTextEditor) { self.parent = parent }
+
+        func undoManager(for view: NSTextView) -> UndoManager? { undoManager }
 
         func textDidChange(_ notification: Notification) {
             guard let view = notification.object as? NSTextView else { return }

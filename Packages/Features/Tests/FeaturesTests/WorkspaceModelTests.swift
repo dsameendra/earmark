@@ -41,6 +41,49 @@ struct NotesModelTests {
         #expect(!workspace.notes.showsSummaryNotice)
     }
 
+    @Test func aPageThatWasOnlyReadIsNotWrittenBack() async throws {
+        let (services, workspace) = await make()
+        await workspace.notes.load()
+        try await services.workspace.notes.save(TranscriptNotes(transcriptID: id, markdown: "written elsewhere"))
+        await workspace.notes.flush()
+        #expect(try await services.workspace.notes.notes(for: id)?.markdown == "written elsewhere")
+        await workspace.notes.reloadIfClean()
+        #expect(workspace.notes.markdown == "written elsewhere")
+    }
+
+    @Test func quittingWritesEditsStillWaitingForAutosave() async throws {
+        let (services, _) = await make()
+        let pending = PendingWrites()
+        let notes = NotesModel(transcriptID: id, services: services, pending: pending)
+        await notes.load()
+        #expect(pending.isEmpty)
+        notes.markdown = "typed just before quitting"
+        #expect(!pending.isEmpty)
+        await pending.flushAll()
+        #expect(try await services.workspace.notes.notes(for: id)?.markdown == "typed just before quitting")
+        #expect(pending.isEmpty)
+    }
+
+    @Test func notesThatCannotBeReadAreNeverOverwritten() async throws {
+        actor Unreadable: NotesRepository {
+            var saves = 0
+            func notes(for transcript: TranscriptID) async throws -> TranscriptNotes? { throw AppError.other("disk") }
+            func save(_ notes: TranscriptNotes) async throws { saves += 1 }
+            func versions(for transcript: TranscriptID) async throws -> [NotesVersion] { [] }
+            func save(_ version: NotesVersion) async throws {}
+            func moveWorkspace(from: TranscriptID, to: TranscriptID) async throws {}
+        }
+        var (services, _) = await make()
+        let repo = Unreadable()
+        services.workspace.notes = repo
+        let notes = NotesModel(transcriptID: id, services: services, pending: PendingWrites())
+        await notes.load()
+        notes.markdown = "x"
+        await notes.flush()
+        #expect(!notes.isLoaded && notes.errorMessage != nil)
+        #expect(await repo.saves == 0)
+    }
+
     @Test func summariseReplacesThePageKeepsAVersionAndCanBeUndone() async throws {
         let (services, workspace) = await make(segments: [segment("We agreed to ship Friday")])
         await workspace.start()

@@ -84,6 +84,8 @@ public final class WorkspaceModel {
                 if case .attachmentsChanged(let id) = event, id == transcriptID {
                     await files.load()
                     await refreshDeck()
+                } else if case .notesChanged(let id) = event, id == transcriptID {
+                    await notes.reloadIfClean()
                 }
             }
         }

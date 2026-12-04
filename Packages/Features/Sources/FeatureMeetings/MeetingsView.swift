@@ -29,12 +29,12 @@ public struct MeetingsView: View {
         VStack(spacing: 0) {
             PermissionGateBanner(model: model.permissionGate, feature: "Meeting capture", identifier: "meetings.permissions")
                 .padding(.bottom, model.permissionGate.isBlocked ? DSSpacing.md : 0)
-            inline
+            VStack(spacing: 0) { inline }
+                .dsAnimation(.settle, value: model.bannerDetections.map(\.id))
+                .dsAnimation(.glide, value: model.pendingRecording != nil)
+                .dsAnimation(.glide, value: model.currentMeeting != nil)
             content
         }
-        .dsAnimation(.settle, value: model.bannerDetections.map(\.id))
-        .dsAnimation(.glide, value: model.pendingRecording != nil)
-        .dsAnimation(.glide, value: model.currentMeeting != nil)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(DSSpacing.lg)
         .dsSolidSurface(.sheet, radius: DSRadius.panel)

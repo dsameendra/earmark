@@ -127,7 +127,7 @@ public struct HomeView: View {
             .dsSolidSurface(.sheet, radius: DSRadius.card)
             .contentShape(RoundedRectangle(cornerRadius: DSRadius.card))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.dsCard(radius: DSRadius.card))
         .accessibilityIdentifier(id)
     }
 
@@ -136,7 +136,7 @@ public struct HomeView: View {
             HStack {
                 Text("Recent").font(DSTypography.title2).accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button("Library", action: actions.openLibrary).buttonStyle(.plain).foregroundStyle(DSColor.accentText)
+                Button("Library", action: actions.openLibrary).buttonStyle(.dsLink)
                     .accessibilityIdentifier("home.library")
             }
             if model.isLoadingRecent {
@@ -155,7 +155,7 @@ public struct HomeView: View {
                         } label: {
                             RecentTranscriptCard(transcript: transcript)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.dsCard(radius: DSRadius.card))
                         .accessibilityIdentifier("home.recent.\(transcript.id)")
                         .dsTransition(.settle)
                     }
@@ -173,7 +173,7 @@ public struct HomeView: View {
                 Text("Working on").font(DSTypography.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
                 if model.summary.isActive {
-                    Button("Queue", action: actions.openQueue).buttonStyle(.plain).foregroundStyle(DSColor.accentText)
+                    Button("Queue", action: actions.openQueue).buttonStyle(.dsLink)
                 }
             }
             if model.activeJobs.isEmpty {

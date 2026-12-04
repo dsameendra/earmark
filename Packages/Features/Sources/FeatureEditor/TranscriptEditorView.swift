@@ -149,42 +149,45 @@ private struct EditorContent: View {
     private var editorSurface: some View {
         VStack(spacing: 0) {
             if find.isVisible { FindBarView(model: model, find: find, fieldFocused: $findFocused).dsTransition(.glide) }
-            if let message = model.languageError {
-                HStack {
-                    Label(message, systemImage: "exclamationmark.triangle").font(DSTypography.caption).foregroundStyle(DSColor.danger)
-                    Spacer()
-                    Button("Dismiss") { model.dismissLanguageError() }.buttonStyle(.dsLink)
+            // The animations cover the banners only: a re-run replaces the whole transcript in the same update.
+            VStack(spacing: 0) {
+                if let message = model.languageError {
+                    HStack {
+                        Label(message, systemImage: "exclamationmark.triangle").font(DSTypography.caption).foregroundStyle(DSColor.danger)
+                        Spacer()
+                        Button("Dismiss") { model.dismissLanguageError() }.buttonStyle(.dsLink)
+                    }
+                    .padding(.horizontal, DSSpacing.md).padding(.vertical, DSSpacing.xs).background(DSColor.solidChrome)
+                    .dsTransition(.glide)
                 }
-                .padding(.horizontal, DSSpacing.md).padding(.vertical, DSSpacing.xs).background(DSColor.solidChrome)
-                .dsTransition(.glide)
-            }
-            TranscriptionBanner(model: model).dsTransition(.glide)
-            if model.isRerunning {
-                // The editor is read-only while the merge runs; say so wherever the user is, not only inside the popover.
-                HStack(spacing: DSSpacing.sm) {
-                    ProgressView(value: model.rerunJob?.progress ?? 0).progressViewStyle(.linear).frame(width: 120)
-                    Text("Re-transcribing. The transcript is read-only until this finishes.")
-                        .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
-                    Spacer()
-                    Button("Cancel") { Task { await model.cancelRerun() } }.buttonStyle(.dsLink).font(DSTypography.caption)
-                        .accessibilityIdentifier("editor.rerun.banner.cancel")
+                TranscriptionBanner(model: model).dsTransition(.glide)
+                if model.isRerunning {
+                    // The editor is read-only while the merge runs; say so wherever the user is, not only inside the popover.
+                    HStack(spacing: DSSpacing.sm) {
+                        ProgressView(value: model.rerunJob?.progress ?? 0).progressViewStyle(.linear).frame(width: 120)
+                        Text("Re-transcribing. The transcript is read-only until this finishes.")
+                            .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                        Spacer()
+                        Button("Cancel") { Task { await model.cancelRerun() } }.buttonStyle(.dsLink).font(DSTypography.caption)
+                            .accessibilityIdentifier("editor.rerun.banner.cancel")
+                    }
+                    .padding(.horizontal, DSSpacing.md).padding(.vertical, DSSpacing.xs).background(DSColor.solidChrome)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("editor.rerun.banner")
+                    .dsTransition(.glide)
                 }
-                .padding(.horizontal, DSSpacing.md).padding(.vertical, DSSpacing.xs).background(DSColor.solidChrome)
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("editor.rerun.banner")
-                .dsTransition(.glide)
+                if let report = model.reconciliation {
+                    ReconciliationBanner(report: report) { model.acknowledgeReconciliation() }.dsTransition(.glide)
+                }
             }
-            if let report = model.reconciliation {
-                ReconciliationBanner(report: report) { model.acknowledgeReconciliation() }.dsTransition(.glide)
-            }
+            .dsAnimation(.glide, value: model.languageError)
+            .dsAnimation(.glide, value: model.isRerunning)
+            .dsAnimation(.glide, value: model.reconciliation != nil)
             mainArea
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(DSSpacing.md)
         }
         .background(DSColor.paper)
-        .dsAnimation(.glide, value: model.languageError)
-        .dsAnimation(.glide, value: model.isRerunning)
-        .dsAnimation(.glide, value: model.reconciliation != nil)
         .dsAnimation(.glide, value: find.isVisible)
         .dsAnimation(.glide, value: find.showsReplace)
         .dsAnimation(.glide, value: model.transcriptionJob?.state)

@@ -27,7 +27,7 @@ struct FolderCardsRow: View {
                     .overlay(newFolderOutline)
                     .contentShape(RoundedRectangle(cornerRadius: DSRadius.medium))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.dsCard(radius: DSRadius.medium))
                 .accessibilityIdentifier("library.folders.new")
             }
             .padding(.horizontal, DSSpacing.lg).padding(.vertical, DSSpacing.sm)
@@ -73,7 +73,7 @@ struct FolderCard: View {
 
     private var card: some View {
         Button { model.openFolder(folder.id) } label: { label }
-            .buttonStyle(.plain)
+            .buttonStyle(.dsCard(radius: DSRadius.medium))
             .draggable(WorkspaceDragState.shared.begin(WorkspaceDrag(folder: folder.id))) { label.opacity(0.9) }
             .dropDestination(for: WorkspaceDrag.self) { dropped, _ in
                 guard let ids = dropped.first?.transcripts, !ids.isEmpty else { return false }
@@ -208,7 +208,7 @@ struct GroupHeader: View {
             .background(DSColor.contentBackground)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.dsCard(radius: 0, scales: false))
         .dsAnimation(.glide, value: collapsed)
         .accessibilityLabel("\(group.title), \(group.items.count) items, \(collapsed ? "collapsed" : "expanded")")
         .accessibilityHint("Shows or hides this group")

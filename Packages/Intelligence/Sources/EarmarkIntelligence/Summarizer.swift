@@ -46,7 +46,11 @@ struct Summarizer: Sendable {
             filesMaterial = files
         } else {
             let parts = split(files, tokens: Int(Double(budget) * 0.6))
-            filesMaterial = try await digestAll(parts, style: style, label: "Reading file part", base: 0.7, span: 0.15, skipped: &skipped, progress: progress)
+            do {
+                filesMaterial = try await digestAll(parts, style: style, label: "Reading file part", base: 0.7, span: 0.15, skipped: &skipped, progress: progress)
+            } catch IntelligenceError.failed {
+                filesMaterial = ""  // unreadable files must not cost the transcript its summary; their parts are reported
+            }
         }
         progress(0.9, "Writing the summary")
         let draft = try await compose(style: style, material: transcriptMaterial, notes: cappedNotes, files: filesMaterial, language: outputLanguage)
@@ -86,7 +90,10 @@ struct Summarizer: Sendable {
             }
             let merged = ChunkDigest.merged(next).rendered
             // A level that produced nothing, or did not shrink, ends the merge: keep what there is, cut to size.
-            if merged.isEmpty || merged.count >= rendered.count { rendered = String(merged.prefix(max(1, budget * 2))); break }
+            if merged.isEmpty || merged.count >= rendered.count {
+                rendered = String((merged.isEmpty ? rendered : merged).prefix(max(1, budget * 2)))
+                break
+            }
             rendered = merged
             level += 1
             debugLog("merge level \(level): ~\(TokenEstimate.tokens(rendered)) tokens")

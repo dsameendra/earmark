@@ -61,6 +61,31 @@ struct SummarizerTests {
         #expect(model.composeCalls.isEmpty)
     }
 
+    @Test func aMergeThatCannotBeReadKeepsTheDigests() async throws {
+        let model = ScriptedModel(contextTokens: 4096)
+        let long = String(repeating: "a long point worth keeping ", count: 40)
+        model.digestHandler = { text in
+            if text.contains("Key points:") { throw ModelFailure.declined }  // only a merge level sees rendered digests
+            return ChunkDigest(keyPoints: [long])
+        }
+        _ = try await Summarizer(model: model).run(style: .meeting, lines: lines(count: 400), notes: "", files: "") { _, _ in }
+        #expect(model.digestInputs.contains { $0.contains("Key points:") })
+        #expect(model.composeCalls.first?.material.contains("a long point") == true)
+    }
+
+    @Test func unreadableFilesDoNotCostTheTranscriptItsSummary() async throws {
+        let model = ScriptedModel(contextTokens: 4096)
+        model.digestHandler = { text in
+            if text.contains("FILE") || text.contains("slide text") { throw ModelFailure.declined }
+            return ChunkDigest(keyPoints: ["from the transcript"])
+        }
+        let files = "FILE Deck:\n" + Array(repeating: "Slide 1: slide text", count: 300).joined(separator: "\n")
+        let output = try await Summarizer(model: model).run(style: .meeting, lines: lines(count: 400), notes: "", files: files) { _, _ in }
+        #expect(!output.skippedParts.isEmpty)
+        #expect(model.composeCalls.first?.files == "")
+        #expect(model.composeCalls.first?.material.contains("from the transcript") == true)
+    }
+
     @Test func aTooLongPartIsSplitAndRetried() async throws {
         let model = ScriptedModel(contextTokens: 3000)
         let limit = 1200

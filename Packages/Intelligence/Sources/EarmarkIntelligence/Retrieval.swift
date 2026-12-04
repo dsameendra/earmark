@@ -62,10 +62,13 @@ enum Retriever {
             // Re-rank the lexical candidates; when nothing matched lexically, look at (a capped number of) all chunks.
             let ranked = Array(scores.indices).sorted { scores[$0] > scores[$1] }
             let candidates: [Int] = maxBM > 0 ? Array(ranked.prefix(60)) : Array(ranked.prefix(600))
+            // Every lexical score goes on the same 0...0.7 scale first, or a chunk left out of the re-rank (a raw BM25 score)
+            // would outrank the re-ranked ones.
+            if maxBM > 0 { scores = scores.map { $0 / maxBM * 0.7 } }
             for i in candidates {
                 guard let v = embedding.vector(for: String(chunks[i].text.prefix(600))) else { continue }
                 let cosine = cosineSimilarity(q, v)
-                scores[i] = (maxBM > 0 ? scores[i] / maxBM : 0) * 0.7 + max(0, cosine) * 0.3
+                scores[i] += max(0, cosine) * 0.3
             }
         }
         let order = Array(scores.indices).filter { scores[$0] > 0 }.sorted { scores[$0] > scores[$1] }

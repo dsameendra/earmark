@@ -52,6 +52,15 @@ struct SummarizerTests {
         #expect(model.composeCalls.count == 1)
     }
 
+    @Test func whenEveryPartIsDeclinedNothingIsInvented() async {
+        let model = ScriptedModel(contextTokens: 4096)
+        model.digestHandler = { _ in throw ModelFailure.declined }
+        await #expect(throws: IntelligenceError.self) {
+            _ = try await Summarizer(model: model).run(style: .meeting, lines: lines(count: 400), notes: "", files: "") { _, _ in }
+        }
+        #expect(model.composeCalls.isEmpty)
+    }
+
     @Test func aTooLongPartIsSplitAndRetried() async throws {
         let model = ScriptedModel(contextTokens: 3000)
         let limit = 1200

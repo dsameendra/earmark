@@ -368,3 +368,37 @@ struct FilesAndSlidesTests {
         #expect(workspace.tab == .notes)
     }
 }
+
+@MainActor
+@Suite("File summaries")
+struct FileSummaryTests {
+    /// Removes the attachment while "summarising" it.
+    private struct RemovingMidway: IntelligenceServicing {
+        let attachments: any AttachmentRepository
+        func availability() async -> IntelligenceAvailability { .available }
+        func supports(language: LanguageCode?) async -> Bool { true }
+        func summarize(_ request: SummaryRequest) -> AsyncThrowingStream<SummaryEvent, any Error> { AsyncThrowingStream { $0.finish() } }
+        func summarize(attachment: AppCore.Attachment) -> AsyncThrowingStream<SummaryEvent, any Error> {
+            AsyncThrowingStream { continuation in
+                Task {
+                    try? await attachments.softDelete(attachment.id)
+                    continuation.yield(.finished(markdown: "late"))
+                    continuation.finish()
+                }
+            }
+        }
+        func answer(_ request: ChatRequest) -> AsyncThrowingStream<ChatEvent, any Error> { AsyncThrowingStream { $0.finish() } }
+    }
+
+    @Test func aFileRemovedWhileItIsSummarisedStaysRemoved() async throws {
+        var services = AppServices.preview()
+        services.workspace = .inMemory()
+        services.workspace.intelligence = RemovingMidway(attachments: services.workspace.attachments)
+        let file = AppCore.Attachment(transcriptID: id, role: .reference, kind: .pdf, title: "Notes", relativePath: "a/b/c.pdf", pageCount: 1)
+        try await services.workspace.attachments.save(file)
+        let files = FilesModel(transcriptID: id, services: services)
+        await files.summarize(file)
+        #expect(files.attachments.isEmpty)
+        #expect(try await services.workspace.attachments.attachments(for: id).isEmpty)
+    }
+}

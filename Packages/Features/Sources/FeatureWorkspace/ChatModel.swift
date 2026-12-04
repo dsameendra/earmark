@@ -20,6 +20,8 @@ public final class ChatModel {
     public let transcriptID: TranscriptID
     @ObservationIgnored private let services: AppServices
     @ObservationIgnored private var task: Task<Void, Never>?
+    /// Counts questions and stops: a stopped question's task must not touch the state of what came after it.
+    @ObservationIgnored private var generation = 0
     /// Notes page text, supplied by the page's notes model on every question.
     @ObservationIgnored public var notesProvider: @MainActor () -> String = { "" }
     @ObservationIgnored private var keepHistory = true
@@ -58,11 +60,14 @@ public final class ChatModel {
         messages.append(user)
         let request = ChatRequest(transcriptID: transcriptID, question: question, scope: scope, history: history, notesMarkdown: notesProvider())
         let scope = scope
+        generation += 1
+        let current = generation
         task = Task { [weak self] in
             guard let self else { return }
             if keepHistory { try? await services.workspace.chat.save(user) }
             do {
                 for try await event in intelligence.answer(request) {
+                    guard current == generation else { return }
                     switch event {
                     case .partial(let text): partial = text
                     case .finished(let text, let sources, let upTo):
@@ -75,14 +80,16 @@ public final class ChatModel {
             } catch IntelligenceError.cancelled {
             } catch is CancellationError {
             } catch {
-                errorMessage = NotesModel.describe(error)
+                if current == generation { errorMessage = NotesModel.describe(error) }
             }
+            guard current == generation else { return }
             partial = ""
             isAnswering = false
         }
     }
 
     public func stop() {
+        generation += 1
         task?.cancel()
         partial = ""
         isAnswering = false

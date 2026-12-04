@@ -113,6 +113,14 @@ extension PersistentJobQueue {
         // Last cancellation point. Replacement rules are not idempotent, so once the processed segments are written the
         // job must complete; until then the raw segments plus the checkpoint make a retry safe.
         try Task.checkCancellation()
+        // The job read the header when it started; keep what the user organised or renamed since.
+        if let stored = try await services.transcripts.transcript(header.id) {
+            header.title = stored.title
+            header.tags = stored.tags
+            header.folderID = stored.folderID
+            header.pinOrder = stored.pinOrder
+            header.deletedAt = stored.deletedAt
+        }
         try await services.transcripts.save(header)
         try await services.transcripts.replaceSegments(segments, for: header.id)
 

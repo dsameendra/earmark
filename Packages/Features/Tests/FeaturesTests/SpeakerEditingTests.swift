@@ -90,6 +90,22 @@ struct FakeEmbeddings: SpeakerEmbeddingProvider {
         #expect(model.segments.allSatisfy { $0.speakerID == Fixtures.alice.id })
     }
 
+    @Test func savingFromThePageKeepsWhatTheSidebarAndLibraryChanged() async throws {
+        let (model, repo) = await Fixtures.model()
+        let folder = FolderID()
+        var stored = try #require(await repo.transcript(model.transcriptID))
+        stored.pinOrder = 2
+        stored.folderID = folder
+        stored.title = "Renamed in the Library"
+        try await repo.save(stored)
+        model.renameSpeaker(Fixtures.alice.id, to: "Dana")
+        await model.flush()
+        let after = try #require(await repo.transcript(model.transcriptID))
+        #expect(after.speakers.first { $0.id == Fixtures.alice.id }?.name == "Dana")
+        #expect(after.pinOrder == 2 && after.folderID == folder && after.title == "Renamed in the Library")
+        #expect(model.transcript?.pinOrder == 2)
+    }
+
     // MARK: Reconciliation (DIA-AC-06)
 
     @Test func reportListsOnlySegmentsWhoseSpeakerChanged() {

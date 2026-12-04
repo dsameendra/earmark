@@ -370,11 +370,19 @@ public actor MeetingFinalizer {
             assetID = asset.id
         }
         let languages = Set(assembly.segments.compactMap(\.languageCode))
-        let transcript = Transcript(
+        var transcript = Transcript(
             id: finalID, title: Self.title(for: meeting), source: .meeting, duration: input.recording.duration,
             languages: languages.isEmpty ? Self.languages(of: config.languageMode) : languages, speakers: assembly.speakers,
             mediaAssetID: assetID, meetingID: meeting.id,
             revisionOf: input.live?.transcriptID.flatMap { $0 == finalID ? nil : $0 }, createdAt: meeting.startedAt, modifiedAt: Date())
+        // Pins, folder and tags set on the live draft (or on an earlier pass) stay with the meeting.
+        var organised = try await deps.transcripts.transcript(finalID)
+        if organised == nil, let draft = input.live?.transcriptID { organised = try await deps.transcripts.transcript(draft) }
+        if let organised {
+            transcript.folderID = organised.folderID
+            transcript.pinOrder = organised.pinOrder
+            transcript.tags = organised.tags
+        }
         try await deps.transcripts.save(transcript)
         try await deps.transcripts.replaceSegments(assembly.segments, for: finalID)
         // Notes, slides and chat written during the meeting belong to the final transcript now; the live draft is hidden.

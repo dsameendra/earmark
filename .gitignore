@@ -96,5 +96,6 @@ Config/Local.xcconfig
 *.xcodeproj
 .DS_Store
 __pycache__/
-* 2.*
-* 2/
+* [2-9].*
+* [2-9]/
+* [2-9]

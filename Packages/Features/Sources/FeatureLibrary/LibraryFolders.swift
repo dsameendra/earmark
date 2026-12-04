@@ -80,7 +80,11 @@ struct FolderCard: View {
                 Task { await model.move(ids, to: folder.id) }
                 WorkspaceDragState.shared.end()
                 return true
-            } isTargeted: { isTargeted = $0 }
+            } isTargeted: { inside in
+                if inside, !isTargeted, case .transcripts = WorkspaceDragState.shared.kind { DSHaptics.alignment() }
+                isTargeted = inside
+            }
+            .dsAnimation(.glide, value: isTargeted)
     }
 
     private var menu: some View {

@@ -258,6 +258,17 @@ public enum WaveformHitTesting {
     }
 
     /// Bookmark whose flag is within 6 pt of `x`.
+    /// The bookmark a scrub at `x` snaps onto: the closest one within `radius` points.
+    public static func snappedBookmark(
+        atX x: CGFloat, width: CGFloat, viewport: WaveformViewport, duration: TimeInterval, bookmarks: [WaveformBookmark],
+        radius: CGFloat = 4
+    ) -> Int? {
+        let distances = bookmarks.enumerated().map { index, bookmark in
+            (index, abs(WaveformGeometry.x(forTime: bookmark.time, width: width, viewport: viewport, duration: duration) - x))
+        }
+        return distances.filter { $0.1 <= radius }.min { $0.1 < $1.1 }?.0
+    }
+
     public static func nearestBookmark(
         toX x: CGFloat, metrics: WaveformMetrics, viewport: WaveformViewport, duration: TimeInterval, bookmarks: [WaveformBookmark]
     ) -> Int? {

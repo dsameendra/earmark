@@ -32,6 +32,9 @@ public struct MeetingsView: View {
             inline
             content
         }
+        .dsAnimation(.settle, value: model.bannerDetections.map(\.id))
+        .dsAnimation(.glide, value: model.pendingRecording != nil)
+        .dsAnimation(.glide, value: model.currentMeeting != nil)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(DSSpacing.lg)
         .dsSolidSurface(.sheet, radius: DSRadius.panel)
@@ -51,7 +54,7 @@ public struct MeetingsView: View {
             !banners.isEmpty || current != nil || model.pendingRecording != nil || model.consentReminder != nil || model.actionError != nil
         if hasInline {
             VStack(spacing: DSSpacing.md) {
-                ForEach(banners) { DetectionBanner(model: model, detection: $0) }
+                ForEach(banners) { DetectionBanner(model: model, detection: $0).dsTransition() }
                 if let pending = model.pendingRecording {
                     RecordingConsentNotice(
                         onAcknowledge: { Task { await model.confirmConsent() } }, onCancel: { model.cancelConsent() }

@@ -156,6 +156,7 @@ private struct EditorContent: View {
                     Button("Dismiss") { model.dismissLanguageError() }.buttonStyle(.dsLink)
                 }
                 .padding(.horizontal, DSSpacing.md).padding(.vertical, DSSpacing.xs).background(DSColor.solidChrome)
+                .dsTransition(.glide)
             }
             TranscriptionBanner(model: model).dsTransition(.glide)
             if model.isRerunning {
@@ -171,13 +172,19 @@ private struct EditorContent: View {
                 .padding(.horizontal, DSSpacing.md).padding(.vertical, DSSpacing.xs).background(DSColor.solidChrome)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("editor.rerun.banner")
+                .dsTransition(.glide)
             }
-            if let report = model.reconciliation { ReconciliationBanner(report: report) { model.acknowledgeReconciliation() } }
+            if let report = model.reconciliation {
+                ReconciliationBanner(report: report) { model.acknowledgeReconciliation() }.dsTransition(.glide)
+            }
             mainArea
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(DSSpacing.md)
         }
         .background(DSColor.paper)
+        .dsAnimation(.glide, value: model.languageError)
+        .dsAnimation(.glide, value: model.isRerunning)
+        .dsAnimation(.glide, value: model.reconciliation != nil)
         .dsAnimation(.glide, value: find.isVisible)
         .dsAnimation(.glide, value: find.showsReplace)
         .dsAnimation(.glide, value: model.transcriptionJob?.state)
@@ -622,6 +629,7 @@ private struct StageDivider: View {
 
     private static let range = 0.28...0.62
     private static let standard = 0.42
+    private static let snap = DSSnap(target: standard, radius: 0.012)
 
     private func nudge(_ delta: Double) {
         let proposed = fraction + delta
@@ -645,7 +653,12 @@ private struct StageDivider: View {
                         let start = dragStart ?? fraction
                         dragStart = start
                         guard width > 0 else { return }
-                        fraction = min(max(start + value.translation.width / width, Self.range.lowerBound), Self.range.upperBound)
+                        let proposed = start + value.translation.width / width
+                        let next = Self.snap.apply(min(max(proposed, Self.range.lowerBound), Self.range.upperBound))
+                        // One tap on arriving at the default width or at either limit.
+                        let rests = [Self.standard, Self.range.lowerBound, Self.range.upperBound]
+                        if next != fraction, rests.contains(next) { DSHaptics.alignment() }
+                        fraction = next
                     }
                     .onEnded { _ in dragStart = nil }
             )

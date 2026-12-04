@@ -1,6 +1,6 @@
 import AppCore
 import FeatureEditor
-import FeatureSupport
+@testable import FeatureSupport
 import Foundation
 import Testing
 

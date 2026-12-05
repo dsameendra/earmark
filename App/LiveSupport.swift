@@ -136,10 +136,11 @@ final class LiveExtrasService: LiveSessionExtras, Sendable {
                 LiveNotice(
                     kind: .problem,
                     message: "No audio is arriving. Check the microphone and System Audio Recording permissions in System Settings.")
-            } else if case .other(let message) = error {
-                LiveNotice(kind: .problem, message: message)
             } else {
-                LiveNotice(kind: .problem, message: String(describing: error))
+                LiveNotice(
+                    kind: .problem,
+                    message: CaptureErrorText.message(for: error, microphone: true, computerAudio: true)
+                        ?? "Audio capture was interrupted.")
             }
         case .speakerLimitReached: LiveNotice(kind: .info, message: "More than four speakers. Extra voices are labelled More speakers.")
         case .engineNotice(let message): LiveNotice(kind: .info, message: message)

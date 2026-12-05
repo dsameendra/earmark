@@ -589,6 +589,10 @@ public final class MeetingsModel {
         await settings.value(for: SettingsKey.meetingPolicy(app.rawValue), as: MeetingPolicy.self) ?? MeetingPolicy(app: app)
     }
 
+    private static func startFailure(_ error: any Error) -> String {
+        CaptureErrorText.message(for: error, microphone: true, computerAudio: true) ?? "Capture was cancelled."
+    }
+
     private func begin(_ app: MeetingApp, mode: MeetingCaptureMode) async {
         detections[app]?.isDismissed = true
         lastApp = app
@@ -599,7 +603,7 @@ public final class MeetingsModel {
             do {
                 try await capture.start(app: app, mode: mode, targetBundleID: pendingTarget)
             } catch {
-                actionError = String(describing: error)
+                actionError = Self.startFailure(error)
                 apply(captureState: .failed(actionError ?? "Capture failed"))
             }
             return
@@ -620,7 +624,7 @@ public final class MeetingsModel {
             apply(captureState: .capturing(app, mode: mode, since: clock()))
         } catch {
             usesLiveFallback = false
-            actionError = String(describing: error)
+            actionError = Self.startFailure(error)
             apply(captureState: .failed(actionError ?? "Capture failed"))
         }
     }

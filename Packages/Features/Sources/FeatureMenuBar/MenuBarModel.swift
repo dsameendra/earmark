@@ -246,7 +246,8 @@ public final class MenuBarModel {
             errorMessage = nil
             permissionBlocked = false
         } catch {
-            errorMessage = Self.captureMessage(error)
+            errorMessage = CaptureErrorText.message(
+                for: error, microphone: choice.usesMicrophone, computerAudio: choice != .mic)
             if case .permissionDenied = error as? AppError { permissionBlocked = true }
         }
     }
@@ -255,29 +256,6 @@ public final class MenuBarModel {
     public func dismissError() {
         errorMessage = nil
         permissionBlocked = false
-    }
-
-    private static func captureMessage(_ error: any Error) -> String? {
-        guard let error = error as? AppError else {
-            return "Live captions could not start. Open Earmark to review the audio and model settings."
-        }
-        switch error {
-        case .cancelled: return nil
-        case .permissionDenied:
-            return "Audio access is needed. Open Privacy & Permissions in Settings to allow it, then try again."
-        case .deviceUnavailable:
-            return "No microphone is available. Reconnect it or choose another input."
-        case .modelNotInstalled:
-            return "Download a compatible speech model in Settings → Models, then try again."
-        case .unsupportedLanguage(let code):
-            return "No speech model is available for \(TranscriptionLanguageChoice.name(code)). Choose another language or model."
-        case .outOfMemory:
-            return "There is not enough memory. Close another demanding app or choose a smaller speech model."
-        case .engineFailure(_, let reason), .modelDownloadFailed(_, let reason), .captureSilent(let reason), .other(let reason):
-            return reason
-        default:
-            return "Live captions could not start. Open Earmark to review the audio and model settings."
-        }
     }
 
     /// Starts dictation, or finishes the running session (MENU-AC-02: status shows "Dictation armed" while listening).

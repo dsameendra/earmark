@@ -99,12 +99,10 @@ struct OverlayToggle: View {
 
 // MARK: - Running meeting screen
 
-/// The running meeting: name, timer and Stop on top, notes in the middle, the transcript beside them.
+/// The running meeting: name, timer and Stop on top, notes in the middle, transcript, chat and slides beside them.
 struct LiveMeetingView: View {
     let model: MeetingsModel
     let onOpenTranscript: (TranscriptID) -> Void
-    /// Held here so Stop and Transcript view can save what is being typed first.
-    @State private var notes: WorkspaceModel?
     @State private var width: CGFloat = 1000
 
     var body: some View {
@@ -112,24 +110,28 @@ struct LiveMeetingView: View {
             if let current = model.currentMeeting {
                 LiveMeetingHeader(
                     model: model, current: current,
-                    openTranscript: { Task { await openTranscript() } }, stop: { Task { await stop() } })
+                    openTranscript: { Task { await openTranscript() } }, stop: { Task { await model.stopCapture() } })
                 MeetingMessages(model: model)
                 LiveMeetingSources(model: model, current: current)
                 MeetingWarnings(model: model)
                 HStack(alignment: .top, spacing: DSSpacing.md) {
-                    MeetingNotesColumn(model: model, notes: $notes)
+                    MeetingNotesColumn(model: model)
                         .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
-                    if model.showsTranscriptPanel {
-                        MeetingTranscriptInspector(model: model, openTranscript: { Task { await openTranscript() } })
-                            .frame(width: inspectorWidth)
-                            .frame(maxHeight: .infinity)
-                    }
+                    MeetingInspector(model: model)
+                        .frame(width: inspectorWidth)
+                        .frame(maxHeight: .infinity)
                 }
-                .frame(minHeight: 240, maxHeight: .infinity)
+                .frame(minHeight: 280, maxHeight: .infinity)
             }
         }
         .padding(DSSpacing.lg)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        // Slides can be dropped anywhere on the meeting, and a PDF never reaches the window's "transcribe this file" drop.
+        .dropDestination(for: URL.self) { urls, _ in
+            let taken = model.addSlides(urls)
+            if taken { DSHaptics.alignment() }
+            return taken
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Current meeting")
         .accessibilityIdentifier("meetings.current")
@@ -137,16 +139,11 @@ struct LiveMeetingView: View {
     }
 
     /// Notes stay central: the inspector gives way first in a narrow window.
-    private var inspectorWidth: CGFloat { width < 900 ? 240 : 300 }
+    private var inspectorWidth: CGFloat { width < 900 ? 270 : 340 }
 
     private func openTranscript() async {
-        await notes?.notes.flush()
+        await model.workspace?.notes.flush()
         if let id = model.liveDraftID { onOpenTranscript(id) }
-    }
-
-    private func stop() async {
-        await notes?.notes.flush()
-        await model.stopCapture()
     }
 }
 
@@ -215,7 +212,7 @@ struct LiveMeetingHeader: View {
                     .accessibilityIdentifier("meetings.current.bookmark")
                 if model.liveDraftID != nil {
                     Button("Transcript view", symbol: MeetingsSymbol.openTranscript, action: openTranscript)
-                        .help("The full transcript, with chat and slides, while the meeting runs")
+                        .help("The full transcript while the meeting runs")
                         .accessibilityIdentifier("meetings.current.workspace")
                 }
                 Button("Stop", systemImage: MeetingsSymbol.stop, action: stop)
@@ -336,12 +333,14 @@ struct LiveMeetingSources: View {
 /// The notes of the running meeting's transcript, the same page the transcript view shows.
 struct MeetingNotesColumn: View {
     let model: MeetingsModel
-    @Binding var notes: WorkspaceModel?
 
     var body: some View {
         Group {
-            if let notes, notes.transcriptID == model.liveDraftID {
-                WorkspaceNotesPage(workspace: notes)
+            if let workspace = model.workspace {
+                WorkspaceNotesPage(workspace: workspace)
+                    // The transcript view may have changed the page meanwhile.
+                    .task { await workspace.notes.reloadIfClean() }
+                    .onDisappear { Task { await workspace.notes.flush() } }
             } else if model.liveDraftID == nil {
                 EmptyState(
                     systemImage: "note.text", title: "No notes for this meeting yet",
@@ -353,53 +352,64 @@ struct MeetingNotesColumn: View {
             }
         }
         .dsSolidSurface(.sheet, radius: DSRadius.panel)
-        .task(id: model.liveDraftID) { await open(model.liveDraftID) }
-        .onDisappear {
-            let page = notes
-            Task { await page?.stop() }
-        }
-    }
-
-    private func open(_ id: TranscriptID?) async {
-        await notes?.stop()
-        notes = nil
-        guard let id else { return }
-        let page = WorkspaceModel(transcriptID: id, services: model.services)
-        // The live page's clock: time since the draft began (Insert time).
-        let began = (try? await model.services.transcripts.transcript(id))?.createdAt
-        page.currentTime = { began.map { max(0, Date().timeIntervalSince($0)) } }
-        page.hasClock = { began != nil }
-        guard !Task.isCancelled else { return }
-        notes = page
-        await page.start()
     }
 }
 
-/// What has been said so far. Chat and slides are in the transcript view for now.
-struct MeetingTranscriptInspector: View {
+/// Transcript, Chat and Slides beside the notes, from the same models the transcript view uses.
+struct MeetingInspector: View {
     let model: MeetingsModel
-    let openTranscript: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: DSSpacing.sm) {
-            Text("Transcript").font(DSTypography.headline).accessibilityAddTraits(.isHeader)
-            if model.showsLiveTranscript {
-                LiveTranscriptView(lines: model.lines)
-            } else {
-                Text("This meeting has no live transcript.").font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
-                Spacer(minLength: 0)
-            }
-            if model.liveDraftID != nil {
-                Divider()
-                Button("Chat and slides in the transcript view", action: openTranscript)
-                    .buttonStyle(DSLinkButtonStyle())
-                    .accessibilityIdentifier("meetings.current.chatAndSlides")
-            }
+            DSSegmentedControl(
+                selection: Binding(get: { model.inspectorTab }, set: { model.inspectorTab = $0 }),
+                options: MeetingInspectorTab.allCases.map { .init($0.title, value: $0) }, identifier: "meetings.inspector.tabs")
+                .frame(height: 30)
+            content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .padding(DSSpacing.md)
+        .padding(DSSpacing.sm)
         .dsSolidSurface(.sheet, radius: DSRadius.panel)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("meetings.current.inspector")
+    }
+
+    @ViewBuilder private var content: some View {
+        switch model.inspectorTab {
+        case .transcript: transcript
+        case .chat:
+            if let workspace = model.workspace {
+                WorkspaceChatPage(workspace: workspace)
+            } else {
+                unavailable("Chat")
+            }
+        case .slides:
+            if let workspace = model.workspace {
+                WorkspaceLiveSlidesPage(workspace: workspace, add: { model.addSlides($0) })
+            } else {
+                unavailable("Slides")
+            }
+        }
+    }
+
+    @ViewBuilder private var transcript: some View {
+        if !model.showsTranscriptPanel {
+            note("The transcript is hidden. Transcription carries on.")
+        } else if model.showsLiveTranscript {
+            LiveTranscriptView(lines: model.lines)
+        } else {
+            note("This meeting has no live transcript.")
+        }
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(DSSpacing.xs)
+            .accessibilityIdentifier("meetings.inspector.note")
+    }
+
+    private func unavailable(_ name: String) -> some View {
+        note("\(name) belongs to the live transcript, and this meeting has none.")
     }
 }
 

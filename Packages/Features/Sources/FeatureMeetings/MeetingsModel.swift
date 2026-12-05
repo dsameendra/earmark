@@ -1,7 +1,9 @@
 import AppCore
 import FeatureSupport
+import FeatureWorkspace
 import Foundation
 import Observation
+import UniformTypeIdentifiers
 
 /// A meeting the detector reported and that has not ended yet.
 public struct DetectedMeeting: Equatable, Identifiable, Sendable {
@@ -76,6 +78,19 @@ public struct PendingRecording: Equatable, Sendable {
     }
 }
 
+/// The tabs of the running meeting's inspector.
+public enum MeetingInspectorTab: String, CaseIterable, Identifiable, Sendable {
+    case transcript, chat, slides
+    public var id: String { rawValue }
+    public var title: String {
+        switch self {
+        case .transcript: "Transcript"
+        case .chat: "Chat"
+        case .slides: "Slides"
+        }
+    }
+}
+
 /// Drives the Meetings screen and the app-lifetime meeting automation: detection, prompt policy, notification
 /// responses, the consent gate and capture control. `start()` runs the follow loops once at launch, independent of
 /// which screen is visible; the view only calls `load()`.
@@ -128,6 +143,10 @@ public final class MeetingsModel {
     /// The transcript the running meeting is writing, if it has one.
     public private(set) var liveDraftID: TranscriptID?
     public private(set) var isRecordingVideo = false
+    /// Notes, chat and slides of the running meeting's transcript. Held here, not by the page, so they carry on when the
+    /// page is left.
+    public private(set) var workspace: WorkspaceModel?
+    public var inspectorTab = MeetingInspectorTab.transcript
     /// The in-app transcript on the meeting screen.
     public private(set) var showsTranscriptPanel = true
     /// The floating caption overlay; `nil` where it is unavailable.
@@ -484,8 +503,60 @@ public final class MeetingsModel {
     private func refreshRunningMeeting() async {
         guard let capture else { return }
         liveDraftID = await liveTranscriptID()
+        await openWorkspace(for: liveDraftID)
         isRecordingVideo = await capture.recordsVideo()
         if let extras { overlayEnabled = await extras.isOverlayEnabled() }
+    }
+
+    /// Opens the notes, chat and slides of the running meeting's transcript. Safe to call again.
+    private func openWorkspace(for id: TranscriptID?) async {
+        guard let id, workspace?.transcriptID != id else { return }
+        closeWorkspace()
+        let page = WorkspaceModel(transcriptID: id, services: services)
+        workspace = page
+        // The live page's clock: time since the draft began (Insert time, "Slide changes here").
+        let began = (try? await transcripts.transcript(id))?.createdAt
+        page.currentTime = { [clock] in began.map { max(0, clock().timeIntervalSince($0)) } }
+        page.hasClock = { began != nil }
+        page.onOpenSource = { [weak self] source in self?.show(source) }
+        await page.start()
+        // The meeting ended while the page was loading.
+        if workspace !== page { await page.stop() }
+    }
+
+    private func closeWorkspace() {
+        guard let page = workspace else { return }
+        workspace = nil
+        inspectorTab = .transcript
+        Task { await page.stop() }
+    }
+
+    /// A chat source was clicked: the notes are already in the middle, the rest is in the inspector.
+    private func show(_ source: ChatSource) {
+        switch source.kind {
+        case .transcript: inspectorTab = .transcript
+        case .page: inspectorTab = .slides
+        case .notes, .summary: break
+        }
+    }
+
+    /// PDFs and images dropped or chosen during the meeting become its slides. Anything else is refused.
+    public func addSlides(_ urls: [URL]) -> Bool {
+        guard let workspace, workspace.files.canAdd, !urls.isEmpty, urls.allSatisfy(Self.isSlideFile) else { return false }
+        inspectorTab = .slides
+        Task {
+            let before = Set(workspace.files.slideDecks.map(\.id))
+            await workspace.files.add(urls, role: .slides)
+            await workspace.refreshDeck()
+            if let added = workspace.files.slideDecks.first(where: { !before.contains($0.id) }) { await workspace.select(deck: added) }
+            workspace.showSlides()
+        }
+        return true
+    }
+
+    static func isSlideFile(_ url: URL) -> Bool {
+        guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
+        return type.conforms(to: .pdf) || type.conforms(to: .image)
     }
 
     // MARK: Processing
@@ -633,6 +704,7 @@ public final class MeetingsModel {
             captureTargetBundleID = nil
             liveDraftID = nil
             isRecordingVideo = false
+            closeWorkspace()
         }
         switch next {
         case .idle, .failed:
@@ -821,6 +893,8 @@ public final class MeetingsModel {
     public func stopCapture() async {
         guard case .capturing = captureState else { return }
         captureState = .stopping
+        // What is being typed is saved before the draft is finalized.
+        await workspace?.notes.flush()
         let id: TranscriptID?
         if let capture {
             await pendingRename?.value

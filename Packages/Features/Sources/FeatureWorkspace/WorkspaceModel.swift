@@ -51,6 +51,8 @@ public final class WorkspaceModel {
     @ObservationIgnored public var seek: @MainActor (TimeInterval) -> Void = { _ in }
     /// Called when this live draft has been replaced by the meeting's final transcript (open that one instead).
     @ObservationIgnored public var onSuperseded: @MainActor (TranscriptID) -> Void = { _ in }
+    /// Called after a source was opened, for hosts that have their own tabs (the running meeting screen).
+    @ObservationIgnored public var onOpenSource: @MainActor (ChatSource) -> Void = { _ in }
     @ObservationIgnored private var trackedJobs: Set<JobID> = []
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
 
@@ -58,10 +60,13 @@ public final class WorkspaceModel {
         self.transcriptID = transcriptID
         self.services = services
         notes = NotesModel(transcriptID: transcriptID, services: services)
-        chat = ChatModel(transcriptID: transcriptID, services: services)
+        chat = ChatModel.shared(for: transcriptID, services: services)
         files = FilesModel(transcriptID: transcriptID, services: services)
-        chat.notesProvider = { [notes] in notes.markdown }
+        bindChat()
     }
+
+    /// The conversation is shared between pages: whichever page is showing it supplies its notes.
+    public func bindChat() { chat.notesProvider = { [notes] in notes.markdown } }
 
     // MARK: Lifecycle
 
@@ -103,8 +108,8 @@ public final class WorkspaceModel {
     public func stop() async {
         tasks.forEach { $0.cancel() }
         tasks = []
+        // The chat is left alone: an answer being written is finished and kept (B-82).
         await notes.flush()
-        chat.stop()
     }
 
     public func refreshTranscript() async {
@@ -281,5 +286,6 @@ public final class WorkspaceModel {
         case .notes, .summary:
             tab = .notes
         }
+        onOpenSource(source)
     }
 }

@@ -203,7 +203,8 @@ public final class AudioSettingsModel {
                     case .stopped:
                         await self?.finishMicrophoneTest(generation: generation, message: "The microphone test stopped.")
                         return
-                    case .running, .deviceChanged, .interrupted: break
+                    // The last four are tap states; a microphone test never sees them.
+                    case .running, .deviceChanged, .interrupted, .waitingForApp, .quiet, .reconnecting, .permissionSuspected: break
                     }
                 }
             },

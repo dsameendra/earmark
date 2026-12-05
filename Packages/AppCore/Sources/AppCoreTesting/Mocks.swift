@@ -1,5 +1,6 @@
 import AppCore
 import Foundation
+import Synchronization
 
 /// Scripted ASR engine: emits `events` then finishes (or throws `failure`).
 public final class MockTranscriptionEngine: TranscriptionEngine {
@@ -52,6 +53,36 @@ public final class MockAudioSource: AudioSource {
     public func stop() async {}
     public var levels: AsyncStream<Float> { AsyncStream { $0.finish() } }
     public var health: AsyncStream<AudioSourceHealth> { AsyncStream { $0.finish() } }
+}
+
+/// App list for the source picker: a fixed list that tests can replace; every watcher sees each change.
+public final class MockAudioAppListing: AudioAppListing {
+    private struct State {
+        var apps: [AudioApp]
+        var watchers: [UUID: AsyncStream<[AudioApp]>.Continuation] = [:]
+    }
+    private let state: Mutex<State>
+    public init(apps: [AudioApp] = []) { state = Mutex(State(apps: apps)) }
+
+    public func apps() async -> [AudioApp] { state.withLock { $0.apps } }
+
+    public func updates() -> AsyncStream<[AudioApp]> {
+        let (stream, continuation) = AsyncStream.makeStream(of: [AudioApp].self, bufferingPolicy: .bufferingNewest(1))
+        let id = UUID()
+        state.withLock {
+            $0.watchers[id] = continuation
+            continuation.yield($0.apps)
+        }
+        continuation.onTermination = { [weak self] _ in self?.state.withLock { _ = $0.watchers.removeValue(forKey: id) } }
+        return stream
+    }
+
+    public func set(_ apps: [AudioApp]) {
+        state.withLock {
+            $0.apps = apps
+            for watcher in $0.watchers.values { watcher.yield(apps) }
+        }
+    }
 }
 
 /// In-memory model manager whose `ensureAvailable` emits deterministic progress.

@@ -247,7 +247,7 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
                 var silent = false
                 for await health in source.health {
                     switch health {
-                    case .silent:
+                    case .silent, .permissionSuspected:
                         silent = true
                         self.eventBus.send(.captureProblem(.captureSilent(reason: "No audio is arriving from the selected source")))
                     case .deviceChanged(let to):
@@ -260,6 +260,8 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
                     case .interrupted:
                         silent = true  // `.running` then says that sound is back
                         self.eventBus.send(.captureProblem(.other(Self.interruptedMessage)))
+                    case .waitingForApp, .quiet, .reconnecting:
+                        break  // not warnings; nothing emits them until per-app capture has its states
                     case .running:
                         if silent { self.eventBus.send(.captureResumed) }
                         silent = false

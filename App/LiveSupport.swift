@@ -63,6 +63,9 @@ final class LiveAudioProvider: LiveAudioProviding, Sendable {
                 LiveAudioLane(label: labelled ? "You" : nil, source: mic(uid), diarize: false),
                 LiveAudioLane(label: labelled ? "Them" : nil, source: computer(.system)),
             ]
+        case .computer:
+            // Nothing offers this choice yet.
+            throw AppError.other("This audio source is not available yet.")
         }
         laneLevels.withLock { $0 = [:] }
         for (index, lane) in lanes.enumerated() {

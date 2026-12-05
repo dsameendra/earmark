@@ -33,6 +33,29 @@ private func exists(_ root: URL, _ relative: String) -> Bool { FileManager.defau
         #expect(MediaLocator.url(for: escaping, roots: [meetings]) == nil)
     }
 
+    @Test func aMeetingAndItsLiveDraftDeleteListAndPurgeAsOne() async throws {
+        let root = try tempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try write(root, "Zoom D/mix.m4a")
+        let meeting = Meeting(
+            app: .zoom, startedAt: Self.deletedAt,
+            recording: Recording(tracks: [RecordingTrack(role: .mix, relativePath: "Zoom D/mix.m4a")], duration: 1))
+        let meetings = InMemoryMeetings(items: [meeting])
+        let draft = Transcript(title: "M", source: .meeting, meetingID: meeting.id)
+        let final = Transcript(title: "M", source: .meeting, meetingID: meeting.id, revisionOf: draft.id)
+        let repo = InMemoryTranscripts(items: [draft, final])
+        let purger = MediaPurger(transcripts: repo, media: nil, meetings: meetings, roots: { [root] })
+        try await repo.softDelete([final.id], at: Self.deletedAt)
+        #expect(try await repo.list(LibraryQuery(deletedOnly: true)).map(\.id) == [final.id])
+        try await repo.restore([final.id])
+        #expect(try await repo.transcript(draft.id)?.deletedAt == nil)
+        try await repo.softDelete([final.id], at: Self.deletedAt)
+        try await purger.purge([final.id])
+        #expect(!exists(root, "Zoom D/mix.m4a"))
+        #expect(try await repo.transcript(draft.id) == nil)
+        #expect(try await meetings.meetings().isEmpty)
+    }
+
     @Test func purgeRemovesOwnedMeetingRecordingFilesAndFolder() async throws {  // B2
         let root = try tempRoot()
         defer { try? FileManager.default.removeItem(at: root) }

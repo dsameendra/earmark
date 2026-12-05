@@ -98,10 +98,11 @@ public struct MediaPurger: Sendable {
 
     /// Removes `ids` and their owned media.
     public func purge(_ ids: [TranscriptID]) async throws {
-        let plan = await makePlan(for: ids)
+        let all = await withMeetingDrafts(ids)
+        let plan = await makePlan(for: all)
         await removeFiles(plan)
-        await attachments?.removeFiles(purging: ids)
-        try await transcripts.purge(ids)
+        await attachments?.removeFiles(purging: all)
+        try await transcripts.purge(all)
         for id in plan.assets { try? await media?.softDelete(id) }
         for id in plan.meetings { try? await meetings?.softDelete(id) }
     }
@@ -110,9 +111,10 @@ public struct MediaPurger: Sendable {
     @discardableResult
     public func purgeDeleted(before date: Date) async throws -> Int {
         let expired = try await transcripts.list(LibraryQuery(deletedOnly: true)).filter { ($0.deletedAt ?? .distantFuture) < date }
-        let plan = await makePlan(for: expired.map(\.id))
+        let all = await withMeetingDrafts(expired.map(\.id))
+        let plan = await makePlan(for: all)
         await removeFiles(plan)
-        await attachments?.removeFiles(purging: expired.map(\.id))
+        await attachments?.removeFiles(purging: all)
         let removed = try await transcripts.purgeDeleted(before: date)
         for id in plan.assets { try? await media?.softDelete(id) }
         for id in plan.meetings { try? await meetings?.softDelete(id) }
@@ -120,6 +122,18 @@ public struct MediaPurger: Sendable {
     }
 
     // MARK: Planning
+
+    /// A meeting's hidden live draft is purged with it, so it neither keeps the meeting's files nor reappears.
+    private func withMeetingDrafts(_ ids: [TranscriptID]) async -> [TranscriptID] {
+        var all = ids
+        for id in ids {
+            guard let item = try? await transcripts.transcript(id), item.source == .meeting, let draft = item.revisionOf,
+                !all.contains(draft)
+            else { continue }
+            all.append(draft)
+        }
+        return all
+    }
 
     private struct Plan {
         var assets: [MediaAssetID] = []

@@ -141,7 +141,7 @@ public struct SQLiteTranscriptRepository: TranscriptRepository {
     public func purge(_ ids: [TranscriptID]) async throws {
         try await wrapAsync {
             try await writer.write { db in
-                for chunk in chunks(ids.map(\.key)) {
+                for chunk in chunks(try Self.withMeetingDrafts(ids.map(\.key), db)) {
                     try db.execute(
                         sql: "DELETE FROM transcript WHERE id IN (\(placeholders(chunk.count)))",
                         arguments: StatementArguments(Array(chunk)))
@@ -154,9 +154,16 @@ public struct SQLiteTranscriptRepository: TranscriptRepository {
     public func purgeDeleted(before date: Date) async throws -> Int {
         try await wrapAsync {
             try await writer.write { db in
-                try db.execute(
-                    sql: "DELETE FROM transcript WHERE deletedAt IS NOT NULL AND deletedAt < ?", arguments: [date.epoch])
-                let removed = db.changesCount
+                // A superseded draft is part of its meeting: it goes with it and is not counted again.
+                let expired = try String.fetchAll(
+                    db, sql: "SELECT t.id FROM transcript t WHERE t.deletedAt IS NOT NULL AND t.deletedAt < ?", arguments: [date.epoch])
+                let drafts = Set(try Self.meetingDrafts(of: expired, db))
+                let removed = expired.filter { !drafts.contains($0) }.count
+                for chunk in chunks(try Self.withMeetingDrafts(expired, db)) {
+                    try db.execute(
+                        sql: "DELETE FROM transcript WHERE id IN (\(placeholders(chunk.count)))",
+                        arguments: StatementArguments(Array(chunk)))
+                }
                 try Self.purgeOrphanedWorkspace(db)
                 return removed
             }
@@ -214,7 +221,7 @@ public struct SQLiteTranscriptRepository: TranscriptRepository {
     private func updateDeletedAt(_ ids: [TranscriptID], to value: Double?, onlyIfLive: Bool) async throws {
         try await wrapAsync {
             try await writer.write { db in
-                for chunk in chunks(ids.map(\.key)) {
+                for chunk in chunks(try Self.withMeetingDrafts(ids.map(\.key), db)) {
                     var args: StatementArguments = [value]
                     args += StatementArguments(Array(chunk))
                     let guardClause = onlyIfLive ? " AND deletedAt IS NULL" : ""
@@ -226,12 +233,33 @@ public struct SQLiteTranscriptRepository: TranscriptRepository {
         }
     }
 
+    /// The live drafts that the meeting transcripts in `keys` revised. Other revisions are left alone.
+    private static func meetingDrafts(of keys: [String], _ db: GRDB.Database) throws -> [String] {
+        var drafts: [String] = []
+        for chunk in chunks(keys) {
+            drafts += try String.fetchAll(
+                db,
+                sql: "SELECT revisionOf FROM transcript WHERE source = ? AND revisionOf IS NOT NULL AND id IN (\(placeholders(chunk.count)))",
+                arguments: StatementArguments([TranscriptSource.meeting.rawValue] + Array(chunk)))
+        }
+        return drafts
+    }
+
+    /// `keys` and their meeting drafts: delete, restore and purge treat a meeting and its draft as one item. Only
+    /// downwards, so acting on a draft never touches the transcript that revised it.
+    private static func withMeetingDrafts(_ keys: [String], _ db: GRDB.Database) throws -> [String] {
+        let known = Set(keys)
+        return keys + (try meetingDrafts(of: keys, db)).filter { !known.contains($0) }
+    }
+
     /// WHERE-clause fragments (AND-ed) and their arguments for a library query.
     static func filters(for query: LibraryQuery) -> ([String], StatementArguments) {
         var clauses: [String] = [query.deletedOnly ? "t.deletedAt IS NOT NULL" : "t.deletedAt IS NULL"]
         // A live transcript that a meeting's final transcript revised is that transcript's draft: listing both showed every
         // meeting twice. The draft stays in the database (a retry falls back to it) but is not listed or searched.
-        if !query.deletedOnly { clauses.append("NOT EXISTS (SELECT 1 FROM transcript r WHERE r.revisionOf = t.id)") }
+        // Recently Deleted hides only a meeting's draft, so a meeting is one row there too.
+        let meetingOnly = query.deletedOnly ? " AND r.source = '\(TranscriptSource.meeting.rawValue)'" : ""
+        clauses.append("NOT EXISTS (SELECT 1 FROM transcript r WHERE r.revisionOf = t.id\(meetingOnly))")
         var args = StatementArguments()
         if !query.sources.isEmpty {
             clauses.append("t.source IN (\(placeholders(query.sources.count)))")

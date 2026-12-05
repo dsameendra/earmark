@@ -214,3 +214,52 @@ struct TranscriptRepositoryTests {
         #expect(try await repo.bookmarks(for: t.id).isEmpty)
     }
 }
+
+@Suite struct MeetingDraftLifecycleTests {
+    private func meetingPair(_ repo: some TranscriptRepository) async throws -> (draft: Transcript, final: Transcript) {
+        var draft = makeTranscript()
+        draft.source = .meeting
+        var final = makeTranscript()
+        final.source = .meeting
+        final.revisionOf = draft.id
+        try await repo.save(draft)
+        try await repo.save(final)
+        return (draft, final)
+    }
+
+    @Test func aDeletedMeetingIsOneRowAndRestoresAndPurgesWithItsDraft() async throws {
+        let db = try makeDB()
+        let repo = db.transcripts
+        let pair = try await meetingPair(repo)
+        try await repo.softDelete([pair.final.id], at: Date(timeIntervalSince1970: 100))
+        #expect(try await repo.list(LibraryQuery(deletedOnly: true)).map(\.id) == [pair.final.id])
+        #expect(try await repo.transcript(pair.draft.id)?.deletedAt != nil)
+        try await repo.restore([pair.final.id])
+        #expect(try await repo.transcript(pair.draft.id)?.deletedAt == nil)
+        #expect(try await repo.list(LibraryQuery()).map(\.id) == [pair.final.id])
+        try await repo.softDelete([pair.final.id], at: Date(timeIntervalSince1970: 100))
+        try await repo.purge([pair.final.id])
+        #expect(try await repo.transcript(pair.draft.id) == nil)
+    }
+
+    @Test func retentionPurgeTakesTheDraftAndCountsTheMeetingOnce() async throws {
+        let db = try makeDB()
+        let repo = db.transcripts
+        let pair = try await meetingPair(repo)
+        // Deleted before drafts followed their meeting: only the final transcript is marked.
+        var final = pair.final
+        final.deletedAt = Date(timeIntervalSince1970: 100)
+        try await repo.save(final)
+        #expect(try await repo.purgeDeleted(before: Date(timeIntervalSince1970: 200)) == 1)
+        #expect(try await repo.transcript(pair.draft.id) == nil)
+    }
+
+    @Test func actingOnADraftNeverTouchesTheTranscriptThatRevisedIt() async throws {
+        let db = try makeDB()
+        let repo = db.transcripts
+        let pair = try await meetingPair(repo)
+        try await repo.softDelete([pair.draft.id], at: Date(timeIntervalSince1970: 100))
+        try await repo.purge([pair.draft.id])
+        #expect(try await repo.transcript(pair.final.id)?.deletedAt == nil)
+    }
+}

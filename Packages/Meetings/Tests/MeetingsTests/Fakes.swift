@@ -306,15 +306,18 @@ final class FakeDisk: DiskSpaceProviding {
 final class FakeVideo: MeetingVideoRecording {
     let fail: Bool
     let log: CallLog
-    let interruptions: AsyncStream<String>
-    private let interrupted: AsyncStream<String>.Continuation
-    init(fail: Bool = false, log: CallLog) {
+    let reserve: Int64
+    private let changes = Broadcaster<VideoStreamEvent>()
+    init(fail: Bool = false, reserve: Int64 = 0, log: CallLog) {
         self.fail = fail
+        self.reserve = reserve
         self.log = log
-        (interruptions, interrupted) = AsyncStream.makeStream()
     }
-    /// The stream stopping on its own, as ScreenCaptureKit reports it.
-    func interrupt(_ reason: String) { interrupted.yield(reason) }
+    func events() -> AsyncStream<VideoStreamEvent> { changes.stream() }
+    func reserveBytes() async -> Int64 { reserve }
+    /// The stream changing on its own, as ScreenCaptureKit would report it.
+    func send(_ event: VideoStreamEvent) { changes.send(event) }
+    func interrupt(_ reason: String) { changes.send(.failed(reason)) }
     func start(app: MeetingApp, to url: URL) async throws {
         await log.add("video.start")
         if fail { throw AppError.permissionDenied(.screenRecording) }

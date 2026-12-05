@@ -384,8 +384,9 @@ struct RecorderTests {
         var mic: AsyncStream<AudioChunk>.Continuation!
         let micStream = AsyncStream<AudioChunk> { mic = $0 }
         try await rec.start(config: RecordingConfig(directory: dir, includeVideo: true), mic: micStream, remote: stream([]))
+        await events.waitFor(count: 3)  // started, videoStarting, videoStarted
         video.interrupt("window closed")
-        await events.waitFor(count: 2)  // started, videoFailed
+        await events.waitFor(count: 4)  // started, videoStarting, videoStarted, videoFailed
         #expect(await events.settled().contains(.videoFailed(reason: "window closed")))
         #expect(await rec.isRecording)
         mic.yield(tone(seconds: 1))
@@ -566,3 +567,100 @@ struct VideoWindowTests {
     }
 }
 
+
+@Suite("Video during a meeting", .timeLimit(.minutes(1)))
+struct VideoControlTests {
+    private func eventually(_ condition: () async -> Bool) async {
+        for _ in 0..<500 {
+            if await condition() { return }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    private func running(
+        _ video: FakeVideo, disk: FakeDisk = FakeDisk(), includeVideo: Bool = false
+    ) async throws -> (MeetingRecorder, URL, AsyncStream<AudioChunk>.Continuation, Collector<RecorderEvent>) {
+        let dir = tempDirectory()
+        let rec = recorder(disk: disk, video: video, flush: 1)
+        let events = Collector(rec.events())
+        let (mic, continuation) = AsyncStream<AudioChunk>.makeStream()
+        try await rec.start(config: RecordingConfig(directory: dir, includeVideo: includeVideo), mic: mic, remote: stream([]))
+        return (rec, dir, continuation, events)
+    }
+
+    private func saw(_ events: Collector<RecorderEvent>, _ wanted: RecorderEvent) async -> Bool {
+        await eventually { await events.settled().contains(wanted) }
+        return await events.settled().contains(wanted)
+    }
+
+    @Test("turning video on, off and on again writes one file per stretch")
+    func segments() async throws {
+        let log = CallLog()
+        let (rec, dir, mic, events) = try await running(FakeVideo(log: log))
+        await rec.setVideo(true)
+        #expect(await saw(events, .videoStarted))
+        await rec.setVideo(false)
+        #expect(await saw(events, .videoStopped))
+        await rec.setVideo(true)
+        await eventually { await log.entries.filter { $0 == "video.start" }.count == 2 }
+        await eventually { (try? RecordingManifest.read(from: dir))?.videoSegments?.count == 2 }
+        mic.yield(tone(seconds: 1))
+        mic.finish()
+        let recording = try await rec.stop()
+        #expect(recording.tracks.filter { $0.role == .video }.map(\.relativePath) == ["video.mov", "video-2.mov"])
+        #expect(try RecordingManifest.read(from: dir).videoSegments?.map(\.file) == ["video.mov", "video-2.mov"])
+        #expect(await log.entries == ["video.start", "video.stop", "video.start", "video.stop"])
+    }
+
+    @Test("a closed window is said, its file kept, and video can be started again")
+    func windowClosed() async throws {
+        let log = CallLog()
+        let video = FakeVideo(log: log)
+        let (rec, _, mic, events) = try await running(video, includeVideo: true)
+        #expect(await saw(events, .videoStarted))
+        video.send(.paused)
+        #expect(await saw(events, .videoPaused))
+        video.send(.resumed)
+        #expect(await saw(events, .videoResumed))
+        video.send(.windowClosed)
+        #expect(await saw(events, .videoWindowClosed))
+        await eventually { await log.entries.contains("video.stop") }
+        #expect(await rec.isRecording)
+        await rec.setVideo(true)
+        await eventually { await log.entries.filter { $0 == "video.start" }.count == 2 }
+        mic.yield(tone(seconds: 1))
+        mic.finish()
+        let recording = try await rec.stop()
+        #expect(recording.tracks.filter { $0.role == .video }.count == 2)
+    }
+
+    @Test("video does not start without room for it, and stops before audio does")
+    func diskLow() async throws {
+        let log = CallLog()
+        let disk = FakeDisk(2_000)
+        let (rec, _, mic, events) = try await running(FakeVideo(reserve: 5_000, log: log), disk: disk, includeVideo: true)
+        #expect(await saw(events, .videoDiskLow))
+        #expect(await log.entries.isEmpty)
+        disk.set(10_000)
+        await rec.setVideo(true)
+        await eventually { await log.entries == ["video.start"] }
+        await eventually { await events.settled().contains(.videoStarted) }
+        disk.set(3_000)  // above what audio needs, below what video keeps free
+        mic.yield(tone(seconds: 1))
+        await eventually { await log.entries.contains("video.stop") }
+        #expect(await log.entries == ["video.start", "video.stop"])
+        #expect(await rec.isRecording)
+        mic.finish()
+        _ = try await rec.stop()
+    }
+
+    @Test("the latest level of each track is reported")
+    func levels() async throws {
+        let (rec, _, mic, _) = try await running(FakeVideo(log: CallLog()))
+        mic.yield(tone(seconds: 0.5))
+        await eventually { (await rec.levels()?.microphone ?? 0) > 0 }
+        #expect(await rec.levels()?.computer == 0)
+        mic.finish()
+        _ = try await rec.stop()
+    }
+}

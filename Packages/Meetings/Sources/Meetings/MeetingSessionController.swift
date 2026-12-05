@@ -610,6 +610,15 @@ public actor MeetingSessionController {
     /// Bookmark at the current capture time (MTG-AC-14). Recorded sessions keep it in the crash-safe manifest (and the
     /// finalizer saves it on the final transcript); transcribe-only sessions attach it to the live transcript at stop
     /// when a `TranscriptRepository` was provided.
+    /// Turns window video on or off for the running recording only; the app's policy is not changed.
+    public func setVideo(_ on: Bool) async {
+        guard let recorder = active?.recorder else { return }
+        active?.info.recordsVideo = on
+        await recorder.setVideo(on)
+    }
+
+    public func levels() async -> TrackLevels? { await active?.recorder?.levels() }
+
     public func addBookmark(note: String = "") async {
         guard let state = active else { return }
         let time = max(0, clock.now().timeIntervalSince(state.timelineStart))

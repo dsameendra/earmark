@@ -63,6 +63,9 @@ public actor MeetingSessionController {
         var mic: (any AudioSource)?
         var remote: (any AudioSource)?
         var helpers: [Task<Void, Never>]
+        /// Follows the computer-audio source's health. Cancelled before the sources are stopped, so our own stop is not
+        /// reported as a failure.
+        var remoteWatcher: Task<Void, Never>?
         /// When capture actually began; bookmark times and the recording timeline are measured from here, not from the
         /// detector's (earlier) meeting start.
         var timelineStart: Date
@@ -224,6 +227,7 @@ public actor MeetingSessionController {
             }
         }
         guard info.recording || info.transcribing else {
+            state.remoteWatcher?.cancel()
             meeting.deletedAt = clock.now()
             try? await meetings.save(meeting)
             return
@@ -265,19 +269,21 @@ public actor MeetingSessionController {
             state.remote = remote
             let health = remote.health
             let notify = broadcaster
-            state.helpers.append(
-                Task {
-                    var silent = false
-                    for await h in health {
-                        if h == .silent {
-                            silent = true
-                            notify.send(.remoteAudioSilent)
-                        } else if h == .running, silent {
-                            silent = false
-                            notify.send(.remoteAudioResumed)
-                        }
+            state.remoteWatcher = Task {
+                var silent = false
+                for await h in health {
+                    if Task.isCancelled { break }
+                    if h == .silent {
+                        silent = true
+                        notify.send(.remoteAudioSilent)
+                    } else if h == .running, silent {
+                        silent = false
+                        notify.send(.remoteAudioResumed)
+                    } else if h == .stopped {
+                        notify.send(.remoteAudioUnavailable(reason: "The computer audio capture stopped."))
                     }
-                })
+                }
+            }
         } catch {
             broadcaster.send(.remoteAudioUnavailable(reason: String(describing: error)))
         }
@@ -292,6 +298,7 @@ public actor MeetingSessionController {
                 config: RecordingConfig(directory: directory, separateTracks: true, mixTrack: true, includeVideo: video), mic: micStream,
                 remote: remoteStream)
         } catch {
+            state.remoteWatcher?.cancel()
             await mic.stop()
             await state.remote?.stop()
             state.remote = nil
@@ -308,6 +315,7 @@ public actor MeetingSessionController {
     public func stopSession() async -> JobID? {
         guard var state = active else { return nil }
         active = nil
+        state.remoteWatcher?.cancel()
         await state.mic?.stop()
         await state.remote?.stop()
         var recording: Recording?

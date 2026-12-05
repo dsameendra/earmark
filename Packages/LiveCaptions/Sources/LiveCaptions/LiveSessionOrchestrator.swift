@@ -250,7 +250,12 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
                         self.eventBus.send(.captureProblem(.captureSilent(reason: "No audio is arriving from the selected source")))
                     case .deviceChanged(let to):
                         self.eventBus.send(.deviceFallback(to: to))
-                    case .running, .stopped:
+                    case .stopped:
+                        // Not stopped by us: the source gave up (a tap that could not be rebuilt).
+                        if !ctx.sourcesStopped, ctx.phase == .running {
+                            self.eventBus.send(.captureProblem(.other(Self.sourceEndedMessage(source.tag))))
+                        }
+                    case .running:
                         break
                     }
                 }
@@ -660,6 +665,11 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
     private func setState(_ new: LiveSessionState) {
         currentState = new
         stateBus.send(new)
+    }
+
+    static func sourceEndedMessage(_ tag: AudioSourceTag) -> String {
+        if case .mic = tag { return "The microphone stopped and could not be restarted." }
+        return "Computer audio stopped and could not be restarted."
     }
 
     static func mapEngineError(_ error: any Error, engine: EngineID) -> AppError {

@@ -28,9 +28,12 @@ public final class SystemAudioSource: ErrorReportingAudioSource, Sendable {
     /// - Parameters:
     ///   - backends: Injected for tests; defaults to `[ProcessTapBackend, ScreenCaptureKitBackend]`.
     ///   - permissions: Optional; a `.denied` system-audio-recording status fails fast with `permissionDenied`.
+    ///   - restartDelays: Waits between attempts to rebuild a capture that failed to restart. When they are used up the
+    ///     source stops: `health` emits `.stopped` and its streams end.
     public init(
         target: SystemAudioTarget = .system, configuration: CaptureConfiguration = CaptureConfiguration(),
-        permissions: (any PermissionsServicing)? = nil, backends: [any AudioCaptureBackend]? = nil
+        permissions: (any PermissionsServicing)? = nil, backends: [any AudioCaptureBackend]? = nil,
+        restartDelays: [Duration] = SystemAudioSource.defaultRestartDelays
     ) {
         switch target {
         case .system: tag = .system
@@ -46,8 +49,10 @@ public final class SystemAudioSource: ErrorReportingAudioSource, Sendable {
         controller = SystemAudioController(
             tag: tag, configuration: configuration, channels: channels, permissions: permissions,
             backends: backends ?? [ProcessTapBackend(target: target), ScreenCaptureKitBackend(target: target)],
-            silenceIsExpected: expected)
+            silenceIsExpected: expected, restartDelays: restartDelays)
     }
+
+    public static let defaultRestartDelays: [Duration] = [.milliseconds(500), .seconds(1), .seconds(2), .seconds(4), .seconds(8)]
 
     /// Name of the backend that is capturing (`"processTap"`, `"screenCaptureKit"`), nil before `start()`.
     public var activeBackendName: String? { controller.activeBackendName }
@@ -64,13 +69,16 @@ actor SystemAudioController {
     private let activeName = Mutex<String?>(nil)
     private var started = false
     private var watcher: Task<Void, Never>?
+    private let restartDelays: [Duration]
 
     nonisolated var activeBackendName: String? { activeName.withLock { $0 } }
 
     init(
         tag: AudioSourceTag, configuration: CaptureConfiguration, channels: CaptureChannels, permissions: (any PermissionsServicing)?,
-        backends: [any AudioCaptureBackend], silenceIsExpected: @escaping @Sendable () -> Bool = { false }
+        backends: [any AudioCaptureBackend], silenceIsExpected: @escaping @Sendable () -> Bool = { false },
+        restartDelays: [Duration] = SystemAudioSource.defaultRestartDelays
     ) {
+        self.restartDelays = restartDelays
         self.channels = channels
         self.permissions = permissions
         self.backends = backends
@@ -121,11 +129,23 @@ actor SystemAudioController {
         }
     }
 
+    /// A failed restart leaves no running backend, so it is retried; if it never comes back the source ends, which
+    /// consumers see as `.stopped` (never a source that looks alive and delivers nothing).
     private func restartBackend() async {
-        do {
-            try await session.restart(deviceUID: nil)
-        } catch {
-            channels.errorContinuation.yield((error as? AppError) ?? .deviceUnavailable)
+        var delays = restartDelays[...]
+        while !Task.isCancelled {
+            do {
+                try await session.restart(deviceUID: nil)
+                return
+            } catch {
+                guard let delay = delays.popFirst() else {
+                    guard !Task.isCancelled else { return }
+                    channels.errorContinuation.yield((error as? AppError) ?? .deviceUnavailable)
+                    await session.stop()
+                    return
+                }
+                do { try await Task.sleep(for: delay) } catch { return }
+            }
         }
     }
 }

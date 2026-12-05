@@ -395,6 +395,17 @@ struct LiveSessionOrchestratorTests {
         _ = await rig.orchestrator.stop()
     }
 
+    @Test("A source that gives up on its own is reported; stopping the session is not")
+    func sourceEndedOnItsOwn() async throws {
+        let rig = makeRig(script: [])
+        let events = Recorder(rig.orchestrator.events())
+        try await rig.orchestrator.start(LiveSessionConfig(source: .system))
+        rig.source.report(.stopped)
+        #expect(await waitUntil { !events.all.isEmpty })
+        if case .captureProblem(.other) = events.all.first {} else { Issue.record("expected a capture problem") }
+        _ = await rig.orchestrator.stop()
+    }
+
     // MARK: translation (LIVE-AC-13)
 
     @Test("live translation does not suppress a distinct Chinese writing system")

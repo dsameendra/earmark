@@ -31,6 +31,7 @@ private final class FakeSources: MeetingAudioSourceProviding {
     let remoteFailure: AppError?
     let log: CallLog
     let hold: Latch?
+    let remoteHealth = AsyncStream.makeStream(of: AudioSourceHealth.self)
     init(remoteFailure: AppError? = nil, log: CallLog, hold: Latch? = nil) {
         self.remoteFailure = remoteFailure
         self.log = log
@@ -45,7 +46,8 @@ private final class FakeSources: MeetingAudioSourceProviding {
         return micSource(deviceUID: await preferredMicDeviceUID())
     }
     func remoteSource(for app: MeetingApp) -> any AudioSource {
-        StubSource(tag: .app(bundleID: app.bundleIDs[0]), failure: remoteFailure, name: "remote", log: log)
+        StubSource(
+            tag: .app(bundleID: app.bundleIDs[0]), failure: remoteFailure, name: "remote", log: log, healthFeed: remoteHealth)
     }
 }
 
@@ -54,7 +56,12 @@ private final class StubSource: AudioSource {
     let failure: AppError?
     let name: String
     let log: CallLog
-    init(tag: AudioSourceTag, failure: AppError?, name: String, log: CallLog) {
+    let healthFeed: (stream: AsyncStream<AudioSourceHealth>, continuation: AsyncStream<AudioSourceHealth>.Continuation)?
+    init(
+        tag: AudioSourceTag, failure: AppError?, name: String, log: CallLog,
+        healthFeed: (stream: AsyncStream<AudioSourceHealth>, continuation: AsyncStream<AudioSourceHealth>.Continuation)? = nil
+    ) {
+        self.healthFeed = healthFeed
         self.tag = tag
         self.failure = failure
         self.name = name
@@ -65,9 +72,12 @@ private final class StubSource: AudioSource {
         await log.add("\(name).start")
         return AsyncStream { _ in }
     }
-    func stop() async { await log.add("\(name).stop") }
+    func stop() async {
+        healthFeed?.continuation.yield(.stopped)
+        await log.add("\(name).stop")
+    }
     var levels: AsyncStream<Float> { AsyncStream { $0.finish() } }
-    var health: AsyncStream<AudioSourceHealth> { AsyncStream { $0.finish() } }
+    var health: AsyncStream<AudioSourceHealth> { healthFeed?.stream ?? AsyncStream { $0.finish() } }
 }
 
 private final class FakeRecorder: BookmarkingRecorder {
@@ -144,15 +154,19 @@ private struct Rig {
 
     let latch = Latch()
 
+    let sources: FakeSources
+
     init(remoteFailure: AppError? = nil, recorderFails: Bool = false, holdStart: Bool = false) {
         let log = CallLog()
         self.live = FakeLive(log: log)
         let recorder = FakeRecorder(log: log, failStart: recorderFails)
         self.recorder = recorder
         let policies = MeetingPolicyStore(store: settings)
+        let sources = FakeSources(remoteFailure: remoteFailure, log: log, hold: holdStart ? latch : nil)
+        self.sources = sources
         controller = MeetingSessionController(
             detector: detector, policies: policies, consent: MeetingConsentStore(store: settings),
-            sources: FakeSources(remoteFailure: remoteFailure, log: log, hold: holdStart ? latch : nil), makeRecorder: { _ in recorder },
+            sources: sources, makeRecorder: { _ in recorder },
             recordingsRoot: { URL(fileURLWithPath: "/tmp/earmark-test-root") }, meetings: meetings, jobs: jobs, live: live,
             transcripts: transcripts, clock: clock)
         sessionEvents = Collector(controller.events())
@@ -371,6 +385,23 @@ struct ControllerTests {
         #expect(await rig.controller.currentSession?.recording == true)
         await rig.controller.handle(.ended(.zoom, at: rig.clock.now()))
         #expect(await rig.sessionEvents.settled().contains(.promptDismissed(.zoom)) == false)
+    }
+
+    @Test("computer audio that gives up mid-meeting is reported; the meeting's own stop is not")
+    func remoteDiesMidMeeting() async {
+        let rig = Rig()
+        await rig.setBehavior(.autoTranscribeAndRecord)
+        await rig.zoomStarted()
+        rig.sources.remoteHealth.continuation.yield(.stopped)
+        let events = await rig.sessionEvents.settled()
+        #expect(events.contains { if case .remoteAudioUnavailable = $0 { true } else { false } })
+
+        let clean = Rig()
+        await clean.setBehavior(.autoTranscribeAndRecord)
+        await clean.zoomStarted()
+        _ = await clean.controller.stopSession()
+        let after = await clean.sessionEvents.settled()
+        #expect(!after.contains { if case .remoteAudioUnavailable = $0 { true } else { false } })
     }
 
     // MTG-AC-16

@@ -132,6 +132,8 @@ final class LiveExtrasService: LiveSessionExtras, Sendable {
                 LiveNotice(
                     kind: .problem,
                     message: "No audio is arriving. Check the microphone and System Audio Recording permissions in System Settings.")
+            } else if case .other(let message) = error {
+                LiveNotice(kind: .problem, message: message)
             } else {
                 LiveNotice(kind: .problem, message: String(describing: error))
             }

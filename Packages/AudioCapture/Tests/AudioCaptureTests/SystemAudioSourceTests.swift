@@ -1,6 +1,7 @@
 import AppCore
 import AudioToolbox
 import Foundation
+import Synchronization
 import Testing
 
 @testable import AudioCapture
@@ -81,6 +82,34 @@ import Testing
         await source.stop()
     }
 
+    @Test func failedRestartIsRetriedUntilItComesBack() async throws {
+        let tap = ScriptedCaptureBackend()
+        let source = SystemAudioSource(
+            target: .system, configuration: testConfiguration(), backends: [tap], restartDelays: [.milliseconds(5), .milliseconds(5)])
+        let chunks = Recorder(try await source.start())
+        tap.failNextStart(with: .deviceUnavailable)
+        tap.emit(.configurationChanged)
+        #expect(await chunks.wait { _ in tap.snapshot.startCount == 2 })
+        tap.push(sine(count: 3_200, rate: 16_000))
+        #expect(await chunks.wait { $0.count >= 2 })
+        await source.stop()
+    }
+
+    @Test func restartThatNeverSucceedsEndsTheSourceVisibly() async throws {
+        let tap = FailsAfterFirstStart()
+        let source = SystemAudioSource(
+            target: .system, configuration: testConfiguration(), backends: [tap], restartDelays: [.milliseconds(5), .milliseconds(5)])
+        let health = Recorder(source.health)
+        let errors = Recorder(source.errors)
+        let chunks = Recorder(try await source.start())
+        tap.emit(.configurationChanged)
+        #expect(await health.wait { $0.contains(.stopped) })
+        #expect(await errors.wait { $0.contains(.deviceUnavailable) })
+        #expect(tap.attempts == 4)  // the first start, then one restart per delay and one more
+        _ = chunks
+        await source.stop()
+    }
+
     @Test func bundleIDMatchingIncludesHelpersButNotLookalikes() {
         // Pure matching rule used for process objects.
         func matches(_ candidate: String, _ bundleID: String) -> Bool { candidate == bundleID || candidate.hasPrefix(bundleID + ".") }
@@ -88,6 +117,26 @@ import Testing
         #expect(matches("us.zoom.xos.helper", "us.zoom.xos"))
         #expect(!matches("us.zoom.xosx", "us.zoom.xos"))
     }
+}
+
+/// Starts once; every later start fails.
+private final class FailsAfterFirstStart: AudioCaptureBackend, @unchecked Sendable {
+    let name = "flaky"
+    let events: AsyncStream<AudioBackendEvent>
+    private let continuation: AsyncStream<AudioBackendEvent>.Continuation
+    private let count = Mutex(0)
+    var attempts: Int { count.withLock { $0 } }
+    init() { (events, continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(8)) }
+    func emit(_ event: AudioBackendEvent) { continuation.yield(event) }
+    func start(deviceUID: String?, sink: AudioRenderSink) async throws -> CaptureFormat {
+        let attempt = count.withLock { value -> Int in
+            value += 1
+            return value
+        }
+        if attempt > 1 { throw AppError.deviceUnavailable }
+        return CaptureFormat(sampleRate: 16_000)
+    }
+    func stop() async {}
 }
 
 @Suite struct RenderSinkTests {

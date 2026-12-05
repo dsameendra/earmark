@@ -130,3 +130,36 @@ private func times(_ stream: AsyncStream<AudioChunk>) async -> [TimeInterval] {
         #expect(source.stops.withLock { $0 } == 1)
     }
 }
+
+@Suite(.timeLimit(.minutes(1))) struct SharedCaptureTests {
+    @Test func notEnabledTheSourceIsUntouchedAndNothingIsLent() {
+        let source = HandSource()
+        let capture = SharedCapture(isEnabled: false)
+        #expect(capture.share(source, as: .microphone) as AnyObject === source)
+        capture.lend(true)
+        #expect(capture.lent(.microphone) == nil)
+    }
+
+    @Test func theRecorderAndTheCaptionsReadOneCapture() async throws {
+        let source = HandSource()
+        let capture = SharedCapture(isEnabled: true)
+        let recorder = capture.share(source, as: .computer)
+        let recorded = Recorder(try await recorder.start())
+        #expect(capture.lent(.computer) == nil)  // the user's own captions are not the meeting's
+        capture.lend(true)
+        #expect(capture.lent(.microphone) == nil)
+        let captions = try #require(capture.lent(.computer))
+        capture.lend(false)
+        let heard = Recorder(try await captions.start())
+        source.send(4)
+        #expect(await recorded.wait { $0.count == 1 })
+        #expect(await heard.wait { $0.count == 1 })
+        #expect(source.starts.withLock { $0 } == 1)
+        await recorder.stop()
+        await captions.stop()
+        #expect(source.stops.withLock { $0 } == 1)
+        capture.lend(true)
+        #expect(capture.lent(.computer) == nil)  // ended: the next session makes its own
+        capture.end()
+    }
+}

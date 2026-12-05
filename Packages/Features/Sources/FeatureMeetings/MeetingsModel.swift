@@ -200,6 +200,8 @@ public final class MeetingsModel {
 
     /// What the running meeting screen needs to open its notes page.
     @ObservationIgnored let services: AppServices
+    /// The live transcript hears the same computer audio as the recording (N7).
+    var transcriptFollowsChoice: Bool { services.captureFeatures[.meetingTranscriptUsesMeetingApp] }
     @ObservationIgnored private let extras: (any LiveSessionExtras)?
     @ObservationIgnored private let jobs: any JobQueue
     @ObservationIgnored private var pendingSave: Task<Void, Never>?

@@ -187,6 +187,11 @@ struct MeetingScreenTests {
     func words() {
         let note = MeetingSourceText.computerAudioNote(.meetingApp, app: .zoom, targetBundleID: nil)
         #expect(note == "The recording captures Zoom. The live transcript hears all computer audio.")
+        let follows = MeetingSourceText.computerAudioNote(.meetingApp, app: .zoom, targetBundleID: nil, followsChoice: true)
+        #expect(follows == "Only Zoom is recorded and transcribed from the computer.")
+        #expect(
+            MeetingSourceText.transcribeOnlyNote(MeetingSourceChoice(), onlyApp: "Zoom")
+                == "Your microphone and Zoom are transcribed. Nothing is recorded.")
         #expect(MeetingSourceText.meetingAppName(.meet, targetBundleID: "com.apple.Safari") == "Safari")
         #expect(MeetingSourceText.meetingAppName(.meet, targetBundleID: nil) == "Meeting browser")
         #expect(MeetingSourceText.captureState(recording: true, video: true) == "Recording audio and video")

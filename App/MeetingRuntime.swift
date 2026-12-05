@@ -144,6 +144,10 @@ struct SystemMeetingSources: MeetingAudioSourceProviding {
         self.liveAudio = liveAudio
     }
 
+    var transcriptFollowsMeetingChoice: Bool { features[.meetingTranscriptUsesMeetingApp] }
+    func shareCapturesWithCaptions(_ on: Bool) async { liveAudio.captures.lend(on) }
+    func endSharedCaptures() async { liveAudio.captures.end() }
+
     func shareCaptureOrigin(_ hostTime: UInt64?) async -> Bool {
         origin.withLock { $0 = hostTime }
         liveAudio.shareOrigin(hostTime)
@@ -163,9 +167,10 @@ struct SystemMeetingSources: MeetingAudioSourceProviding {
     }
 
     func makeMicSource() async -> any AudioSource {
-        MicrophoneSource(
+        let source = MicrophoneSource(
             deviceUID: await preferredMicDeviceUID(), voiceProcessing: await MicrophonePreference.voiceProcessing(store: settings),
             configuration: configuration, permissions: permissions)
+        return liveAudio.captures.share(source, as: .microphone)
     }
 
     func captionLanguage(for app: MeetingApp) -> LanguageMode? { targets.choice(for: app).captionLanguage }
@@ -183,9 +188,10 @@ struct SystemMeetingSources: MeetingAudioSourceProviding {
         // All computer audio only when the user chose it: a missing app is never widened to it.
         let target: SystemAudioTarget =
             targets.choice(for: app).computerAudio == .allApps ? .system : .app(bundleID: Self.bundleID(for: app, chosen: targets.target(for: app)))
-        return SystemAudioSource(
+        let source = SystemAudioSource(
             target: target, configuration: configuration, permissions: permissions, features: features,
             onAudio: permissions.audioActivityReport())
+        return liveAudio.captures.share(source, as: .computer)
     }
 
     /// What to capture for `app`: the source the user picked, else the running app matching the product (Zoom, new or classic

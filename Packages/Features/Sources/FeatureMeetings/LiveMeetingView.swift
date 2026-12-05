@@ -428,17 +428,23 @@ struct LiveMeetingSources: View {
         }
     }
 
+    private var onlyApp: String? {
+        guard model.transcriptFollowsChoice else { return nil }
+        return MeetingSourceText.meetingAppName(current.app, targetBundleID: model.captureTargetBundleID)
+    }
+
     private var computerAudio: String {
         // A transcribe-only meeting has the live transcript alone, which hears everything.
-        guard records else { return audio == .off ? "Off" : "All apps" }
+        guard records || model.transcriptFollowsChoice else { return audio == .off ? "Off" : "All apps" }
         return MeetingSourceText.computerAudioName(audio, app: current.app, targetBundleID: model.captureTargetBundleID)
     }
 
     private var note: String {
         let heard =
             records
-            ? MeetingSourceText.note(choice, app: current.app, targetBundleID: model.captureTargetBundleID)
-            : MeetingSourceText.transcribeOnlyNote(choice)
+            ? MeetingSourceText.note(
+                choice, app: current.app, targetBundleID: model.captureTargetBundleID, followsChoice: model.transcriptFollowsChoice)
+            : MeetingSourceText.transcribeOnlyNote(choice, onlyApp: onlyApp)
         guard records else { return heard }
         let sources = heard + " Audio sources are chosen before the meeting starts; video can change at any time."
         guard model.videoState.isOn else { return sources }

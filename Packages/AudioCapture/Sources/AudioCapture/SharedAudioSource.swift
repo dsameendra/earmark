@@ -26,6 +26,9 @@ public final class SharedAudioSource: Sendable {
         self.chunkBufferCount = chunkBufferCount
     }
 
+    /// The capture has ended (or failed to start) and cannot be joined.
+    var isClosed: Bool { state.withLock { $0.closed } }
+
     /// A new consumer's view of the capture. Read its streams before or after `start()`; stop it when done.
     public func branch() -> SharedAudioBranch {
         let id = UUID()

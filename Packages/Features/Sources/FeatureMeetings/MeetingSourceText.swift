@@ -28,10 +28,13 @@ public enum MeetingSourceText {
 
     public static let chooseAudio = "Choose a microphone or computer audio"
 
-    /// What the next capture would hear, in a sentence or two.
-    public static func note(_ choice: MeetingSourceChoice, app: MeetingApp, targetBundleID: String?) -> String {
+    /// What the next capture would hear, in a sentence or two. `followsChoice` says the live transcript hears the same
+    /// computer audio as the recording (N7).
+    public static func note(
+        _ choice: MeetingSourceChoice, app: MeetingApp, targetBundleID: String?, followsChoice: Bool = false
+    ) -> String {
         guard choice.isValid else { return chooseAudio + "." }
-        let note = computerAudioNote(choice.computerAudio, app: app, targetBundleID: targetBundleID)
+        let note = computerAudioNote(choice.computerAudio, app: app, targetBundleID: targetBundleID, followsChoice: followsChoice)
         return choice.microphone ? note : note + " The microphone is off."
     }
 
@@ -43,16 +46,19 @@ public enum MeetingSourceText {
         return choice.microphone ? name : name + ", microphone off"
     }
 
-    /// The live transcript still listens to all computer audio, whatever the recording captures.
+    /// Without N7 the live transcript still listens to all computer audio, whatever the recording captures.
     public static func computerAudioNote(
-        _ audio: MeetingSourceChoice.ComputerAudio, app: MeetingApp, targetBundleID: String?
+        _ audio: MeetingSourceChoice.ComputerAudio, app: MeetingApp, targetBundleID: String?, followsChoice: Bool = false
     ) -> String {
         switch audio {
         case .allApps: return "Everything the Mac plays is recorded and transcribed."
         case .off: return "Computer audio is off. Only the microphone is recorded and transcribed."
         case .meetingApp:
             let name = meetingAppName(app, targetBundleID: targetBundleID)
-            var note = "The recording captures \(name). The live transcript hears all computer audio."
+            var note =
+                followsChoice
+                ? "Only \(name) is recorded and transcribed from the computer."
+                : "The recording captures \(name). The live transcript hears all computer audio."
             if app == .meet || app == .browser { note += " A browser means all its tabs." }
             return note
         }
@@ -69,7 +75,12 @@ public enum MeetingSourceText {
         return "Recording carries on. After you stop, the whole recording is transcribed, including this part."
     }
 
-    public static func transcribeOnlyNote(_ choice: MeetingSourceChoice) -> String {
+    /// `onlyApp` names the one app a transcribe-only meeting hears from the computer (N7); nil means all of them.
+    public static func transcribeOnlyNote(_ choice: MeetingSourceChoice, onlyApp: String? = nil) -> String {
+        if let onlyApp, choice.computerAudio == .meetingApp {
+            let heard = choice.microphone ? "Your microphone and \(onlyApp) are transcribed." : "Only \(onlyApp) is transcribed."
+            return heard + " Nothing is recorded."
+        }
         if choice.computerAudio == .off { return "Only the microphone is transcribed. Nothing is recorded." }
         if !choice.microphone { return "Everything the Mac plays is transcribed; the microphone is off. Nothing is recorded." }
         return "Everything the Mac plays is transcribed. Nothing is recorded."

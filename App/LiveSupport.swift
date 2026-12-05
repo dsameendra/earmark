@@ -14,6 +14,8 @@ final class LiveAudioProvider: LiveAudioProviding, Sendable {
     private let settings: any SettingsStore
     private let deviceProvider: any AudioDeviceProviding
     private let features: CaptureFeatures
+    /// A meeting's own captures, lent to its captions.
+    let captures: SharedCapture
     private let levelBus = FeatureSupport.Broadcaster<Float>()
     private let laneLevels = OSAllocatedUnfairLock<[Int: Float]>(initialState: [:])
     private let sharedOrigin = OSAllocatedUnfairLock<UInt64?>(initialState: nil)
@@ -23,6 +25,7 @@ final class LiveAudioProvider: LiveAudioProviding, Sendable {
         features: CaptureFeatures
     ) {
         self.features = features
+        captures = SharedCapture(isEnabled: features[.meetingTranscriptUsesMeetingApp])
         self.permissions = permissions
         self.settings = settings
         self.deviceProvider = deviceProvider
@@ -51,13 +54,15 @@ final class LiveAudioProvider: LiveAudioProviding, Sendable {
         var origin = sharedOrigin.withLock { $0 }
         if origin == nil, source.microphone != nil, source.computerAudio != nil { origin = mach_absolute_time() }
         let configuration = CaptureConfiguration(originHostTime: origin)
-        func mic(_ uid: String?) -> MicrophoneSource {
-            MicrophoneSource(
+        func mic(_ uid: String?) -> any AudioSource {
+            if let shared = captures.lent(.microphone) { return shared }
+            return MicrophoneSource(
                 deviceUID: uid, voiceProcessing: voiceProcessing, configuration: configuration, permissions: permissions,
                 deviceProvider: deviceProvider)
         }
-        func computer(_ target: SystemAudioTarget) -> SystemAudioSource {
-            SystemAudioSource(
+        func computer(_ target: SystemAudioTarget) -> any AudioSource {
+            if let shared = captures.lent(.computer) { return shared }
+            return SystemAudioSource(
                 target: target, configuration: configuration, permissions: permissions, features: features,
                 onAudio: permissions.audioActivityReport())
         }

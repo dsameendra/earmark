@@ -21,6 +21,12 @@ public protocol MeetingAudioSourceProviding: Sendable {
     func capturedAudio(for app: MeetingApp) -> CapturedAudioInfo?
     /// The spoken language chosen for this app's meetings; nil follows the user's setting.
     func captionLanguage(for app: MeetingApp) -> LanguageMode?
+    /// True when the live transcript hears the meeting's computer-audio choice through the recording's own captures (N7).
+    var transcriptFollowsMeetingChoice: Bool { get }
+    /// While true, live-caption lanes being created are taken from the recording's captures.
+    func shareCapturesWithCaptions(_ on: Bool) async
+    /// The meeting is over: its captures are not handed out again.
+    func endSharedCaptures() async
 }
 
 extension MeetingAudioSourceProviding {
@@ -30,6 +36,9 @@ extension MeetingAudioSourceProviding {
     public func shareCaptureOrigin(_ hostTime: UInt64?) async -> Bool { false }
     public func capturedAudio(for app: MeetingApp) -> CapturedAudioInfo? { nil }
     public func captionLanguage(for app: MeetingApp) -> LanguageMode? { nil }
+    public var transcriptFollowsMeetingChoice: Bool { false }
+    public func shareCapturesWithCaptions(_ on: Bool) async {}
+    public func endSharedCaptures() async {}
 
     /// Which audio parts are on for `app`: both unless what is asked for says otherwise.
     func audioParts(for app: MeetingApp) -> (microphone: Bool, computer: Bool) {
@@ -313,8 +322,9 @@ public actor MeetingSessionController {
         let started = startedAt ?? clock.now()
         // A transcribe-only meeting has the live transcript alone, whose computer audio is everything.
         let everything: ComputerAudio? = parts.computer ? .allApps : nil
+        // With N7 the transcript hears the choice too, so it is what a transcribe-only meeting is asked for.
         let heard =
-            record
+            record || sources.transcriptFollowsMeetingChoice
             ? sources.capturedAudio(for: app) : CapturedAudioInfo(microphone: parts.microphone, computerAudio: everything)
         var meeting = Meeting(app: app, startedAt: started, capturedAudio: heard, title: requestedTitle)
         startingMeetingID = meeting.id
@@ -343,7 +353,7 @@ public actor MeetingSessionController {
         } else if transcribe, let live {
             do {
                 liveStartPending = true
-                let sharesClock = try await startLive(live, app: app, origin: state.captureOrigin)
+                let sharesClock = try await startLive(live, state)
                 // Remember which live session is this meeting's, so stopping the meeting never touches another one.
                 state.startedLive = true
                 await noteLiveStart(&state, sharesClock: sharesClock)
@@ -358,6 +368,7 @@ public actor MeetingSessionController {
         }
         guard info.recording || info.transcribing else {
             state.remoteWatcher?.cancel()
+            await sources.endSharedCaptures()
             meeting.deletedAt = clock.now()
             try? await meetings.save(meeting)
             return false
@@ -376,14 +387,18 @@ public actor MeetingSessionController {
     }
 
     /// Starts live captions on the recording's clock when there is one. Returns whether they share it.
-    private func startLive(_ live: any LiveSessionControlling, app: MeetingApp, origin: UInt64?) async throws -> Bool {
-        let config = await liveConfig(for: app)
+    private func startLive(_ live: any LiveSessionControlling, _ state: Active) async throws -> Bool {
+        let config = await liveConfig(for: state)
         var shares = false
-        if let origin { shares = await sources.shareCaptureOrigin(origin) }
+        if let origin = state.captureOrigin { shares = await sources.shareCaptureOrigin(origin) }
+        // Only a running recording has captures to lend.
+        if state.recorder != nil { await sources.shareCapturesWithCaptions(true) }
         do { try await live.start(config) } catch {
+            await sources.shareCapturesWithCaptions(false)
             if shares { _ = await sources.shareCaptureOrigin(nil) }
             throw error
         }
+        await sources.shareCapturesWithCaptions(false)
         if shares { _ = await sources.shareCaptureOrigin(nil) }
         return shares
     }
@@ -396,19 +411,31 @@ public actor MeetingSessionController {
         await state.recorder?.setLiveStartOffset(sharesClock ? 0 : max(0, clock.now().timeIntervalSince(began)))
     }
 
-    private func liveConfig(for app: MeetingApp) async -> LiveSessionConfig {
+    private func liveConfig(for state: Active) async -> LiveSessionConfig {
+        let app = state.info.app
         let captions = await captionSettings()
         let parts = sources.audioParts(for: app)
+        let follows = sources.transcriptFollowsMeetingChoice
+        var computer: ComputerAudio? = parts.computer ? .allApps : nil
+        if follows, let asked = state.meeting.capturedAudio {
+            computer = asked.computerAudio
+            // The recording could not capture it and carries on with the microphone; so does the transcript.
+            if parts.microphone, state.recorder != nil, state.remote == nil { computer = nil }
+        }
         let source: CaptureSource
-        if !parts.computer {
-            source = .mic(deviceUID: await sources.preferredMicDeviceUID())
-        } else if parts.microphone {
-            source = .micAndSystem(deviceUID: await sources.preferredMicDeviceUID(), lanes: true)
+        if let computer {
+            let uid = parts.microphone ? await sources.preferredMicDeviceUID() : nil
+            if computer.mode == .allApps {
+                source = parts.microphone ? .micAndSystem(deviceUID: uid, lanes: true) : .system
+            } else {
+                // Exactly the chosen apps: never widened to all computer audio.
+                source = .computer(computer, microphone: parts.microphone ? MicrophoneChoice(deviceUID: uid) : nil)
+            }
         } else {
-            source = .system
+            source = .mic(deviceUID: await sources.preferredMicDeviceUID())
         }
         return LiveSessionConfig(
-            source: source, languageMode: sources.captionLanguage(for: app) ?? captions.language, diarize: parts.computer,
+            source: source, languageMode: sources.captionLanguage(for: app) ?? captions.language, diarize: computer != nil,
             translateTo: captions.translateTo, saveAsTranscript: true)
     }
 
@@ -426,7 +453,7 @@ public actor MeetingSessionController {
         guard active?.info.meetingID == meetingID else { return false }
         liveStartPending = true
         let sharesClock: Bool
-        do { sharesClock = try await startLive(live, app: state.info.app, origin: state.captureOrigin) } catch {
+        do { sharesClock = try await startLive(live, state) } catch {
             broadcaster.send(.liveTranscriptUnavailable(message: "Live transcription failed to start: \(error)"))
             return false
         }
@@ -620,6 +647,7 @@ public actor MeetingSessionController {
             }
         }
         let liveID = await stopOwnLiveSession(state)
+        await sources.endSharedCaptures()
         // Renamed while the capture was closing.
         if let renamed = stopping, renamed.id == state.meeting.id, renamed.title != state.meeting.title {
             state.meeting.title = renamed.title

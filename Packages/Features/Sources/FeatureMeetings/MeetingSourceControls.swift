@@ -33,7 +33,10 @@ struct MeetingSourceControls: View {
                     }
                 }
             }
-            note(MeetingSourceText.note(model.sourceChoice(for: app), app: app, targetBundleID: targetBundleID))
+            note(
+                MeetingSourceText.note(
+                    model.sourceChoice(for: app), app: app, targetBundleID: targetBundleID,
+                    followsChoice: model.transcriptFollowsChoice))
                 .accessibilityIdentifier("meetings.sources.note")
             if model.sourceChoice(for: app).captionLanguage != nil {
                 note("This language is also used for the transcript made after you stop.")
@@ -225,7 +228,10 @@ struct ComputerAudioChoices: View {
             choice(.allApps, "All apps")
             choice(.off, "Off")
             Divider()
-            Text(MeetingSourceText.note(model.sourceChoice(for: app), app: app, targetBundleID: targetBundleID))
+            Text(
+                MeetingSourceText.note(
+                    model.sourceChoice(for: app), app: app, targetBundleID: targetBundleID,
+                    followsChoice: model.transcriptFollowsChoice))
                 .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
         }

@@ -298,6 +298,7 @@ final class AppEnvironment {
                 router: DefaultEngineRouter(), hardware: hardware, models: models, engines: engines, explicitModel: explicitModel),
             translation: translation.service,
             mediaRoots: { [recordings = meetings.recordingsRoot] in [await recordings()] + MediaFiles.defaultRoots })
+        services.captureFeatures = captureFeatures
         services.workspace = makeWorkspace(database: database, settings: settings)
         // Live transcription has priority over chat.
         services.workspace.transcriptionBehind = { [session = live.session] in session.transcriptionBehind() }

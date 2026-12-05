@@ -40,6 +40,12 @@ private final class FakeSources: MeetingAudioSourceProviding {
     /// What the next captures are asked to hear, and in which language.
     let asked = Mutex<CapturedAudioInfo?>(nil)
     let language = Mutex<LanguageMode?>(nil)
+    /// N7: whether the transcript follows the meeting's choice, and when captures were lent or ended.
+    let follows = Mutex(false)
+    let sharing = Mutex<[String]>([])
+    var transcriptFollowsMeetingChoice: Bool { follows.withLock { $0 } }
+    func shareCapturesWithCaptions(_ on: Bool) async { sharing.withLock { $0.append(on ? "lend" : "stop lending") } }
+    func endSharedCaptures() async { sharing.withLock { $0.append("end") } }
     func capturedAudio(for app: MeetingApp) -> CapturedAudioInfo? { asked.withLock { $0 } }
     func captionLanguage(for app: MeetingApp) -> LanguageMode? { language.withLock { $0 } }
     let remoteDelay = Mutex<Latch?>(nil)
@@ -450,6 +456,50 @@ struct ControllerTests {
         let events = await rig.sessionEvents.settled()
         #expect(events.contains(.remoteAudioState(.waitingForApp)))
         #expect(events.last == .remoteAudioResumed)
+        await rig.controller.stopSession()
+    }
+
+    private static let zoomOnly = CapturedAudioInfo(
+        microphone: true, computerAudio: .chosen([CapturedApp(bundleID: "us.zoom.xos", name: "Zoom")]))
+
+    @Test("with the flag off the live transcript still hears all computer audio")
+    func transcriptHearsEverythingWhenFlagOff() async {
+        let rig = Rig()
+        rig.sources.asked.withLock { $0 = Self.zoomOnly }
+        await rig.controller.startSession(app: .zoom, transcribe: true, record: true)
+        guard case .micAndSystem(_, let lanes) = rig.live.configs.withLock { $0 }.last?.source else {
+            Issue.record("expected today's source")
+            return
+        }
+        #expect(lanes)
+        await rig.controller.stopSession()
+    }
+
+    @Test("the live transcript hears the meeting's choice from the recording's own captures", arguments: [true, false])
+    func transcriptFollowsChoice(record: Bool) async {
+        let rig = Rig()
+        rig.sources.follows.withLock { $0 = true }
+        rig.sources.asked.withLock { $0 = Self.zoomOnly }
+        await rig.controller.startSession(app: .zoom, transcribe: true, record: record)
+        guard case .computer(let audio, let microphone) = rig.live.configs.withLock { $0 }.last?.source else {
+            Issue.record("expected the chosen app")
+            return
+        }
+        #expect(audio == Self.zoomOnly.computerAudio && microphone != nil)
+        await rig.controller.stopSession()
+        #expect(rig.sources.sharing.withLock { $0 } == (record ? ["lend", "stop lending", "end"] : ["stop lending", "end"]))
+    }
+
+    @Test("computer audio the recording could not capture is left out of the transcript, never widened")
+    func transcriptWithoutFailedComputerAudio() async {
+        let rig = Rig(remoteFailure: .deviceUnavailable)
+        rig.sources.follows.withLock { $0 = true }
+        rig.sources.asked.withLock { $0 = Self.zoomOnly }
+        await rig.controller.startSession(app: .zoom, transcribe: true, record: true)
+        guard case .mic = rig.live.configs.withLock { $0 }.last?.source else {
+            Issue.record("expected the microphone alone")
+            return
+        }
         await rig.controller.stopSession()
     }
 

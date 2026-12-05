@@ -11,9 +11,9 @@ private final class HeldIntelligence: IntelligenceServicing {
     private let base = ScriptedIntelligence()
     private let waiting = OSAllocatedUnfairLock<[AsyncThrowingStream<ChatEvent, any Error>.Continuation]>(initialState: [])
     var asked: Int { waiting.withLock { $0.count } }
-    func release(_ index: Int, _ text: String) {
+    func release(_ index: Int, _ text: String, sources: [ChatSource] = []) {
         let continuation = waiting.withLock { $0[index] }
-        continuation.yield(.finished(text: text, sources: [], upTo: 40))
+        continuation.yield(.finished(text: text, sources: sources, upTo: 40))
         continuation.finish()
     }
     func availability() async -> IntelligenceAvailability { .available }
@@ -29,6 +29,15 @@ private final class HeldIntelligence: IntelligenceServicing {
 
 private struct SlideFiles: AppCore.AttachmentFileManaging {
     let repository: any AttachmentRepository
+    func appendImage(_ png: Data, to deck: AttachmentID?, title: String, transcript: TranscriptID) async throws -> AppCore.Attachment {
+        var saved =
+            try await repository.attachments(for: transcript).first { $0.id == deck }
+            ?? AppCore.Attachment(
+                transcriptID: transcript, role: .slides, kind: .images, title: title, relativePath: "captured", pageCount: 0)
+        saved.pageCount += 1
+        try await repository.save(saved)
+        return saved
+    }
     func attach(_ urls: [URL], role: AppCore.Attachment.Role, to transcript: TranscriptID) async throws -> [AppCore.Attachment] {
         let deck = AppCore.Attachment(
             transcriptID: transcript, role: role, kind: .pdf, title: urls[0].deletingPathExtension().lastPathComponent,
@@ -44,6 +53,9 @@ private final class DraftCapture: MeetingCapturing {
     private let videoBus = Broadcaster<MeetingVideoState>()
     let videoChoices = OSAllocatedUnfairLock<[Bool]>(initialState: [])
     func videoStates() -> AsyncStream<MeetingVideoState> { videoBus.stream(initial: .off) }
+    let frame = OSAllocatedUnfairLock<Data?>(initialState: nil)
+    func videoFrame() async -> Data? { frame.withLock { $0 } }
+    func report(_ state: MeetingVideoState) { videoBus.send(state) }
     func setVideo(_ on: Bool) async {
         videoChoices.withLock { $0.append(on) }
         videoBus.send(on ? .recording : .windowClosed)
@@ -76,6 +88,33 @@ private struct DraftLive: LiveSessionControlling {
     func activeTranscriptID() async -> TranscriptID? { draft }
     func state() -> AsyncStream<LiveSessionState> { AsyncStream { $0.yield(.running) } }
     func lines() -> AsyncStream<[CaptionLine]> { AsyncStream { _ in } }
+}
+
+private struct UnmovableNotes: NotesRepository {
+    let base = InMemoryNotes()
+    func notes(for transcript: TranscriptID) async throws -> TranscriptNotes? { try await base.notes(for: transcript) }
+    func save(_ notes: TranscriptNotes) async throws { try await base.save(notes) }
+    func versions(for transcript: TranscriptID) async throws -> [NotesVersion] { try await base.versions(for: transcript) }
+    func save(_ version: NotesVersion) async throws { try await base.save(version) }
+    func moveWorkspace(from: TranscriptID, to: TranscriptID) async throws { throw AppError.other("busy") }
+}
+
+/// Moves nothing until two callers are waiting, so both hand-overs have read the draft first.
+private actor PairedMoveNotes: NotesRepository {
+    private let base = InMemoryNotes()
+    private var waiting: CheckedContinuation<Void, Never>?
+    func notes(for transcript: TranscriptID) async throws -> TranscriptNotes? { try await base.notes(for: transcript) }
+    func save(_ notes: TranscriptNotes) async throws { try await base.save(notes) }
+    func versions(for transcript: TranscriptID) async throws -> [NotesVersion] { try await base.versions(for: transcript) }
+    func save(_ version: NotesVersion) async throws { try await base.save(version) }
+    func moveWorkspace(from: TranscriptID, to: TranscriptID) async throws {
+        if let first = waiting {
+            waiting = nil
+            first.resume()
+        } else {
+            await withCheckedContinuation { waiting = $0 }
+        }
+    }
 }
 
 @MainActor
@@ -181,12 +220,150 @@ struct InMeetingWorkspaceTests {
         let final = Transcript(title: "Final", source: .meeting, meetingID: meetingID, revisionOf: draft.id)
         var services = services(held, [draft, final])
         services.meetings = InMemoryMeetings(items: [Meeting(id: meetingID, app: .zoom, startedAt: Date(), transcriptID: final.id)])
+        await services.settings.set(3.0, for: SettingsKey.meetingLiveStartOffset(draft.id))
         let chat = ChatModel.shared(for: draft.id, services: services)
         chat.ask("Catch me up")
         await settle { held.asked == 1 }
-        held.release(0, "Late answer")
+        held.release(0, "Late answer", sources: [ChatSource(kind: .transcript, label: "00:20", time: 20)])
         await settle { !chat.isAnswering }
-        #expect(try await services.workspace.chat.messages(for: final.id).map(\.text) == ["Late answer"])
+        let stored = try await services.workspace.chat.messages(for: final.id)
+        #expect(stored.map(\.text) == ["Late answer"])
+        #expect(stored.first?.sources.map(\.label) == ["00:23"])
+    }
+
+    @Test("notes typed on the draft after it was moved arrive on the recording's clock (B-77)")
+    func lateNotesAreShifted() async throws {
+        let meetingID = MeetingID()
+        let draft = Transcript(title: "Draft", source: .meeting, meetingID: meetingID)
+        let final = Transcript(title: "Final", source: .meeting, meetingID: meetingID, revisionOf: draft.id)
+        var services = services(ScriptedIntelligence(), [draft, final])
+        services.meetings = InMemoryMeetings(items: [Meeting(id: meetingID, app: .zoom, startedAt: Date(), transcriptID: final.id)])
+        await services.settings.set(3.0, for: SettingsKey.meetingLiveStartOffset(draft.id))
+        try await services.workspace.notes.save(TranscriptNotes(transcriptID: draft.id, markdown: "Decided [00:58]"))
+        let page = WorkspaceModel(transcriptID: draft.id, services: services)
+        let opened = OSAllocatedUnfairLock<TranscriptID?>(initialState: nil)
+        page.onSuperseded = { id in opened.withLock { $0 = id } }
+        await page.start()
+        #expect(opened.withLock { $0 } == final.id)
+        #expect(try await services.workspace.notes.notes(for: final.id)?.markdown == "Decided [01:01]")
+        await page.stop()
+    }
+
+    @Test("slide times still on the draft move to the recording's clock")
+    func lateSlideLinksAreShifted() async throws {
+        let meetingID = MeetingID()
+        let draft = Transcript(title: "Draft", source: .meeting, meetingID: meetingID)
+        let final = Transcript(title: "Final", source: .meeting, meetingID: meetingID, revisionOf: draft.id)
+        var services = services(ScriptedIntelligence(), [draft, final])
+        services.meetings = InMemoryMeetings(items: [Meeting(id: meetingID, app: .zoom, startedAt: Date(), transcriptID: final.id)])
+        await services.settings.set(3.0, for: SettingsKey.meetingLiveStartOffset(draft.id))
+        let deck = AppCore.Attachment(
+            transcriptID: draft.id, role: .slides, kind: .images, title: "Captured slides", relativePath: "captured", pageCount: 1)
+        let attachments = services.workspace.attachments
+        try await attachments.save(deck)
+        try await attachments.replaceLinks([SlideLink(attachmentID: deck.id, page: 0, time: 20)], for: deck.id)
+        let page = WorkspaceModel(transcriptID: draft.id, services: services)
+        await page.start()
+        // The in-memory notes repository moves nothing for attachments, so only the times are checked.
+        #expect(try await attachments.links(for: deck.id).map(\.time) == [23])
+        await page.stop()
+    }
+
+    @Test("two hand-overs at once shift slide times once")
+    func concurrentHandOvers() async throws {
+        let meetingID = MeetingID()
+        let draft = Transcript(title: "Draft", source: .meeting, meetingID: meetingID)
+        let final = Transcript(title: "Final", source: .meeting, meetingID: meetingID, revisionOf: draft.id)
+        var services = services(ScriptedIntelligence(), [draft, final])
+        services.meetings = InMemoryMeetings(items: [Meeting(id: meetingID, app: .zoom, startedAt: Date(), transcriptID: final.id)])
+        services.workspace = WorkspaceServices(
+            folders: InMemoryFolders(), notes: PairedMoveNotes(), attachments: InMemoryAttachments(), chat: InMemoryChat())
+        await services.settings.set(3.0, for: SettingsKey.meetingLiveStartOffset(draft.id))
+        let deck = AppCore.Attachment(
+            transcriptID: draft.id, role: .slides, kind: .images, title: "Captured slides", relativePath: "captured", pageCount: 1)
+        let attachments = services.workspace.attachments
+        try await attachments.save(deck)
+        try await attachments.replaceLinks([SlideLink(attachmentID: deck.id, page: 0, time: 20)], for: deck.id)
+        let first = WorkspaceModel(transcriptID: draft.id, services: services)
+        let second = WorkspaceModel(transcriptID: draft.id, services: services)
+        async let one: Void = first.start()
+        async let two: Void = second.start()
+        _ = await (one, two)
+        #expect(try await attachments.links(for: deck.id).map(\.time) == [23])
+        await first.stop()
+        await second.stop()
+    }
+
+    @Test("a live draft whose notes cannot be moved can still be opened")
+    func unmovableDraftStays() async throws {
+        let meetingID = MeetingID()
+        let draft = Transcript(title: "Draft", source: .meeting, meetingID: meetingID)
+        let final = Transcript(title: "Final", source: .meeting, meetingID: meetingID, revisionOf: draft.id)
+        var services = services(ScriptedIntelligence(), [draft, final])
+        services.meetings = InMemoryMeetings(items: [Meeting(id: meetingID, app: .zoom, startedAt: Date(), transcriptID: final.id)])
+        services.workspace = WorkspaceServices(
+            folders: InMemoryFolders(), notes: UnmovableNotes(), attachments: InMemoryAttachments(), chat: InMemoryChat())
+        var opened: [TranscriptID] = []
+        // The first redirect says where the notes are; opening the draft from there must not bounce back.
+        for _ in 0..<2 {
+            let page = WorkspaceModel(transcriptID: draft.id, services: services)
+            page.onSuperseded = { opened.append($0) }
+            await page.start()
+            await page.stop()
+        }
+        #expect(opened == [final.id])
+    }
+
+    @Test("the finished transcript says its notes stayed on the draft, until they are moved or dismissed (B-69)")
+    func notesLeftOnDraftNotice() async throws {
+        let draft = TranscriptID()
+        let final = Transcript(title: "Final", source: .meeting)
+        let services = services(ScriptedIntelligence(), [final])
+        try await services.workspace.notes.save(TranscriptNotes(transcriptID: draft, markdown: "kept"))
+        let key = SettingsKey.meetingFinalizationNotice(final.id)
+        await services.settings.set(MeetingFinalizationNotice(notesLeftOn: draft), for: key)
+        let page = WorkspaceModel(transcriptID: final.id, services: services)
+        var opened: TranscriptID?
+        page.onSuperseded = { opened = $0 }
+        await page.refreshFinalizationNotice()
+        #expect(page.notice?.notesLeftOn == draft)
+        page.openDraft()
+        #expect(opened == draft)
+        // Nothing left on the draft: nothing to say.
+        try await services.workspace.notes.save(TranscriptNotes(transcriptID: draft, markdown: ""))
+        await page.refreshFinalizationNotice()
+        #expect(page.notice == nil)
+        await services.settings.set(MeetingFinalizationNotice(videoNotAttached: true), for: key)
+        await page.refreshFinalizationNotice()
+        #expect(page.notice?.videoNotAttached == true)
+        await page.dismissNotice()
+        await page.refreshFinalizationNotice()
+        #expect(page.notice == nil)
+    }
+
+    @Test("an answer waits while transcription is behind, can be stopped, and starts once it has caught up")
+    func chatWaitsForTranscription() async throws {
+        let held = HeldIntelligence()
+        let load = Broadcaster<Bool>()
+        let transcript = Transcript(title: "Live", source: .meeting)
+        var services = services(held, [transcript])
+        services.workspace.transcriptionBehind = { load.stream(initial: true) }
+        let chat = ChatModel.shared(for: transcript.id, services: services)
+        chat.ask("Catch me up")
+        await settle { chat.isWaitingForTranscription }
+        #expect(chat.isWaitingForTranscription && held.asked == 0)
+        chat.stop()
+        #expect(!chat.isWaitingForTranscription && !chat.isAnswering)
+
+        chat.ask("Decisions so far")
+        await settle { chat.isWaitingForTranscription }
+        #expect(held.asked == 0)
+        load.send(false)
+        await settle { held.asked == 1 }
+        #expect(held.asked == 1 && !chat.isWaitingForTranscription)
+        held.release(0, "Done")
+        await settle { !chat.isAnswering }
+        #expect(chat.messages.last?.text == "Done")
     }
 
     @Test("live sessions offer the three quick actions")
@@ -242,6 +419,25 @@ struct InMeetingWorkspaceTests {
 
         workspace.open(ChatSource(kind: .transcript, label: "00:20", time: 20))
         #expect(model.inspectorTab == .transcript)
+
+        // "Capture slide" is offered only while video is recording, and links the picture to this moment.
+        #expect(!model.canCaptureSlide)
+        #expect(await model.captureSlide() == nil)
+        capture.report(.recording)
+        await settle { model.canCaptureSlide }
+        #expect(await model.captureSlide() == nil)
+        #expect(model.captureSlideMessage != nil)
+        capture.frame.withLock { $0 = Data("frame".utf8) }
+        #expect(await model.captureSlide() == 1)
+        #expect(await model.captureSlide() == 2)
+        #expect(model.captureSlideMessage == nil)
+        #expect(workspace.deck?.title == "Captured slides" && workspace.deck?.pageCount == 2 && workspace.page == 1)
+        #expect(workspace.links.last?.page == 1)
+        let moment: TimeInterval = abs((workspace.links.last?.time ?? 0) - 100)
+        #expect(moment < 10)
+        capture.report(.paused)
+        await settle { !model.canCaptureSlide }
+        #expect(!model.canCaptureSlide)
 
         model.quickNoteDraft = "ask Priya"
         await model.saveQuickNote()

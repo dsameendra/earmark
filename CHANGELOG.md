@@ -13,12 +13,16 @@ Built and covered by automated tests. It has **not** been used on a real meeting
 - **Pause transcription** without pausing the recording. A recorded meeting is transcribed in full afterwards, including what was said while paused.
 - **Meetings stop by themselves** when a detected call ends, after a countdown with **Keep recording**.
 - **Video** is joined to the audio and attached to the transcript, and can be turned off and on during a meeting.
-- **Chat during a meeting**, including "Catch me up", recognised in English only.
+- **Chat during a meeting**, including "Catch me up", recognised in English only. An answer waits while the live transcript is catching up.
+- **Capture slide:** while video is recording, the picture of the meeting window can be added as a slide at that moment.
 - The live transcript of a meeting still hears all computer audio, even when the recording captures only the meeting app. Turning computer audio off leaves it out of both.
 
 ### Fixes
 - Capture problems are shown instead of failing silently; a quiet source is no longer reported as a missing permission.
 - Notes, names, bookmarks, highlights and speaker names are carried to the finished transcript, and a crash no longer strands them.
+- Times in chat answers and in late notes match the recording. If notes or video could not be moved to the finished transcript, it says so.
+- A recovered recording no longer claims computer audio that was only silence.
+- Buttons such as Stop stay readable when the Earmark window is not in front.
 - Meetings use your language and translation settings, and the Detection menu shows its choice.
 - Stopping captions from Live or the menu bar during a meeting stops the meeting rather than silently ending only its transcript.
 

@@ -336,6 +336,7 @@ final class FakeVideo: MeetingVideoRecording {
         if failStop { throw VideoRecordingError.noMeetingWindow }
     }
     func firstFrameHostSeconds() async -> Double? { firstFrame }
+    func latestFrame() async -> Data? { Data("frame".utf8) }
 }
 
 func segment(_ start: Double, _ end: Double, _ text: String) -> Segment {

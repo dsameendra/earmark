@@ -199,6 +199,65 @@ struct RecorderTests {
         #expect(RecordingRecovery.interruptedDirectories(in: root).isEmpty)
     }
 
+    @Test("recovery drops a computer track of nothing but zeros, as a normal stop does (B-83)", arguments: [false, true])
+    func recoverySilentTrack(heard: Bool) async throws {
+        let root = tempDirectory("root")
+        let dir = root.appendingPathComponent("m1")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        // Left open, as a crash leaves them. The silent microphone is never dropped.
+        let mic = try CAFTrackWriter(url: dir.appendingPathComponent("mic.caf"))
+        try mic.append([Float](repeating: 0, count: 16_000))
+        let remote = try CAFTrackWriter(url: dir.appendingPathComponent("remote.caf"))
+        var samples = [Float](repeating: 0, count: 16_000)
+        if heard { samples[15_999] = 2.0 / 32767 }  // the quietest sound there is, at the very end
+        try remote.append(samples)
+        try mic.flush()
+        try remote.flush()
+        try RecordingManifest(
+            version: 1, meetingID: MeetingID(), app: .zoom, startedAt: Date(), state: .recording,
+            tracks: [RecordingTrack(role: .mic, relativePath: "mic.caf"), RecordingTrack(role: .remote, relativePath: "remote.caf")],
+            includesVideo: false, wantsMix: true, keepSeparateTracks: true, duration: 0, bookmarks: [], haltedReason: nil,
+            relativeDirectory: nil
+        ).write(to: dir)
+        let recovered = try #require(await RecordingRecovery.recover(in: root, meetings: InMemoryMeetings()).first)
+        let roles = Set(recovered.meeting.recording?.tracks.map(\.role) ?? [])
+        #expect(roles == (heard ? [.mic, .remote, .mix] : [.mic, .mix]))
+        #expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent("remote.caf").path) == heard)
+    }
+
+    @Test("recovery never deletes a track it cannot read, and finishes it once it can")
+    func recoveryUnreadableTrack() async throws {
+        let root = tempDirectory("root")
+        let dir = root.appendingPathComponent("m1")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for name in ["mic.caf", "remote.caf"] {
+            let writer = try CAFTrackWriter(url: dir.appendingPathComponent(name))
+            try writer.append(tone(seconds: 1).samples)
+            try writer.flush()
+        }
+        try RecordingManifest(
+            version: 1, meetingID: MeetingID(), app: .zoom, startedAt: Date(), state: .recording,
+            tracks: [RecordingTrack(role: .mic, relativePath: "mic.caf"), RecordingTrack(role: .remote, relativePath: "remote.caf")],
+            includesVideo: false, wantsMix: true, keepSeparateTracks: false, duration: 0, bookmarks: [], haltedReason: nil,
+            relativeDirectory: nil
+        ).write(to: dir)
+        let mic = dir.appendingPathComponent("mic.caf")
+        let remote = dir.appendingPathComponent("remote.caf")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: remote.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: remote.path) }
+        let repo = InMemoryMeetings()
+
+        _ = await RecordingRecovery.recover(in: root, meetings: repo)
+
+        #expect(FileManager.default.fileExists(atPath: remote.path))
+        #expect(FileManager.default.fileExists(atPath: mic.path))
+        #expect(try RecordingManifest.read(from: dir).state == .stopped)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: remote.path)
+        _ = await RecordingRecovery.recover(in: root, meetings: repo)
+        #expect(try RecordingManifest.read(from: dir).state == .finalized)
+        #expect(try RecordingManifest.read(from: dir).tracks.map(\.role) == [.mix])
+    }
+
     @Test("recovery keeps an existing meeting record and ignores finalized recordings")
     func recoveryExistingMeeting() async throws {
         let root = tempDirectory("root")
@@ -630,6 +689,21 @@ struct VideoControlTests {
         #expect(recording.tracks.filter { $0.role == .video }.map(\.relativePath) == ["video.mov", "video-2.mov"])
         #expect(try RecordingManifest.read(from: dir).videoSegments?.map(\.file) == ["video.mov", "video-2.mov"])
         #expect(await log.entries == ["video.start", "video.stop", "video.start", "video.stop"])
+    }
+
+    @Test("a picture is offered only while video is being recorded (SCR-024)")
+    func latestFrame() async throws {
+        let log = CallLog()
+        let (rec, _, mic, events) = try await running(FakeVideo(log: log))
+        #expect(await rec.latestFrame() == nil)
+        await rec.setVideo(true)
+        #expect(await saw(events, .videoStarted))
+        #expect(await rec.latestFrame() == Data("frame".utf8))
+        await rec.setVideo(false)
+        #expect(await saw(events, .videoStopped))
+        #expect(await rec.latestFrame() == nil)
+        mic.finish()
+        _ = try await rec.stop()
     }
 
     @Test("a closed window is said, its file kept, and video can be started again")

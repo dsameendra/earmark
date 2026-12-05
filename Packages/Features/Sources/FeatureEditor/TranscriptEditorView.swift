@@ -373,6 +373,7 @@ private struct EditorContent: View {
             if model.loadState == .loaded {
                 WorkspaceTabBar(workspace: workspace, mediaTitle: mediaTitle, showsStageSwitch: !usesColumns)
                 WorkspaceFinalizingBanner(workspace: workspace)
+                WorkspaceNoticeBanner(workspace: workspace)
             }
             // The stage (slides or video) stays in place across tabs; only the body below it changes.
             content

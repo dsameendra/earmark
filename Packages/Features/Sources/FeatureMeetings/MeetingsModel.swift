@@ -683,6 +683,7 @@ public final class MeetingsModel {
     private func closeWorkspace() {
         guard let page = workspace else { return }
         workspace = nil
+        captureSlideMessage = nil
         inspectorTab = .transcript
         Task { await page.stop() }
     }
@@ -694,6 +695,26 @@ public final class MeetingsModel {
         case .page: inspectorTab = .slides
         case .notes, .summary: break
         }
+    }
+
+    /// Why the last "Capture slide" gave nothing.
+    public private(set) var captureSlideMessage: String?
+    /// Offered only while the video is actually recording: a paused or closed window has no current picture.
+    public var canCaptureSlide: Bool { videoState == .recording && workspace?.files.canAdd == true }
+    @ObservationIgnored private var isCapturingSlide = false
+
+    /// "Capture slide": the video's newest picture becomes a slide, up from now. One at a time.
+    public func captureSlide() async -> Int? {
+        guard canCaptureSlide, !isCapturingSlide, let workspace, let capture else { return nil }
+        isCapturingSlide = true
+        defer { isCapturingSlide = false }
+        captureSlideMessage = nil
+        let time = workspace.currentTime()
+        guard let frame = await capture.videoFrame() else {
+            captureSlideMessage = "The video has no picture yet. Try again in a moment."
+            return nil
+        }
+        return await workspace.addCapturedSlide(frame, at: time)
     }
 
     /// PDFs and images dropped or chosen during the meeting become its slides. Anything else is refused.
@@ -836,7 +857,11 @@ public final class MeetingsModel {
 
     private func watchVideo() async {
         guard let capture else { return }
-        for await state in capture.videoStates() { videoState = state }
+        for await state in capture.videoStates() {
+            // "No picture yet" is about the video as it was then.
+            if state != videoState { captureSlideMessage = nil }
+            videoState = state
+        }
     }
 
     /// Video of the running meeting only: the app's own setting is not changed.

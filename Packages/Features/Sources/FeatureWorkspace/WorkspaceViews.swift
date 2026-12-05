@@ -15,14 +15,26 @@ public struct WorkspaceChatPage: View {
 public struct WorkspaceLiveSlidesPage: View {
     private let workspace: WorkspaceModel
     private let add: ([URL]) -> Bool
+    private let capture: (() async -> Int?)?
+    private let captureMessage: String?
+    @State private var isCapturing = false
     @State private var isImporting = false
     @State private var isTargeted = false
     @State private var linked: String?
+    /// The slide `linked` is about: the line goes when another one is shown.
+    @State private var linkedPage: Int?
 
-    /// - Parameter add: takes the files in; `false` refuses them.
-    public init(workspace: WorkspaceModel, add: @escaping ([URL]) -> Bool) {
+    /// - Parameters:
+    ///   - add: takes the files in; `false` refuses them.
+    ///   - capture: takes a picture of the video being recorded and returns its slide number; nil hides the button.
+    ///   - captureMessage: why the last capture gave nothing.
+    public init(
+        workspace: WorkspaceModel, add: @escaping ([URL]) -> Bool, capture: (() async -> Int?)? = nil, captureMessage: String? = nil
+    ) {
         self.workspace = workspace
         self.add = add
+        self.capture = capture
+        self.captureMessage = captureMessage
     }
 
     public var body: some View {
@@ -51,11 +63,22 @@ public struct WorkspaceLiveSlidesPage: View {
                     }
                 }
             }
+            if let captureMessage, capture != nil {
+                Text(captureMessage).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("meetings.slides.capture.message")
+            }
             HStack {
                 Button(workspace.deck == nil ? "Add slides…" : "Add more…") { isImporting = true }
                     .disabled(!workspace.files.canAdd || workspace.files.isImporting)
                     .accessibilityIdentifier("meetings.slides.add")
-                if workspace.files.isImporting { ProgressView().controlSize(.small) }
+                if let capture {
+                    Button("Capture slide") { Task { await take(capture) } }
+                        .disabled(!workspace.files.canAdd || isCapturing)
+                        .help("Add what the recorded window shows now as a slide")
+                        .accessibilityIdentifier("meetings.slides.capture")
+                }
+                if workspace.files.isImporting || isCapturing { ProgressView().controlSize(.small) }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -68,16 +91,26 @@ public struct WorkspaceLiveSlidesPage: View {
         .fileImporter(isPresented: $isImporting, allowedContentTypes: [.pdf, .image], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { _ = add(urls) }
         }
-        .onChange(of: workspace.page) { linked = nil }
+        .onChange(of: workspace.page) { if workspace.page != linkedPage { linked = nil } }
         .onAppear { workspace.showSlides() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("meetings.slides")
+    }
+
+    private func take(_ capture: () async -> Int?) async {
+        isCapturing = true
+        defer { isCapturing = false }
+        if let number = await capture() {
+            linkedPage = number - 1
+            linked = "Captured as slide \(number)"
+        }
     }
 
     private func link() async {
         guard let time = workspace.currentTime() else { return }
         let page = workspace.page
         await workspace.linkCurrentSlide()
+        linkedPage = page
         linked = "Slide \(page + 1) linked at \(NotesModel.timestamp(time).trimmingCharacters(in: CharacterSet(charactersIn: "[]")))"
     }
 }
@@ -235,6 +268,43 @@ public struct WorkspaceFinalizingBanner: View {
             .padding(.horizontal, DSSpacing.md).padding(.vertical, DSSpacing.xs).background(DSColor.solidChrome)
             .accessibilityIdentifier("workspace.finalizing")
         }
+    }
+}
+
+/// Says what could not be done when a meeting's transcript was made, and where the notes are.
+public struct WorkspaceNoticeBanner: View {
+    private let workspace: WorkspaceModel
+    public init(workspace: WorkspaceModel) { self.workspace = workspace }
+
+    public var body: some View {
+        if let notice = workspace.notice {
+            VStack(alignment: .leading, spacing: DSSpacing.xs) {
+                if notice.notesLeftOn != nil {
+                    message("Notes, files and chat could not be moved here. They are still on the live draft in the Library.")
+                }
+                if notice.videoNotAttached {
+                    message("All or part of the video could not be added. Its file is kept with the recording.")
+                }
+                HStack(spacing: DSSpacing.md) {
+                    if notice.notesLeftOn != nil {
+                        Button("Open live draft") { workspace.openDraft() }
+                            .accessibilityIdentifier("workspace.notice.openDraft")
+                    }
+                    Button("Dismiss") { Task { await workspace.dismissNotice() } }
+                        .accessibilityIdentifier("workspace.notice.dismiss")
+                }
+                .buttonStyle(.dsLink).font(DSTypography.caption)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, DSSpacing.md).padding(.vertical, DSSpacing.xs).background(DSColor.solidChrome)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("workspace.notice")
+        }
+    }
+
+    private func message(_ text: String) -> some View {
+        Label(text, systemImage: "exclamationmark.triangle")  // stock-chrome: warning glyph
+            .font(DSTypography.caption).foregroundStyle(DSColor.danger).fixedSize(horizontal: false, vertical: true)
     }
 }
 

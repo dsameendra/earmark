@@ -12,6 +12,8 @@ public protocol BookmarkingRecorder: Recorder {
     func setVideo(_ on: Bool) async
     /// The loudest sample of each track's latest audio, 0...1.
     func levels() async -> TrackLevels?
+    /// The newest picture of the video as PNG; nil unless video is running.
+    func latestFrame() async -> Data?
 }
 
 /// How loud the microphone and the computer audio are now.
@@ -27,6 +29,7 @@ public struct TrackLevels: Sendable, Equatable {
 extension BookmarkingRecorder {
     public func setVideo(_ on: Bool) async {}
     public func levels() async -> TrackLevels? { nil }
+    public func latestFrame() async -> Data? { nil }
     public func setLiveStartOffset(_ seconds: TimeInterval) async {}
 }
 
@@ -177,6 +180,11 @@ public actor MeetingRecorder: BookmarkingRecorder {
     public func levels() async -> TrackLevels? {
         guard state == .recording else { return nil }
         return TrackLevels(microphone: level(.mic), computer: level(.remote))
+    }
+
+    public func latestFrame() async -> Data? {
+        guard state == .recording, videoRunning, let video else { return nil }
+        return await video.latestFrame()
     }
 
     private func level(_ role: RecordingTrack.Role) -> Float {
@@ -515,6 +523,8 @@ enum RecordingFinisher {
         var recording: Recording
         var manifest: RecordingManifest
         var mixError: String?
+        /// A track could not be read, so there is more to do at a later launch.
+        var hasUnreadTracks = false
     }
 
     /// `finalize: false` leaves the manifest `.stopped` even when everything worked; the caller marks it `.finalized`
@@ -522,14 +532,37 @@ enum RecordingFinisher {
     static func finish(directory: URL, manifest input: RecordingManifest, finalize: Bool = true) -> Outcome {
         var manifest = input
         let fm = FileManager.default
+        // A crash skips `stop()`, which drops a computer track of nothing but zeros: do the same here, before mixing. A manifest
+        // still saying "recording" is the only one `stop()` never saw. A track that cannot be read is left alone.
+        if input.state == .recording, manifest.tracks.contains(where: { $0.role == .remote }) {
+            let url = directory.appendingPathComponent(MeetingRecorder.remoteFile)
+            if isSilent(url) {
+                manifest.tracks.removeAll { $0.role == .remote }
+                try? fm.removeItem(at: url)
+            }
+        }
         var kept: [RecordingTrack] = []
         var audioURLs: [URL] = []
         var longestFrames = 0
+        // Tracks that are there but could not be read just now: kept as they are, for the next launch to try again.
+        var unread: [RecordingTrack] = []
         for track in manifest.tracks {
             let url = directory.appendingPathComponent(track.relativePath)
             switch track.role {
             case .mic, .remote:
-                guard fm.fileExists(atPath: url.path), let frames = try? CAFTrackRecovery.repair(url), frames > 0 else {
+                guard fm.fileExists(atPath: url.path) else { continue }
+                let frames: Int
+                do { frames = try CAFTrackRecovery.repair(url) } catch CAFTrackError.notACAFTrack {
+                    // Too short to hold any audio. Anything longer is not ours to delete.
+                    if let size = try? fm.attributesOfItem(atPath: url.path)[.size] as? Int, size < CAFLayout.audioOffset {
+                        try? fm.removeItem(at: url)
+                    }
+                    continue
+                } catch {
+                    unread.append(track)
+                    continue
+                }
+                guard frames > 0 else {
                     try? fm.removeItem(at: url)
                     continue
                 }
@@ -548,7 +581,8 @@ enum RecordingFinisher {
             do {
                 try TrackMixer.mix(tracks: audioURLs, to: mixURL)
                 kept.append(RecordingTrack(role: .mix, relativePath: MeetingRecorder.mixFile))
-                if !manifest.keepSeparateTracks {
+                // With a track still unread the others are needed again, to mix all of them together.
+                if !manifest.keepSeparateTracks, unread.isEmpty {
                     for url in audioURLs { try? fm.removeItem(at: url) }
                     kept.removeAll { $0.role == .mic || $0.role == .remote }
                 }
@@ -566,14 +600,26 @@ enum RecordingFinisher {
             }
         }
         let duration = Double(longestFrames) / AudioChunk.sampleRate
-        manifest.tracks = kept
+        manifest.tracks = kept + unread
         manifest.duration = duration
         // A failed mix leaves the manifest in `.stopped` so recovery retries it; otherwise the recording is complete.
-        manifest.state = mixError == nil && finalize ? .finalized : .stopped
+        manifest.state = mixError == nil && unread.isEmpty && finalize ? .finalized : .stopped
         try? manifest.write(to: directory)
         let prefix = manifest.relativeDirectory.map { $0.hasSuffix("/") ? $0 : $0 + "/" } ?? ""
         let published = kept.map { RecordingTrack(role: $0.role, relativePath: prefix + $0.relativePath) }
-        return Outcome(recording: Recording(tracks: published, duration: duration), manifest: manifest, mixError: mixError)
+        return Outcome(
+            recording: Recording(tracks: published, duration: duration), manifest: manifest, mixError: mixError,
+            hasUnreadTracks: !unread.isEmpty)
+    }
+
+    /// True only when the whole track was read and every sample is zero.
+    private static func isSilent(_ url: URL) -> Bool {
+        guard (try? CAFTrackRecovery.repair(url)) != nil, let reader = try? CAFTrackReader(url: url) else { return false }
+        defer { reader.close() }
+        while reader.framesRemaining > 0 {
+            guard let samples = try? reader.read(maxFrames: 16_384), !samples.isEmpty, samples.allSatisfy({ $0 == 0 }) else { return false }
+        }
+        return true
     }
 }
 
@@ -624,7 +670,7 @@ public enum RecordingRecovery {
                 continue
             }
             var finished = outcome.manifest
-            if outcome.mixError == nil {
+            if outcome.mixError == nil, !outcome.hasUnreadTracks {
                 finished.state = .finalized
                 try? finished.write(to: dir)
             }

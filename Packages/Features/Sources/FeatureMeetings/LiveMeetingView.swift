@@ -84,11 +84,10 @@ struct VideoProblemRow: View {
             Text(state.problem ?? "").font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             if state.canRetry {
-                HStack(spacing: DSSpacing.sm) {
-                    Button("Try the meeting window again") { Task { await model.setVideo(true) } }
-                        .accessibilityIdentifier("meetings.video.retry")
-                    Button("Turn video off") { Task { await model.setVideo(false) } }
-                        .accessibilityIdentifier("meetings.video.turnOff")
+                // One under the other where the row is narrow (the floating controls), so neither label is cut.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: DSSpacing.sm) { retryButtons }
+                    VStack(alignment: .leading, spacing: DSSpacing.xs) { retryButtons }
                 }
             }
         }
@@ -97,6 +96,15 @@ struct VideoProblemRow: View {
         .background(DSColor.accentTint, in: RoundedRectangle(cornerRadius: DSRadius.medium))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("meetings.video.problem")
+    }
+
+    @ViewBuilder private var retryButtons: some View {
+        Button("Try the meeting window again") { Task { await model.setVideo(true) } }
+            .fixedSize()
+            .accessibilityIdentifier("meetings.video.retry")
+        Button("Turn video off") { Task { await model.setVideo(false) } }
+            .fixedSize()
+            .accessibilityIdentifier("meetings.video.turnOff")
     }
 }
 
@@ -318,6 +326,7 @@ struct LiveMeetingHeader: View {
                 MeetingStateLabel(mode: mode, video: model.isRecordingVideo)
                 MeetingTimer(since: since)
             }
+            .fixedSize()
         case .stopping:
             HStack(spacing: DSSpacing.sm) {
                 ProgressView().controlSize(.small)
@@ -506,7 +515,6 @@ struct MeetingInspector: View {
             DSSegmentedControl(
                 selection: Binding(get: { model.inspectorTab }, set: { model.inspectorTab = $0 }),
                 options: MeetingInspectorTab.allCases.map { .init($0.title, value: $0) }, identifier: "meetings.inspector.tabs")
-                .frame(height: 30)
             content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .padding(DSSpacing.sm)
@@ -526,7 +534,10 @@ struct MeetingInspector: View {
             }
         case .slides:
             if let workspace = model.workspace {
-                WorkspaceLiveSlidesPage(workspace: workspace, add: { model.addSlides($0) })
+                WorkspaceLiveSlidesPage(
+                    workspace: workspace, add: { model.addSlides($0) },
+                    capture: model.canCaptureSlide ? { await model.captureSlide() } : nil,
+                    captureMessage: model.captureSlideMessage)
             } else {
                 unavailable("Slides")
             }

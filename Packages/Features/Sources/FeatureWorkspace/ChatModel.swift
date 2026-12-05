@@ -11,6 +11,8 @@ public final class ChatModel {
     public var draft = ""
     public var scope: ChatScope = .everything
     public private(set) var isAnswering = false
+    /// The answer has not started because live transcription is catching up.
+    public private(set) var isWaitingForTranscription = false
     /// The answer so far while it streams.
     public private(set) var partial = ""
     public private(set) var errorMessage: String?
@@ -79,6 +81,8 @@ public final class ChatModel {
             // Another recording's answer is still being written: this one waits for it.
             await previous?.value
             guard current == generation else { return }
+            await waitForTranscription(current)
+            guard current == generation else { return }
             do {
                 for try await event in intelligence.answer(request) {
                     guard current == generation else { return }
@@ -105,10 +109,24 @@ public final class ChatModel {
         sessions.generation = next
     }
 
+    /// Live transcription comes first: an answer starts only once it has caught up. One already being written carries on.
+    private func waitForTranscription(_ asked: Int) async {
+        guard let behind = services.workspace.transcriptionBehind else { return }
+        for await isBehind in behind() {
+            guard isBehind, asked == generation else { break }
+            isWaitingForTranscription = true
+        }
+        if asked == generation { isWaitingForTranscription = false }
+    }
+
     /// A meeting can be finalized while its answer is written: the conversation has then moved to the final transcript.
     private func store(_ answer: ChatMessage) async {
         var answer = answer
-        if let final = await replacement() { answer.transcriptID = final }
+        if let final = await replacement() {
+            let offset = await services.settings.value(for: SettingsKey.meetingLiveStartOffset(transcriptID), as: TimeInterval.self)
+            answer = LiveClock.shifting(answer, by: offset ?? 0)
+            answer.transcriptID = final
+        }
         try? await services.workspace.chat.save(answer)
     }
 
@@ -126,6 +144,7 @@ public final class ChatModel {
         task?.cancel()
         partial = ""
         isAnswering = false
+        isWaitingForTranscription = false
     }
 
     /// The last page may have closed. Without kept history the conversation ends with it, once nothing is being answered.

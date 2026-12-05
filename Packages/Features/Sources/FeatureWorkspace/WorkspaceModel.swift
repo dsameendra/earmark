@@ -35,6 +35,8 @@ public final class WorkspaceModel {
     public private(set) var language: LanguageCode?
     public private(set) var hasSegments = false
     public private(set) var isFinalizing = false
+    /// What could not be done when this transcript was made from a meeting.
+    public private(set) var notice: MeetingFinalizationNotice?
 
     // Slides
     public private(set) var deck: Attachment?
@@ -109,6 +111,7 @@ public final class WorkspaceModel {
         tasks = [liveWatcher, eventWatcher, jobWatcher]
         await refreshLive()
         await redirectIfSuperseded()
+        await refreshFinalizationNotice()
     }
 
     public func stop() async {
@@ -160,14 +163,23 @@ public final class WorkspaceModel {
             let final = meeting.transcriptID, final != transcriptID,
             let replacement = try? await services.transcripts.transcript(final), replacement.revisionOf == transcriptID
         else { return }
-        await supersede(by: final)
+        // "Open live draft" after a move that failed: try again, and stay on the draft if it still cannot be moved.
+        let openedForItsNotes = await finalizationNotice(of: final).notesLeftOn == transcriptID
+        await supersede(by: final, staysIfUnmoved: openedForItsNotes)
     }
 
     /// Whatever was typed on the draft after its page was moved goes to the final transcript before opening it.
-    private func supersede(by final: TranscriptID) async {
+    private func supersede(by final: TranscriptID, staysIfUnmoved: Bool = false) async {
         await notes.flush()
         let repository = services.workspace.notes
-        if let late = try? await repository.notes(for: transcriptID) {
+        // Everything still on the draft was written on the live clock.
+        let offset = await services.settings.value(for: SettingsKey.meetingLiveStartOffset(transcriptID), as: TimeInterval.self) ?? 0
+        let asked = (try? await services.workspace.chat.messages(for: transcriptID)) ?? []
+        // Read before the move: only what is still on the draft is on the live clock, and a second hand-over running at the
+        // same time must write the same times, not shift them again.
+        let leftLinks = await slideLinks(of: transcriptID)
+        if var late = try? await repository.notes(for: transcriptID) {
+            late.markdown = LiveClock.shifting(late.markdown, by: offset)
             let current = try? await repository.notes(for: final)
             let isNewer = late.updatedAt >= (current?.updatedAt ?? .distantPast)
             if isNewer, late.markdown != current?.markdown {
@@ -179,14 +191,84 @@ public final class WorkspaceModel {
                 try? await repository.save(moved)
             }
         }
-        try? await repository.moveWorkspace(from: transcriptID, to: final)
+        do {
+            try await repository.moveWorkspace(from: transcriptID, to: final)
+            for message in asked {
+                var moved = LiveClock.shifting(message, by: offset)
+                guard moved.sources != message.sources else { continue }
+                moved.transcriptID = final
+                try? await services.workspace.chat.save(moved)
+            }
+            if offset > 0 { await shift(leftLinks, by: offset) }
+        } catch {
+            // The draft keeps what it has; the final transcript says where it is.
+            var notice = await finalizationNotice(of: final)
+            notice.notesLeftOn = transcriptID
+            await services.settings.set(notice, for: SettingsKey.meetingFinalizationNotice(final))
+            if staysIfUnmoved { return }
+        }
         onSuperseded(final)
+    }
+
+    private func slideLinks(of id: TranscriptID) async -> [AttachmentID: [SlideLink]] {
+        let attachments = services.workspace.attachments
+        var found: [AttachmentID: [SlideLink]] = [:]
+        for file in (try? await attachments.attachments(for: id)) ?? [] {
+            if let links = try? await attachments.links(for: file.id), !links.isEmpty { found[file.id] = links }
+        }
+        return found
+    }
+
+    private func shift(_ snapshot: [AttachmentID: [SlideLink]], by offset: TimeInterval) async {
+        let attachments = services.workspace.attachments
+        for (id, links) in snapshot {
+            let moved = links.map { SlideLink(attachmentID: $0.attachmentID, page: $0.page, time: $0.time + offset) }
+            try? await attachments.replaceLinks(moved, for: id)
+        }
     }
 
     private func refreshLive() async {
         let active = await services.live.activeTranscriptID()
         isLive = active == transcriptID
         await refreshTranscript()
+    }
+
+    // MARK: What finalization could not do
+
+    private func finalizationNotice(of id: TranscriptID) async -> MeetingFinalizationNotice {
+        await services.settings.value(for: SettingsKey.meetingFinalizationNotice(id), as: MeetingFinalizationNotice.self)
+            ?? MeetingFinalizationNotice()
+    }
+
+    /// Reads the notice for this transcript. A draft that no longer holds anything (moved on a later try) is forgotten.
+    public func refreshFinalizationNotice() async {
+        var notice = await finalizationNotice(of: transcriptID)
+        if let draft = notice.notesLeftOn, await isEmptyWorkspace(draft) {
+            notice.notesLeftOn = nil
+            await services.settings.set(notice, for: SettingsKey.meetingFinalizationNotice(transcriptID))
+        }
+        self.notice = notice.isEmpty ? nil : notice
+    }
+
+    /// False when anything is there or cannot be read.
+    private func isEmptyWorkspace(_ id: TranscriptID) async -> Bool {
+        do {
+            let page = try await services.workspace.notes.notes(for: id)
+            let files = try await services.workspace.attachments.attachments(for: id)
+            let chat = try await services.workspace.chat.messages(for: id)
+            return (page?.markdown.isEmpty ?? true) && files.isEmpty && chat.isEmpty
+        } catch {
+            return false
+        }
+    }
+
+    public func dismissNotice() async {
+        notice = nil
+        await services.settings.set(MeetingFinalizationNotice(), for: SettingsKey.meetingFinalizationNotice(transcriptID))
+    }
+
+    public func openDraft() {
+        if let draft = notice?.notesLeftOn { onSuperseded(draft) }
     }
 
     // MARK: Summarise gating
@@ -257,6 +339,30 @@ public final class WorkspaceModel {
         updated.sort { $0.time < $1.time }
         try? await services.workspace.attachments.replaceLinks(updated, for: deck.id)
         links = updated
+    }
+
+    /// The deck captured pictures go to.
+    static let capturedDeckTitle = "Captured slides"
+
+    /// Adds a picture from the video to the captured deck and links it to `time` (SCR-024). Returns the slide's number,
+    /// or nil when it could not be saved (`files.errorMessage` then says why).
+    public func addCapturedSlide(_ png: Data, at time: TimeInterval?) async -> Int? {
+        await files.load()
+        let target = files.slideDecks.first { $0.kind == .images && $0.title == Self.capturedDeckTitle }
+        guard let saved = await files.append(png, to: target?.id, title: Self.capturedDeckTitle) else { return nil }
+        let page = saved.pageCount - 1
+        // Links that cannot be read are not replaced: that would drop every earlier slide's time.
+        if let time, var updated = try? await services.workspace.attachments.links(for: saved.id) {
+            updated.removeAll { abs($0.time - time) <= 0.5 }
+            updated.append(SlideLink(attachmentID: saved.id, page: page, time: time))
+            updated.sort { $0.time < $1.time }
+            try? await services.workspace.attachments.replaceLinks(updated, for: saved.id)
+        }
+        await refreshDeck()
+        if let current = files.slideDecks.first(where: { $0.id == saved.id }) { await select(deck: current) }
+        goTo(page: page)
+        showSlides()
+        return page + 1
     }
 
     public func clearLinks() async {

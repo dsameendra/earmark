@@ -136,7 +136,8 @@ struct CompanionView: View {
             if case .capturing(_, let mode, _) = model.captureState {
                 MeetingStateLabel(mode: mode, video: model.isRecordingVideo)
             }
-            if model.videoState != .off && model.videoState != .unavailable {
+            // A problem is shown with its ways out below, so it is not said twice.
+            if model.videoState != .off && model.videoState != .unavailable && model.videoState.problem == nil {
                 Label(model.videoState.title, systemImage: "video")  // stock-chrome: video glyph
                     .font(DSTypography.caption)
                     .accessibilityIdentifier("companion.video")
@@ -164,7 +165,7 @@ struct CompanionView: View {
                 .labelStyle(.iconOnly).help("Bookmark this moment")
                 .accessibilityIdentifier("companion.bookmark")
             Button("Stop", systemImage: MeetingsSymbol.stop) { Task { await model.stopCapture() } }
-                .buttonStyle(.borderedProminent).tint(DSColor.recording)  // no glass inside the glass panel
+                .buttonStyle(DSSolidButtonStyle(fill: DSColor.recording))  // no glass inside the glass panel
                 .accessibilityIdentifier("companion.stop")
         }
     }

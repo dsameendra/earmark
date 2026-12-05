@@ -122,12 +122,16 @@ public struct FinalizerDependencies: Sendable {
     public var workspace: (any NotesRepository)?
     /// Slide times recorded during the meeting move onto the recording's clock.
     public var attachments: (any AttachmentRepository)?
+    /// So do the times in the sources of chat answers.
+    public var chat: (any ChatRepository)?
     public init(
         engine: any TranscriptionEngine, diarizer: (any Diarizer)? = nil, embeddings: (any SpeakerEmbeddingProvider)? = nil,
         matcher: any VoiceProfileMatching = DistanceVoiceProfileMatcher(), transcripts: any TranscriptRepository,
         meetings: any MeetingRepository, media: any MediaRepository, voiceProfiles: (any VoiceProfileRepository)? = nil,
-        models: (any ModelManaging)? = nil, workspace: (any NotesRepository)? = nil, attachments: (any AttachmentRepository)? = nil
+        models: (any ModelManaging)? = nil, workspace: (any NotesRepository)? = nil, attachments: (any AttachmentRepository)? = nil,
+        chat: (any ChatRepository)? = nil
     ) {
+        self.chat = chat
         self.attachments = attachments
         self.workspace = workspace
         self.engine = engine
@@ -543,6 +547,10 @@ public actor MeetingFinalizer {
         // Listed before the move, so a second pass (which finds nothing on the draft) never shifts a slide twice.
         let files = (try? await deps.attachments?.attachments(for: draft)) ?? []
         let written = try? await workspace.notes(for: draft)
+        let asked = (try? await deps.chat?.messages(for: draft)) ?? []
+        // The times as they were on the draft, so a page handing over at the same moment cannot make them shift twice.
+        var timed: [AttachmentID: [SlideLink]] = [:]
+        for file in files { timed[file.id] = try? await deps.attachments?.links(for: file.id) }
         do {
             do { try await workspace.moveWorkspace(from: draft, to: final) } catch {
                 try await workspace.moveWorkspace(from: draft, to: final)  // one retry: usually a busy database
@@ -552,6 +560,12 @@ public actor MeetingFinalizer {
             return String(describing: error)
         }
         guard offset > 0 else { return nil }
+        for message in asked {
+            var moved = Self.shiftingSources(of: message, by: offset)
+            guard moved.sources != message.sources else { continue }
+            moved.transcriptID = final
+            try? await deps.chat?.save(moved)
+        }
         // "[12:52]" links in the notes were inserted on the live clock too.
         if let written, var moved = try? await workspace.notes(for: final), moved.markdown == written.markdown {
             let shifted = Self.shiftingTimestamps(in: moved.markdown, by: offset)
@@ -561,12 +575,26 @@ public actor MeetingFinalizer {
             }
         }
         guard let attachments = deps.attachments else { return nil }
-        for file in files {
-            guard let links = try? await attachments.links(for: file.id), !links.isEmpty else { continue }
+        for (id, links) in timed where !links.isEmpty {
             let moved = links.map { SlideLink(attachmentID: $0.attachmentID, page: $0.page, time: $0.time + offset) }
-            try? await attachments.replaceLinks(moved, for: file.id)
+            try? await attachments.replaceLinks(moved, for: id)
         }
         return nil
+    }
+
+    /// A chat answer's transcript sources, later by `offset`. Their labels are times too ("12:52").
+    static func shiftingSources(of message: ChatMessage, by offset: TimeInterval) -> ChatMessage {
+        var moved = message
+        moved.sources = message.sources.map { source in
+            guard source.kind == .transcript, let time = source.time else { return source }
+            var later = source
+            later.time = time + offset
+            let total = max(0, Int(time + offset))
+            let (h, m, sec) = (total / 3600, (total % 3600) / 60, total % 60)
+            later.label = h > 0 ? String(format: "%d:%02d:%02d", h, m, sec) : String(format: "%02d:%02d", m, sec)
+            return later
+        }
+        return moved
     }
 
     /// Moves every "[mm:ss]" or "[h:mm:ss]" link, as the notes page writes them, later by `offset`.

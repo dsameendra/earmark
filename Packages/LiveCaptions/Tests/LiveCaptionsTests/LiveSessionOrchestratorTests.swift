@@ -744,3 +744,108 @@ struct FakeTranslationEngine: TranslationEngine {
 }
 
 import Synchronization
+
+/// Takes no audio until it is told to, like an engine busy with an earlier window.
+final class StalledEngine: TranscriptionEngine {
+    let id: EngineID = "stalled"
+    private let gate = AsyncStream<Void>.makeStream()
+    func resume() { gate.continuation.finish() }
+    func supportedLanguages(model: ModelID?) async -> Set<LanguageCode> { [.english] }
+    func prepare(model: ModelID) async throws {}
+    func unload() async {}
+    func transcribe(file: URL, options: TranscriptionOptions) -> AsyncThrowingStream<TranscriptionEvent, any Error> {
+        AsyncThrowingStream { $0.finish() }
+    }
+    func stream(audio: AsyncStream<AudioChunk>, options: TranscriptionOptions) -> AsyncThrowingStream<TranscriptionEvent, any Error> {
+        let released = gate.stream
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                for await _ in released {}
+                for await _ in audio {}
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+}
+
+private struct OneEngine: LiveEngineProviding {
+    let engine: StalledEngine
+    func resolve(languageMode: LanguageMode) async throws -> LiveEngineSelection {
+        LiveEngineSelection(engine: engine, model: ModelID("test/model"))
+    }
+}
+
+@Suite("Transcription backlog", .timeLimit(.minutes(1)))
+struct TranscriptionBacklogTests {
+    @Test("behind at two seconds waiting, caught up only at half a second, and any late lane counts")
+    func hysteresis() {
+        var backlog = TranscriptionBacklog()
+        backlog.report(lane: 0, waiting: 1.9)
+        #expect(!backlog.isBehind)
+        backlog.report(lane: 0, waiting: 2)
+        backlog.report(lane: 1, waiting: 0)
+        #expect(backlog.isBehind)
+        backlog.report(lane: 0, waiting: 1)
+        #expect(backlog.isBehind)
+        backlog.report(lane: 0, waiting: 0.5)
+        #expect(!backlog.isBehind)
+        backlog.report(lane: 1, waiting: 6)
+        backlog.reset()
+        #expect(!backlog.isBehind)
+    }
+
+    @Test("an engine that is not taking audio is reported as behind until the session ends")
+    func orchestrator() async throws {
+        let source = ManualAudioSource()
+        let engine = StalledEngine()
+        let orchestrator = LiveSessionOrchestrator(
+            audio: StubAudio(lanes: [LiveAudioLane(source: source)]), engines: OneEngine(engine: engine),
+            transcripts: InMemoryTranscriptRepository(), postProcessor: StubPostProcessor(), options: testOptions())
+        let behind = Recorder(orchestrator.transcriptionBehind())
+        #expect(await waitUntil { behind.all == [false] })
+        try await orchestrator.start(LiveSessionConfig(source: .mic(deviceUID: nil)))
+        // Three seconds of audio.
+        for index in 0..<30 { source.send(chunk(Double(index) * 0.1)) }
+        #expect(await waitUntil { behind.last == true })
+        engine.resume()
+        _ = await orchestrator.stop()
+        #expect(await waitUntil { behind.last == false })
+    }
+}
+
+extension TranscriptionBacklogTests {
+    @Test("a pump of an ended session, or of a finished engine, cannot leave the backlog behind")
+    func staleReports() async {
+        let load = TranscriptionLoad()
+        // A new subscription starts with the current answer.
+        func isBehind() async -> Bool? { await load.changes.subscribe().first { _ in true } }
+        let ended = load.session
+        load.reset()
+        load.report(lane: 0, waiting: 6, session: ended)
+        #expect(await isBehind() == false)
+        load.report(lane: 1, waiting: 6, session: load.session)
+        #expect(await isBehind() == true)
+        load.close(lane: 1, session: load.session)
+        load.report(lane: 1, waiting: 6, session: load.session)
+        #expect(await isBehind() == false)
+    }
+
+    @Test("a source that is interrupted while behind no longer counts, though the session runs on")
+    func interrupted() async throws {
+        let source = ManualAudioSource()
+        let engine = StalledEngine()
+        let orchestrator = LiveSessionOrchestrator(
+            audio: StubAudio(lanes: [LiveAudioLane(source: source)]), engines: OneEngine(engine: engine),
+            transcripts: InMemoryTranscriptRepository(), postProcessor: StubPostProcessor(), options: testOptions())
+        let behind = Recorder(orchestrator.transcriptionBehind())
+        try await orchestrator.start(LiveSessionConfig(source: .mic(deviceUID: nil)))
+        // Exactly two seconds: the last chunk flips the answer, and none is left to report afterwards.
+        for index in 0..<20 { source.send(chunk(Double(index) * 0.1)) }
+        #expect(await waitUntil { behind.last == true })
+        source.report(.interrupted)
+        #expect(await waitUntil { behind.last == false })
+        engine.resume()
+        _ = await orchestrator.stop()
+    }
+}

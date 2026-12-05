@@ -282,6 +282,24 @@ struct FinalizerTests {
         await #expect(throws: FinalizationError.noAudio) { try await rig.finalizer().finalize(rig.input) }
     }
 
+    // Microphone off and computer audio that was only silence: no track is kept, the live lines still are.
+    @Test("a recording with no audio files keeps the live transcript, and says the video was not attached")
+    func noAudioKeepsLive() async throws {
+        var rig = Rig(tracks: [])
+        FileManager.default.createFile(atPath: rig.dir.appendingPathComponent("video.mov").path, contents: Data([0]))
+        rig.recording = Recording(tracks: [RecordingTrack(role: .video, relativePath: "Meetings/x/video.mov")], duration: 0)
+        let liveID = TranscriptID()
+        await rig.transcripts.seed(liveID, segments: [segment(0, 2, "live words")])
+        var input = rig.input
+        input.live = LiveContext(transcriptID: liveID)
+        let result = try await rig.finalizer().finalize(input)
+        #expect(result.warnings.contains(.usedLiveTranscript))
+        #expect(result.warnings.contains { if case .videoNotAttached = $0 { true } else { false } })
+        #expect(try await rig.transcripts.segments(for: result.transcriptID).map(\.text) == ["live words"])
+        #expect(try await rig.transcripts.transcript(result.transcriptID)?.duration == 2)
+        #expect(FileManager.default.fileExists(atPath: rig.dir.appendingPathComponent("video.mov").path))
+    }
+
     @Test("a failing transcript save fails the job but keeps the meeting recording")
     func persistenceFails() async throws {
         let rig = Rig()

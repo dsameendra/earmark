@@ -14,7 +14,7 @@ Built and covered by automated tests. It has **not** been used on a real meeting
 - **Meetings stop by themselves** when a detected call ends, after a countdown with **Keep recording**.
 - **Video** is joined to the audio and attached to the transcript, and can be turned off and on during a meeting.
 - **Chat during a meeting**, including "Catch me up", recognised in English only.
-- The live transcript of a meeting still hears all computer audio, even when the recording captures only the meeting app.
+- The live transcript of a meeting still hears all computer audio, even when the recording captures only the meeting app. Turning computer audio off leaves it out of both.
 
 ### Fixes
 - Capture problems are shown instead of failing silently; a quiet source is no longer reported as a missing permission.

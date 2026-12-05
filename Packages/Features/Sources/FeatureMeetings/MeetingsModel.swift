@@ -717,16 +717,22 @@ public final class MeetingsModel {
 
     // MARK: Thumbnails
 
-    @ObservationIgnored private var thumbnails: [String: CGImage] = [:]
+    /// Bounded: each still is about half a megabyte and the list of past meetings only grows.
+    @ObservationIgnored private let thumbnails: NSCache<NSString, CGImage> = {
+        let cache = NSCache<NSString, CGImage>()
+        cache.countLimit = 60
+        return cache
+    }()
 
     /// A still from the meeting's video, or nil (no video, file gone or unreadable): the card then shows its glyph.
     func thumbnail(for row: MeetingRowInfo) async -> CGImage? {
         guard let path = row.videoPath else { return nil }
         let roots = await services.mediaRoots()
         guard let url = MediaFiles.resolve(path, roots: roots) else { return nil }
-        if let cached = thumbnails[url.path] { return cached }
+        let key = url.path as NSString
+        if let cached = thumbnails.object(forKey: key) { return cached }
         let image = await MeetingThumbnail.make(url: url)
-        if let image { thumbnails[url.path] = image }
+        if let image { thumbnails.setObject(image, forKey: key) }
         return image
     }
 

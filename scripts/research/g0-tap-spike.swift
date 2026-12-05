@@ -359,7 +359,10 @@ case "capture":
         switch arguments[index] {
         case "--record": break
         case "--bundle": options.bundles.append(value())
-        case "--pid": options.pids.insert(pid_t(value()) ?? 0)
+        case "--pid":
+            // Never 0: that would match every process whose PID could not be read.
+            guard let pid = pid_t(value()), pid > 0 else { fail("--pid needs a process ID") }
+            options.pids.insert(pid)
         case "--exclude": options.exclude = true
         case "--bundle-ids": options.useBundleIDs = true
         case "--restore": options.restore = true

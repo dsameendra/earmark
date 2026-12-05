@@ -727,4 +727,24 @@ struct VideoControlTests {
         mic.finish()
         _ = try await rec.stop()
     }
+
+    @Test("a track that stopped sending reads as silent instead of keeping its last level")
+    func staleLevels() async throws {
+        let rec = MeetingRecorder(
+            session: RecordingSession(app: .zoom, startedAt: Date()), diskSpace: FakeDisk(),
+            config: {
+                var config = MeetingRecorderConfig(flushIntervalSeconds: 0.1, minimumFreeBytesToStart: 1000, stopBelowFreeBytes: 500)
+                config.levelHoldSeconds = 0
+                return config
+            }())
+        let events = Collector(rec.events())
+        let (mic, continuation) = AsyncStream<AudioChunk>.makeStream()
+        try await rec.start(config: RecordingConfig(directory: tempDirectory()), mic: mic, remote: stream([]))
+        continuation.yield(tone(seconds: 0.5))
+        await eventually { await events.settled().contains { if case .flushed = $0 { true } else { false } } }
+        #expect(await events.settled().contains { if case .flushed = $0 { true } else { false } }, "the audio arrived")
+        #expect(await rec.levels()?.microphone == 0)
+        continuation.finish()
+        _ = try await rec.stop()
+    }
 }

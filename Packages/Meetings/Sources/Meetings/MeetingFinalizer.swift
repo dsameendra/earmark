@@ -238,7 +238,12 @@ public actor MeetingFinalizer {
         let mixURL = file(.mix)
         // With a mix-only library (separate tracks disabled) the mix is transcribed as the remote lane.
         let remoteSource = remoteURL ?? (micURL == nil ? mixURL : nil)
-        guard micURL != nil || remoteSource != nil else { throw FinalizationError.noAudio }
+        // With the microphone off and computer audio that was only ever silence no track is kept. The live transcript, if it
+        // heard anything, is still the meeting's.
+        if micURL == nil, remoteSource == nil {
+            guard let liveID = input.live?.transcriptID, let live = try? await deps.transcripts.segments(for: liveID), !live.isEmpty
+            else { throw FinalizationError.noAudio }
+        }
         try Task.checkCancellation()
 
         // 1. Best model.
@@ -396,7 +401,10 @@ public actor MeetingFinalizer {
             .compactMap { role in input.recording.tracks.first { $0.role == role } }
             .map { input.recordingDirectory.appendingPathComponent(($0.relativePath as NSString).lastPathComponent) }
             .first { fm.fileExists(atPath: $0.path) }
-        guard let audio else { return nil }
+        guard let audio else {
+            warnings.append(.videoNotAttached(reason: "there is no audio to join it to; its file is kept"))
+            return nil
+        }
         let joined: [URL]
         do {
             joined = try await VideoMuxer.combine(
@@ -454,7 +462,9 @@ public actor MeetingFinalizer {
         }
         let languages = Set(assembly.segments.compactMap(\.languageCode))
         var transcript = Transcript(
-            id: finalID, title: Self.title(for: meeting), source: .meeting, duration: input.recording.duration,
+            id: finalID, title: Self.title(for: meeting), source: .meeting,
+            // A recording with no audio track has no length of its own: the live lines then give it.
+            duration: input.recording.duration > 0 ? input.recording.duration : (assembly.segments.map(\.end).max() ?? 0),
             languages: languages.isEmpty ? Self.languages(of: config.languageMode) : languages, speakers: assembly.speakers,
             mediaAssetID: assetID, meetingID: meeting.id,
             revisionOf: input.live?.transcriptID.flatMap { $0 == finalID ? nil : $0 }, createdAt: meeting.startedAt, modifiedAt: Date())

@@ -179,17 +179,21 @@ public final class LiveModel {
         return isRunning ? sessionTranscriptID != nil : saveAsTranscript
     }
 
-    /// Writes the typed name to the running transcript. Safe to call again: only a changed name is written, so a rename
-    /// made on the transcript itself is not undone.
+    /// Writes the typed name to the running transcript. Safe to call again: a name already written is written again only
+    /// when the transcript still has its generated name (a checkpoint saved over it), so a rename made on the transcript
+    /// itself is not undone.
     public func commitSessionName() async {
         let name = sessionName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, name != appliedName, let id = sessionTranscriptID else { return }
+        guard !name.isEmpty, let id = sessionTranscriptID else { return }
+        let changed = name != appliedName
         appliedName = name
         let previous = nameSaveTask
         let transcripts = transcripts
         let task = Task {
             await previous?.value
-            guard var header = try? await transcripts.transcript(id) else { return }
+            guard var header = try? await transcripts.transcript(id),
+                changed || header.title.hasPrefix("Live captions ")
+            else { return }
             header.title = name
             header.modifiedAt = Date()
             try? await transcripts.save(header)

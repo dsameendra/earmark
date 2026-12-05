@@ -87,6 +87,17 @@ private final class FakeExtras: LiveSessionExtras, @unchecked Sendable {
         model.sessionName = "  Standup  "
         await model.start()
         #expect(try await transcripts.transcript(header.id)?.title == "Standup")
+        // A checkpoint that read the title before the rename saves the generated one back: the next commit restores it.
+        var overwritten = try #require(await transcripts.transcript(header.id))
+        overwritten.title = "Live captions today"
+        try await transcripts.save(overwritten)
+        await model.commitSessionName()
+        #expect(try await transcripts.transcript(header.id)?.title == "Standup")
+        // A rename made on the transcript itself stays.
+        overwritten.title = "Renamed elsewhere"
+        try await transcripts.save(overwritten)
+        await model.commitSessionName()
+        #expect(try await transcripts.transcript(header.id)?.title == "Renamed elsewhere")
         model.sessionName = "Standup, Monday"
         await model.stop()
         #expect(try await transcripts.transcript(header.id)?.title == "Standup, Monday")

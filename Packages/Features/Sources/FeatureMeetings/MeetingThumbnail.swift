@@ -5,10 +5,13 @@ import Foundation
 /// One still from a saved meeting video, for its card. Reads a finished file only: nothing is captured.
 enum MeetingThumbnail {
     static func make(url: URL, maxSize: CGSize = CGSize(width: 480, height: 270)) async -> CGImage? {
-        await Task.detached(priority: .utility) { await frame(url: url, maxSize: maxSize) }.value
+        let work = Task.detached(priority: .utility) { await frame(url: url, maxSize: maxSize) }
+        // A card that scrolls away or changes stops its decode.
+        return await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
     }
 
     private static func frame(url: URL, maxSize: CGSize) async -> CGImage? {
+        guard !Task.isCancelled else { return nil }
         let asset = AVURLAsset(url: url)
         guard let track = try? await asset.loadTracks(withMediaType: .video).first,
             let segments = try? await track.load(.segments),

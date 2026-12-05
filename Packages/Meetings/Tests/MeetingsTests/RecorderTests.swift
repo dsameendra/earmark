@@ -658,6 +658,21 @@ struct VideoControlTests {
         #expect(await log.entries == ["video.start", "video.stop", "video.start", "video.stop"])
     }
 
+    @Test("a picture is offered only while video is being recorded (SCR-024)")
+    func latestFrame() async throws {
+        let log = CallLog()
+        let (rec, _, mic, events) = try await running(FakeVideo(log: log))
+        #expect(await rec.latestFrame() == nil)
+        await rec.setVideo(true)
+        #expect(await saw(events, .videoStarted))
+        #expect(await rec.latestFrame() == Data("frame".utf8))
+        await rec.setVideo(false)
+        #expect(await saw(events, .videoStopped))
+        #expect(await rec.latestFrame() == nil)
+        mic.finish()
+        _ = try await rec.stop()
+    }
+
     @Test("a closed window is said, its file kept, and video can be started again")
     func windowClosed() async throws {
         let log = CallLog()

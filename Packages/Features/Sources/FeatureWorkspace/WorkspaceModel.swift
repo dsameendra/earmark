@@ -317,6 +317,30 @@ public final class WorkspaceModel {
         links = updated
     }
 
+    /// The deck captured pictures go to.
+    static let capturedDeckTitle = "Captured slides"
+
+    /// Adds a picture from the video to the captured deck and links it to `time` (SCR-024). Returns the slide's number,
+    /// or nil when it could not be saved (`files.errorMessage` then says why).
+    public func addCapturedSlide(_ png: Data, at time: TimeInterval?) async -> Int? {
+        await files.load()
+        let target = files.slideDecks.first { $0.kind == .images && $0.title == Self.capturedDeckTitle }
+        guard let saved = await files.append(png, to: target?.id, title: Self.capturedDeckTitle) else { return nil }
+        let page = saved.pageCount - 1
+        if let time {
+            var updated = (try? await services.workspace.attachments.links(for: saved.id)) ?? []
+            updated.removeAll { abs($0.time - time) <= 0.5 }
+            updated.append(SlideLink(attachmentID: saved.id, page: page, time: time))
+            updated.sort { $0.time < $1.time }
+            try? await services.workspace.attachments.replaceLinks(updated, for: saved.id)
+        }
+        await refreshDeck()
+        if let current = files.slideDecks.first(where: { $0.id == saved.id }) { await select(deck: current) }
+        goTo(page: page)
+        showSlides()
+        return page + 1
+    }
+
     public func clearLinks() async {
         guard let deck else { return }
         try? await services.workspace.attachments.replaceLinks([], for: deck.id)

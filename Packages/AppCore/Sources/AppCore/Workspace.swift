@@ -324,4 +324,13 @@ public protocol AttachmentFileManaging: Sendable {
     /// The file (PDF) or folder (images) on disk.
     func location(of attachment: Attachment) async -> URL
     func remove(_ attachment: Attachment) async throws
+    /// Adds a PNG as the last page of the image deck `deck`, or starts a new slide deck titled `title` when `deck` is nil
+    /// or is not an image deck of this transcript. Returns the deck as saved (SCR-024).
+    func appendImage(_ png: Data, to deck: AttachmentID?, title: String, transcript: TranscriptID) async throws -> Attachment
+}
+
+extension AttachmentFileManaging {
+    public func appendImage(_ png: Data, to deck: AttachmentID?, title: String, transcript: TranscriptID) async throws -> Attachment {
+        throw AppError.other("Captured slides are not supported here.")
+    }
 }

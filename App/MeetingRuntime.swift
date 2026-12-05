@@ -367,6 +367,7 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
     func setTitle(_ title: String?) async { await controller.rename(title) }
     func videoStates() -> AsyncStream<MeetingVideoState> { videoBus.stream(initial: video.withLock { $0 }) }
     func setVideo(_ on: Bool) async { await controller.setVideo(on) }
+    func videoFrame() async -> Data? { await controller.latestVideoFrame() }
 
     func levels() async -> MeetingLevels? {
         guard let levels = await controller.levels() else { return nil }

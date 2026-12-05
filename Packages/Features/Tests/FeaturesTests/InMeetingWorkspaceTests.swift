@@ -29,6 +29,15 @@ private final class HeldIntelligence: IntelligenceServicing {
 
 private struct SlideFiles: AppCore.AttachmentFileManaging {
     let repository: any AttachmentRepository
+    func appendImage(_ png: Data, to deck: AttachmentID?, title: String, transcript: TranscriptID) async throws -> AppCore.Attachment {
+        var saved =
+            try await repository.attachments(for: transcript).first { $0.id == deck }
+            ?? AppCore.Attachment(
+                transcriptID: transcript, role: .slides, kind: .images, title: title, relativePath: "captured", pageCount: 0)
+        saved.pageCount += 1
+        try await repository.save(saved)
+        return saved
+    }
     func attach(_ urls: [URL], role: AppCore.Attachment.Role, to transcript: TranscriptID) async throws -> [AppCore.Attachment] {
         let deck = AppCore.Attachment(
             transcriptID: transcript, role: role, kind: .pdf, title: urls[0].deletingPathExtension().lastPathComponent,
@@ -44,6 +53,9 @@ private final class DraftCapture: MeetingCapturing {
     private let videoBus = Broadcaster<MeetingVideoState>()
     let videoChoices = OSAllocatedUnfairLock<[Bool]>(initialState: [])
     func videoStates() -> AsyncStream<MeetingVideoState> { videoBus.stream(initial: .off) }
+    let frame = OSAllocatedUnfairLock<Data?>(initialState: nil)
+    func videoFrame() async -> Data? { frame.withLock { $0 } }
+    func report(_ state: MeetingVideoState) { videoBus.send(state) }
     func setVideo(_ on: Bool) async {
         videoChoices.withLock { $0.append(on) }
         videoBus.send(on ? .recording : .windowClosed)
@@ -290,6 +302,25 @@ struct InMeetingWorkspaceTests {
 
         workspace.open(ChatSource(kind: .transcript, label: "00:20", time: 20))
         #expect(model.inspectorTab == .transcript)
+
+        // "Capture slide" is offered only while video is recording, and links the picture to this moment.
+        #expect(!model.canCaptureSlide)
+        #expect(await model.captureSlide() == nil)
+        capture.report(.recording)
+        await settle { model.canCaptureSlide }
+        #expect(await model.captureSlide() == nil)
+        #expect(model.captureSlideMessage != nil)
+        capture.frame.withLock { $0 = Data("frame".utf8) }
+        #expect(await model.captureSlide() == 1)
+        #expect(await model.captureSlide() == 2)
+        #expect(model.captureSlideMessage == nil)
+        #expect(workspace.deck?.title == "Captured slides" && workspace.deck?.pageCount == 2 && workspace.page == 1)
+        #expect(workspace.links.last?.page == 1)
+        let moment: TimeInterval = abs((workspace.links.last?.time ?? 0) - 100)
+        #expect(moment < 10)
+        capture.report(.paused)
+        await settle { !model.canCaptureSlide }
+        #expect(!model.canCaptureSlide)
 
         model.quickNoteDraft = "ask Priya"
         await model.saveQuickNote()

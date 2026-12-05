@@ -1,5 +1,6 @@
 import AVFoundation
 import AppCore
+import CoreImage
 import CoreMedia
 import Foundation
 @preconcurrency import ScreenCaptureKit
@@ -107,6 +108,8 @@ public final class ScreenCaptureVideoRecorder: MeetingVideoRecording, @unchecked
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
         configuration.showsCursor = true
         configuration.capturesAudio = false
+        // One surface is held back for "Capture slide".
+        configuration.queueDepth = 5
         let stream = SCStream(filter: filter, configuration: configuration, delegate: writer)
         try stream.addStreamOutput(writer, type: .screen, sampleHandlerQueue: writer.queue)
         try await stream.startCapture()
@@ -118,6 +121,11 @@ public final class ScreenCaptureVideoRecorder: MeetingVideoRecording, @unchecked
 
     public func firstFrameHostSeconds() async -> Double? {
         lock.withLock { output }?.firstFrameSeconds
+    }
+
+    /// Compile-checked only, like the rest of the stream handling.
+    public func latestFrame() async -> Data? {
+        lock.withLock { output }?.latestFramePNG()
     }
 
     public func stop() async throws {
@@ -143,6 +151,14 @@ private final class FrameWriter: NSObject, SCStreamOutput, SCStreamDelegate, @un
     private let firstFrame = OSAllocatedUnfairLock<Double?>(initialState: nil)
     /// ScreenCaptureKit stamps frames with the host clock, the same one the audio chunks carry.
     var firstFrameSeconds: Double? { firstFrame.withLock { $0 } }
+    /// The newest complete picture. Idle frames carry no pixels, so a still window keeps its last one.
+    private let newest = OSAllocatedUnfairLock<CVPixelBuffer?>(uncheckedState: nil)
+
+    /// Encoded only when asked for.
+    func latestFramePNG() -> Data? {
+        guard let buffer = newest.withLockUnchecked({ $0 }), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        return CIContext().pngRepresentation(of: CIImage(cvPixelBuffer: buffer), format: .RGBA8, colorSpace: space)
+    }
     private let events: Broadcaster<VideoStreamEvent>
 
     init(url: URL, width: Int, height: Int, bitRate: Int, events: Broadcaster<VideoStreamEvent>) throws {
@@ -187,6 +203,7 @@ private final class FrameWriter: NSObject, SCStreamOutput, SCStreamDelegate, @un
             let seconds = sampleBuffer.presentationTimeStamp.seconds
             firstFrame.withLock { $0 = seconds }
         }
+        if let pixels = sampleBuffer.imageBuffer { newest.withLockUnchecked { $0 = pixels } }
         if input.isReadyForMoreMediaData { input.append(sampleBuffer) }
     }
 

@@ -44,6 +44,35 @@ public struct AttachmentFiles: AttachmentFileManaging {
         try await repository.softDelete(attachment.id)
     }
 
+    public func appendImage(_ png: Data, to deck: AttachmentID?, title: String, transcript: TranscriptID) async throws -> Attachment {
+        let base = await root()
+        let existing = try await repository.attachments(for: transcript).first { $0.id == deck && $0.kind == .images }
+        let id = existing?.id ?? AttachmentID()
+        var attachment =
+            existing
+            ?? Attachment(
+                id: id, transcriptID: transcript, role: .slides, kind: .images, title: title,
+                relativePath: "\(transcript.rawValue.uuidString)/\(id.rawValue.uuidString)", pageCount: 0)
+        // A deck that was attached to a live draft keeps its folder when the meeting moves it to the final transcript.
+        let folder = base.appendingPathComponent(attachment.relativePath, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let index = attachment.pageCount
+        let destination = folder.appendingPathComponent(String(format: "%04d.png", index + 1))
+        try png.write(to: destination, options: .atomic)
+        let page = await DocumentTextExtractor.imagePage(at: destination)
+        var pages = try await repository.pages(for: id)
+        pages.removeAll { $0.index >= index }
+        pages.append(AttachmentPage(attachmentID: id, index: index, text: page.text))
+        attachment.pageCount = index + 1
+        if !page.text.isEmpty { attachment.recognizedPageCount += 1 }
+        // A summary of fewer slides no longer describes the deck.
+        attachment.summary = nil
+        attachment.summarizedAt = nil
+        try await repository.save(attachment)
+        try await repository.replacePages(pages, for: id)
+        return attachment
+    }
+
     // MARK: Adding
 
     private func addPDF(_ url: URL, role: Attachment.Role, transcript: TranscriptID, base: URL) async throws -> Attachment {

@@ -249,6 +249,8 @@ public protocol MeetingCapturing: Sendable {
     func setVideo(_ on: Bool) async
     /// `nil` when levels are not known (nothing is being recorded).
     func levels() async -> MeetingLevels?
+    /// The newest picture of the video being recorded, as PNG; `nil` unless video is recording.
+    func videoFrame() async -> Data?
     /// A bookmark at the current time of the running capture.
     func bookmarkMoment() async
     /// Free space on the disk recordings are written to; `nil` when it cannot be read.
@@ -265,6 +267,7 @@ extension MeetingCapturing {
     public func setVideo(_ on: Bool) async {}
     public func levels() async -> MeetingLevels? { nil }
     public func bookmarkMoment() async {}
+    public func videoFrame() async -> Data? { nil }
     public func recordingFreeBytes() async -> Int64? { nil }
 
     public func start(app: MeetingApp, mode: MeetingCaptureMode, targetBundleID: String?) async throws {

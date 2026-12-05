@@ -526,7 +526,10 @@ struct MeetingInspector: View {
             }
         case .slides:
             if let workspace = model.workspace {
-                WorkspaceLiveSlidesPage(workspace: workspace, add: { model.addSlides($0) })
+                WorkspaceLiveSlidesPage(
+                    workspace: workspace, add: { model.addSlides($0) },
+                    capture: model.canCaptureSlide ? { await model.captureSlide() } : nil,
+                    captureMessage: model.captureSlideMessage)
             } else {
                 unavailable("Slides")
             }

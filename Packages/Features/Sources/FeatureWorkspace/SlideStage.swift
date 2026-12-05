@@ -94,7 +94,8 @@ struct SlideStageView: View {
         .focusEffectDisabled()
         .onKeyPress(.leftArrow) { workspace.previous(); return .handled }
         .onKeyPress(.rightArrow) { workspace.next(); return .handled }
-        .task(id: workspace.deck?.id) { await loadSource() }
+        // A captured slide adds a page to the same deck, so the page count is part of what is loaded.
+        .task(id: "\(workspace.deck?.id.description ?? "")/\(workspace.deck?.pageCount ?? 0)") { await loadSource() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Slides")
         .accessibilityIdentifier("slides.stage")

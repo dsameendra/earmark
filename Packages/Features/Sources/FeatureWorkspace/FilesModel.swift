@@ -43,6 +43,23 @@ public final class FilesModel {
         services.workspace.events.send(.attachmentsChanged(transcriptID))
     }
 
+    /// Adds one picture as the last page of `deck` (a new deck when nil). Returns the deck, or nil with an error shown.
+    func append(_ png: Data, to deck: AttachmentID?, title: String) async -> Attachment? {
+        guard let files = services.workspace.files else { return nil }
+        errorMessage = nil
+        do {
+            let saved = try await files.appendImage(png, to: deck, title: title, transcript: transcriptID)
+            await load()
+            services.workspace.events.send(.attachmentsChanged(transcriptID))
+            return saved
+        } catch let error as AppError {
+            errorMessage = Self.describe(error)
+        } catch {
+            errorMessage = "The slide could not be saved. \(error.localizedDescription)"
+        }
+        return nil
+    }
+
     public func remove(_ attachment: Attachment) async {
         try? await services.workspace.files?.remove(attachment)
         await load()

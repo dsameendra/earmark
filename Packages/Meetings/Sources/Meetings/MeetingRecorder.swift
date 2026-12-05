@@ -12,6 +12,8 @@ public protocol BookmarkingRecorder: Recorder {
     func setVideo(_ on: Bool) async
     /// The loudest sample of each track's latest audio, 0...1.
     func levels() async -> TrackLevels?
+    /// The newest picture of the video as PNG; nil unless video is running.
+    func latestFrame() async -> Data?
 }
 
 /// How loud the microphone and the computer audio are now.
@@ -27,6 +29,7 @@ public struct TrackLevels: Sendable, Equatable {
 extension BookmarkingRecorder {
     public func setVideo(_ on: Bool) async {}
     public func levels() async -> TrackLevels? { nil }
+    public func latestFrame() async -> Data? { nil }
     public func setLiveStartOffset(_ seconds: TimeInterval) async {}
 }
 
@@ -177,6 +180,11 @@ public actor MeetingRecorder: BookmarkingRecorder {
     public func levels() async -> TrackLevels? {
         guard state == .recording else { return nil }
         return TrackLevels(microphone: level(.mic), computer: level(.remote))
+    }
+
+    public func latestFrame() async -> Data? {
+        guard state == .recording, videoRunning, let video else { return nil }
+        return await video.latestFrame()
     }
 
     private func level(_ role: RecordingTrack.Role) -> Float {

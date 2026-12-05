@@ -693,6 +693,8 @@ public actor MeetingSessionController {
 
     public func levels() async -> TrackLevels? { await active?.recorder?.levels() }
 
+    public func latestVideoFrame() async -> Data? { await active?.recorder?.latestFrame() }
+
     public func addBookmark(note: String = "") async {
         guard let state = active else { return }
         let time = max(0, clock.now().timeIntervalSince(state.timelineStart))

@@ -231,7 +231,7 @@ final class AppEnvironment {
         Task {  // LIB-AC-13: playback resolves library-owned media against the chosen location.
             LibraryLocation.use(base: LibraryLocation.base(custom: await settings.value(for: SettingsKey.libraryLocation, as: String.self)))
         }
-        let permissions = PermissionsService()
+        let permissions = PermissionsService(probe: SystemPermissionProbe(features: captureFeatures))
         let audioDevices = AudioDeviceProvider()
         // One engine instance each, shared by file jobs, live captions and dictation: WhisperKit holds a single resident model.
         let whisper = WhisperKitEngine(models: models, tokenizerFolder: models.tokenizerFolder)

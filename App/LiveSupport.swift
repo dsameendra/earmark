@@ -24,6 +24,12 @@ final class LiveAudioProvider: LiveAudioProviding, Sendable {
 
     func levels() -> AsyncStream<Float> { levelBus.stream() }
 
+    /// Whether macOS says one of the permissions live capture uses is denied.
+    func captureDenied() async -> Bool {
+        if await permissions.status(.systemAudioRecording) == .denied { return true }
+        return await permissions.status(.microphone) == .denied
+    }
+
     func lanes(for source: CaptureSource) async throws -> [LiveAudioLane] {
         let voiceProcessing = await settings.value(for: SettingsKey.voiceProcessing, as: Bool.self) ?? false
         func mic(_ uid: String?) -> MicrophoneSource {
@@ -121,10 +127,7 @@ final class LiveExtrasService: LiveSessionExtras, Sendable {
                 if case .paused = event { overlay.setPaused(true) }
                 if case .resumed = event { overlay.setPaused(false) }
                 var denied = false
-                if case .captureProblem(.captureSilent) = event {
-                    denied = await permissions.status(.systemAudioRecording) == .denied
-                    if await permissions.status(.microphone) == .denied { denied = true }
-                }
+                if case .captureProblem(.captureSilent) = event { denied = await audio.captureDenied() }
                 if let notice = Self.notice(for: event, permissionDenied: denied) { noticeBus.send(notice) }
             }
         }

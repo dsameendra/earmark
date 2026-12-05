@@ -11,7 +11,7 @@ Related: [SCR-022](../../changes/SCR-022-per-app-audio-sources.md), [SCR-023](..
 | Stage | What you get | Effort (days) | Recommended release |
 |---|---|---|---|
 | 1. Fix what is broken | Meetings stop when the call ends; video is playable with sound in the transcript; failures are visible; notes and titles survive; the Detection menu shows its choice; capture fixes | 30-41 | **1.2.4** |
-| 2. Per-app audio | Choose apps in Live, menu bar and Meetings; follows relaunches; the meeting transcript hears only the meeting | 24-32 | follow-up |
+| 2. Per-app audio | Choose apps in Live, menu bar and Meetings; follows relaunches; the meeting transcript hears only the meeting | 24-32 | **1.2.4** |
 | 3. Meetings redesign | New Meetings home and live meeting screen; Microphone, Computer audio and Video as one set of controls; captions show/hide; naming; route to transcript and back | 22-30 | follow-up |
 | 4. Video controls | Off, meeting window, or chosen window or screen; quality presets with size; change mid-meeting | 22-29 | follow-up |
 | 5. In-meeting workspace | Notes, chat and slides inside the meeting screen; "Catch me up"; capture slide; optional floating companion | 19-25 | follow-up |
@@ -19,7 +19,7 @@ Related: [SCR-022](../../changes/SCR-022-per-app-audio-sources.md), [SCR-023](..
 
 Effort includes each stage's verification and release. It excludes owner time to run spikes and review designs (about 5 to 8 days in total).
 
-**Release split (recommended).** **Under this split 1.2.4 contains fixes only and no per-app audio**, although per-app audio was the original request for 1.2.4. A 1.2.4 with Stages 1 and 2 (including per-app audio) is 54-73 days, about 11-15 weeks. The recommendation is to ship Stage 1 as 1.2.4, then each later stage as its own release. Version numbers after 1.2.4 need the owner's decision (1.3.0 is reserved for another plan). Every release repeats the update-path test. Shipping everything as one 1.2.4 would hold the Stage 1 fixes back for about six months.
+**Release split.** **1.2.4 is Stages 1 and 2** (the fixes and per-app audio, as requested): 54-73 days, about 11-15 weeks. Stages 3 to 5 follow as their own releases; their version numbers need the owner's decision (1.3.0 is reserved for another plan). The cost of this scope is that the shipped 1.2.3 bugs reach users only with it. If that is too long, the auto-stop and Detection menu fixes are small and could ship first on their own, under a version number the owner picks. Every release repeats the update-path test.
 
 **What could change the plan.** Gate G0 (can apps be isolated and followed on real hardware) can reshape or cancel Stage 2. Gate GV (video behaviour on real hardware) can reshape Stage 4.
 
@@ -355,7 +355,7 @@ Dictation changes; a lane or track per app; per-app volume or mute; single brows
 
 ## 11. Decisions for the owner
 
-1. **Release split:** (a) one release per stage, so **1.2.4 is fixes only, without per-app audio** (recommended, 30-41 days); (b) 1.2.4 is Stages 1 and 2, with per-app audio (54-73 days); (c) everything as one 1.2.4 (117-157 days). Later version numbers need your OK.
+1. **Release scope:** (a) 1.2.4 is Stages 1 and 2, with per-app audio, as requested (54-73 days); (b) 1.2.4 is Stage 1 only, fixes without per-app audio (30-41 days); (c) everything as one 1.2.4 (117-157 days). Separately: whether to ship the auto-stop and Detection menu fixes ahead of it. Later version numbers need your OK.
 2. **Stage order** as above, N7 moved to Stage 2; 4 and 5 may swap.
 3. **Source picker:** popover (recommended), inline card or sheet.
 4. **All apps except:** keep if E2 passes (recommended), or cut now.
@@ -371,6 +371,9 @@ Dictation changes; a lane or track per app; per-app volume or mute; single brows
 14. **Separate audio tracks after the combined video is made:** keep (recommended; about 230 MB per hour) or delete.
 15. **Test machines:** is there a macOS 26.x Mac and an 8 GB Mac?
 16. **Approve the spikes** marked Owner, including test calls.
+17. **Meetings home:** M1 timeline (recommended by design), M2 list and detail, or M3 hero and grid.
+18. **Transcript view while the meeting runs:** no Speakers, Translate, Export or Summarise until it ends (proposed).
+19. **Tab name:** "Slides" in the meeting screen; the transcript view keeps "Files" (proposed).
 
 ## Appendix: bug register
 

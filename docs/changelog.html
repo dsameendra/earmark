@@ -75,6 +75,7 @@
     <h1>What changed in Earmark.</h1>
     <p class="lede">Every release, newest first. Earmark updates itself only if you turn update checks on in Settings.</p>
     <ul class="jump" aria-label="Releases">
+      <li><a href="#v1-2-3">1.2.3</a></li>
       <li><a href="#v1-2-2">1.2.2</a></li>
       <li><a href="#v1-2-1">1.2.1</a></li>
       <li><a href="#v1-2-0">1.2.0</a></li>
@@ -90,6 +91,25 @@
 
 <section class="log">
   <div class="wrap log-wrap">
+
+    <article class="release" id="v1-2-3">
+      <header>
+        <h2>Earmark 1.2.3</h2>
+        <p class="meta"><span class="tag">Safer data and polish</span> <time datetime="2026-12-05">5 December 2026</time> <a href="https://github.com/dsameendra/earmark/releases/tag/v1.2.3">Release page</a></p>
+      </header>
+      <p>Fixes for deleting, notes, folders and attachments, plus subtle motion and drag haptics.</p>
+      <ul>
+        <li><strong>Delete Permanently removes everything.</strong> Notes, note history, chat and attached files now go with the transcript. Anything left behind by earlier versions is cleared the next time something is permanently deleted.</li>
+        <li><strong>Notes are safer.</strong> A page that fails to load can no longer be saved over your notes, edits made just before quitting are saved, a summary that finishes late keeps the newer text in History, Undo after a summary behaves, and save errors are shown.</li>
+        <li><strong>Pins, folders and names stay put.</strong> Renaming, tagging, pinning or moving a transcript is no longer reverted when a job, live session or meeting saves it.</li>
+        <li><strong>Moving the library takes attachments with it.</strong> Attached files are now moved and counted in the library size. If you moved your library after attaching files in 1.2.0 to 1.2.2, move the Attachments folder to the new location yourself.</li>
+        <li><strong>Better summaries and chat.</strong> Earmark no longer summarises a file it could not read, one unreadable attachment no longer fails the whole summary, chat ranks passages consistently, a stopped answer stays stopped, and password-protected PDFs are explained.</li>
+        <li><strong>Haptics while you drag.</strong> On a Force Touch trackpad you feel the slide divider snap to its default width, the waveform snap to bookmarks, and a folder accept what you drag onto it.</li>
+        <li><strong>Smoother and more responsive.</strong> Cards and rows answer hover and press, banners and attached files arrive and leave with a short motion (Reduce Motion is respected), and typing in long notes is much faster.</li>
+        <li><strong>Tidier layout.</strong> Slides get more room in short windows by hiding the thumbnail strip, and the language switches in onboarding line up.</li>
+      </ul>
+      <p class="fine-print">Existing installations can update through Settings, General, Check for Updates.</p>
+    </article>
 
     <article class="release" id="v1-2-2">
       <header>

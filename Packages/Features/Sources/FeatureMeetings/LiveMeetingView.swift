@@ -184,11 +184,7 @@ struct LiveMeetingView: View {
         .padding(DSSpacing.lg)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         // Slides can be dropped anywhere on the meeting, and a PDF never reaches the window's "transcribe this file" drop.
-        .dropDestination(for: URL.self) { urls, _ in
-            let taken = model.addSlides(urls)
-            if taken { DSHaptics.alignment() }
-            return taken
-        }
+        .dropDestination(for: URL.self) { urls, _ -> Bool in model.addSlides(urls) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Current meeting")
         .accessibilityIdentifier("meetings.current")

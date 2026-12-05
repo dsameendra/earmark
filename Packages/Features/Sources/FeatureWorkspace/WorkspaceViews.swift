@@ -62,11 +62,9 @@ public struct WorkspaceLiveSlidesPage: View {
         .overlay {
             if isTargeted { RoundedRectangle(cornerRadius: DSRadius.panel).strokeBorder(DSColor.accent, lineWidth: 2) }
         }
-        .dropDestination(for: URL.self) { urls, _ in
-            let taken = add(urls)
-            if taken { DSHaptics.alignment() }
-            return taken
-        } isTargeted: { isTargeted = $0 }
+        .dropDestination(for: URL.self) { urls, _ -> Bool in add(urls) } isTargeted: { isTargeted = $0 }
+        // Felt as the dragged files reach the target that will take them, not when they are dropped.
+        .onChange(of: isTargeted) { if isTargeted { DSHaptics.alignment() } }
         .fileImporter(isPresented: $isImporting, allowedContentTypes: [.pdf, .image], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { _ = add(urls) }
         }

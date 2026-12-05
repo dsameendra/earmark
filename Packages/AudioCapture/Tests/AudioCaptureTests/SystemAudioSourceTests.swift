@@ -36,6 +36,22 @@ import Testing
         await source.stop()
     }
 
+    @Test func oneAppNeverFallsBackToScreenCapture() {
+        let app = SystemAudioSource.defaultBackends(for: .app(bundleID: "us.zoom.xos"))
+        #expect(app.map(\.name) == ["processTap"])
+        let all = SystemAudioSource.defaultBackends(for: .system)
+        #expect(all.map(\.name) == ["processTap", "screenCaptureKit"])
+    }
+
+    /// A fallback that would need a permission nobody granted is skipped, and the first error is the one reported.
+    @Test func unavailableFallbackIsSkippedAndTheRealErrorSurfaces() async {
+        let tap = ScriptedCaptureBackend()
+        tap.failNextStart(with: .other("the real reason"))
+        let source = SystemAudioSource(
+            target: .system, configuration: testConfiguration(), backends: [tap, UnavailableBackend()])
+        await #expect(throws: AppError.other("the real reason")) { try await source.start() }
+    }
+
     @Test func permissionDenialIsNotRetriedOnFallback() async throws {
         let tap = ScriptedCaptureBackend()
         tap.failNextStart(with: .permissionDenied(.systemAudioRecording))
@@ -135,6 +151,16 @@ import Testing
         #expect(matches("us.zoom.xos.helper", "us.zoom.xos"))
         #expect(!matches("us.zoom.xosx", "us.zoom.xos"))
     }
+}
+
+private final class UnavailableBackend: AudioCaptureBackend {
+    let name = "unavailable"
+    let events = AsyncStream<AudioBackendEvent> { $0.finish() }
+    var isAvailable: Bool { false }
+    func start(deviceUID: String?, sink: AudioRenderSink) async throws -> CaptureFormat {
+        throw AppError.permissionDenied(.screenRecording)
+    }
+    func stop() async {}
 }
 
 /// Starts once; every later start fails.

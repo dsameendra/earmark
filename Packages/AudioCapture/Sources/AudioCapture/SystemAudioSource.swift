@@ -14,8 +14,9 @@ public enum SystemAudioTarget: Sendable, Hashable {
     case app(bundleID: String)
 }
 
-/// System or per-app audio (AUD-AC-04, 07, 14). Tries each backend in order: by default a Core Audio process tap first,
-/// then ScreenCaptureKit audio if the tap cannot be created. A permission denial is not retried on another backend.
+/// System or per-app audio (AUD-AC-04, 07, 14). By default a Core Audio process tap. For all computer audio only,
+/// ScreenCaptureKit audio is tried if the tap cannot be created and Screen Recording is already granted; one app never
+/// falls back, so its own error is reported. A permission denial is not retried on another backend.
 /// Silent TCC denial (the tap runs but delivers zeros) surfaces as `.silent` + `AppError.captureSilent` on the streams.
 /// Single use, like ``MicrophoneSource``.
 public final class SystemAudioSource: ErrorReportingAudioSource, Sendable {
@@ -26,7 +27,7 @@ public final class SystemAudioSource: ErrorReportingAudioSource, Sendable {
     private let controller: SystemAudioController
 
     /// - Parameters:
-    ///   - backends: Injected for tests; defaults to `[ProcessTapBackend, ScreenCaptureKitBackend]`.
+    ///   - backends: Injected for tests; defaults to ``defaultBackends(for:)``.
     ///   - permissions: Optional; a `.denied` system-audio-recording status fails fast with `permissionDenied`.
     ///   - onAudio: Called once, when the first non-silent audio arrives: proof that recording is allowed. Silence never
     ///     proves the opposite, so there is no counterpart for it.
@@ -52,8 +53,16 @@ public final class SystemAudioSource: ErrorReportingAudioSource, Sendable {
         if backends == nil { expected = { !HAL.isOutputRunning(target) } }
         controller = SystemAudioController(
             tag: tag, configuration: configuration, channels: channels, permissions: permissions,
-            backends: backends ?? [ProcessTapBackend(target: target), ScreenCaptureKitBackend(target: target)],
+            backends: backends ?? Self.defaultBackends(for: target),
             silenceIsExpected: expected, restartDelays: restartDelays, onFirstSignal: firstSignal)
+    }
+
+    static func defaultBackends(for target: SystemAudioTarget) -> [any AudioCaptureBackend] {
+        let tap = ProcessTapBackend(target: target)
+        switch target {
+        case .system: return [tap, ScreenCaptureKitBackend(target: target)]
+        case .app: return [tap]
+        }
     }
 
     public static let defaultRestartDelays: [Duration] = [.milliseconds(500), .seconds(1), .seconds(2), .seconds(4), .seconds(8)]
@@ -98,7 +107,7 @@ actor SystemAudioController {
             throw AppError.permissionDenied(.systemAudioRecording)
         }
         var lastError: any Error = AppError.deviceUnavailable
-        for backend in backends {
+        for backend in backends where backend.isAvailable {
             do {
                 try await session.begin(backend: backend, deviceUID: nil)
                 activeName.withLock { $0 = backend.name }
@@ -216,10 +225,14 @@ public final class ProcessTapBackend: AudioCaptureBackend, @unchecked Sendable {
             while true {
                 let objects = HAL.processObjects(bundleID: bundleID)
                 if !objects.isEmpty { return CATapDescription(stereoMixdownOfProcesses: objects) }
-                if ContinuousClock.now >= deadline { throw AppError.deviceUnavailable }
+                if ContinuousClock.now >= deadline { throw AppError.other(Self.noAudioMessage(bundleID: bundleID)) }
                 try await Task.sleep(for: .milliseconds(500))
             }
         }
+    }
+
+    static func noAudioMessage(bundleID: String) -> String {
+        "No audio could be found for the chosen app (\(bundleID)). Check that it is open and playing sound."
     }
 
     private func createAggregateAndStart(description: CATapDescription, sink: AudioRenderSink) throws -> CaptureFormat {
@@ -269,7 +282,8 @@ public final class ProcessTapBackend: AudioCaptureBackend, @unchecked Sendable {
 
 // MARK: - ScreenCaptureKit fallback backend
 
-/// ScreenCaptureKit audio capture (needs Screen Recording permission). Fallback when a process tap cannot be created.
+/// ScreenCaptureKit audio capture (needs Screen Recording permission). Fallback for all computer audio when a process tap
+/// cannot be created; never used to ask for that permission.
 /// Hardware/TCC behaviour is unverified in the default test run.
 public final class ScreenCaptureKitBackend: AudioCaptureBackend, @unchecked Sendable {
     public let name = "screenCaptureKit"
@@ -278,6 +292,8 @@ public final class ScreenCaptureKitBackend: AudioCaptureBackend, @unchecked Send
     private let target: SystemAudioTarget
     private var stream: SCStream?
     private var output: SCKAudioOutput?
+    /// Preflight only: this never prompts.
+    public var isAvailable: Bool { CGPreflightScreenCaptureAccess() }
 
     public init(target: SystemAudioTarget) {
         self.target = target

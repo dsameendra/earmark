@@ -74,11 +74,17 @@ public enum AudioBackendEvent: Sendable, Equatable {
 public protocol AudioCaptureBackend: Sendable {
     /// Short identifier for diagnostics (`"avAudioEngine"`, `"processTap"`, `"screenCaptureKit"`).
     var name: String { get }
+    /// False when trying this backend would prompt for a permission the user has not given it.
+    var isAvailable: Bool { get }
     /// Starts delivering to `sink`. `deviceUID` nil means "system default". Throws `AppError`.
     func start(deviceUID: String?, sink: AudioRenderSink) async throws -> CaptureFormat
     func stop() async
     /// Single-consumer stream of hardware events.
     var events: AsyncStream<AudioBackendEvent> { get }
+}
+
+extension AudioCaptureBackend {
+    public var isAvailable: Bool { true }
 }
 
 // MARK: - Render sink (real-time producer side)

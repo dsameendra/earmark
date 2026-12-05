@@ -257,6 +257,9 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
                         if !ctx.sourcesStopped, ctx.phase == .running {
                             self.eventBus.send(.captureProblem(.other(Self.sourceEndedMessage(source.tag))))
                         }
+                    case .interrupted:
+                        silent = true  // `.running` then says that sound is back
+                        self.eventBus.send(.captureProblem(.other(Self.interruptedMessage)))
                     case .running:
                         if silent { self.eventBus.send(.captureResumed) }
                         silent = false
@@ -672,6 +675,8 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
         currentState = new
         stateBus.send(new)
     }
+
+    static let interruptedMessage = "Computer audio stopped. Earmark is retrying."
 
     static func sourceEndedMessage(_ tag: AudioSourceTag) -> String {
         if case .mic = tag { return "The microphone stopped and could not be restarted." }

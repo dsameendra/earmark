@@ -357,6 +357,18 @@ struct ControllerTests {
         await rig.controller.stopSession()
     }
 
+    @Test("computer audio that is being retried is reported, then said to be back")
+    func remoteInterrupted() async {
+        let rig = Rig()
+        await rig.controller.startSession(app: .zoom, transcribe: false, record: true)
+        rig.sources.remoteHealth.continuation.yield(.interrupted)
+        rig.sources.remoteHealth.continuation.yield(.running)
+        let events = await rig.sessionEvents.settled()
+        #expect(events.contains(.remoteAudioInterrupted))
+        #expect(events.last == .remoteAudioResumed)
+        await rig.controller.stopSession()
+    }
+
     @Test("default policy prompts instead of starting")
     func askFirstPrompts() async {
         let rig = Rig()

@@ -129,7 +129,7 @@ import Testing
         await source.stop()
     }
 
-    @Test func restartThatNeverSucceedsEndsTheSourceVisibly() async throws {
+    @Test func restartThatKeepsFailingIsShownAsInterruptedAndKeepsRetrying() async throws {
         let tap = FailsAfterFirstStart()
         let source = SystemAudioSource(
             target: .system, configuration: testConfiguration(), backends: [tap], restartDelays: [.milliseconds(5), .milliseconds(5)])
@@ -137,9 +137,27 @@ import Testing
         let errors = Recorder(source.errors)
         let chunks = Recorder(try await source.start())
         tap.emit(.configurationChanged)
-        #expect(await health.wait { $0.contains(.stopped) })
+        #expect(await health.wait { $0.contains(.interrupted) })
         #expect(await errors.wait { $0.contains(.deviceUnavailable) })
-        #expect(tap.attempts == 4)  // the first start, then one restart per delay and one more
+        #expect(await health.wait { _ in tap.attempts > 5 })  // past the listed delays
+        #expect(!health.values.contains(.stopped))
+        await source.stop()
+        let attempts = tap.attempts
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(tap.attempts == attempts)
+        #expect(health.values.last == .stopped)
+        _ = chunks
+    }
+
+    @Test func anInterruptedCaptureSaysWhenItIsBack() async throws {
+        let tap = ScriptedCaptureBackend()
+        let source = SystemAudioSource(
+            target: .system, configuration: testConfiguration(), backends: [tap], restartDelays: [.milliseconds(5)])
+        let health = Recorder(source.health)
+        let chunks = Recorder(try await source.start())
+        tap.failNextStart(with: .deviceUnavailable)
+        tap.emit(.configurationChanged)
+        #expect(await health.wait { $0.suffix(2) == [.interrupted, .running] })
         _ = chunks
         await source.stop()
     }

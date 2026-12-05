@@ -426,6 +426,18 @@ struct LiveSessionOrchestratorTests {
         _ = await rig.orchestrator.stop()
     }
 
+    @Test("An interrupted source is said to be retrying, then back, and the session stays running")
+    func sourceInterrupted() async throws {
+        let rig = makeRig(script: [])
+        let events = Recorder(rig.orchestrator.events())
+        try await rig.orchestrator.start(LiveSessionConfig(source: .system))
+        rig.source.report(.interrupted)
+        rig.source.report(.running)
+        #expect(await waitUntil { events.all.count == 2 })
+        #expect(events.all == [.captureProblem(.other("Computer audio stopped. Earmark is retrying.")), .captureResumed])
+        _ = await rig.orchestrator.stop()
+    }
+
     @Test("A source that gives up on its own is reported; stopping the session is not")
     func sourceEndedOnItsOwn() async throws {
         let rig = makeRig(script: [])

@@ -31,8 +31,8 @@ public final class SystemAudioSource: ErrorReportingAudioSource, Sendable {
     ///   - permissions: Optional; a `.denied` system-audio-recording status fails fast with `permissionDenied`.
     ///   - onAudio: Called once, when the first non-silent audio arrives: proof that recording is allowed. Silence never
     ///     proves the opposite, so there is no counterpart for it.
-    ///   - restartDelays: Waits between attempts to rebuild a capture that failed to restart. When they are used up the
-    ///     source stops: `health` emits `.stopped` and its streams end.
+    ///   - restartDelays: Waits between attempts to rebuild a capture that failed to restart; the last one repeats.
+    ///     Meanwhile `health` says `.interrupted`, then `.running` once it is back. Only `stop()` ends the source.
     public init(
         target: SystemAudioTarget = .system, configuration: CaptureConfiguration = CaptureConfiguration(),
         permissions: (any PermissionsServicing)? = nil, backends: [any AudioCaptureBackend]? = nil,
@@ -143,21 +143,25 @@ actor SystemAudioController {
         }
     }
 
-    /// A failed restart leaves no running backend, so it is retried; if it never comes back the source ends, which
-    /// consumers see as `.stopped` (never a source that looks alive and delivers nothing).
+    /// A failed restart leaves no running backend, so it is retried until it comes back or the source is stopped. The
+    /// source says `.interrupted` meanwhile: it never looks alive while delivering nothing.
     private func restartBackend() async {
         var delays = restartDelays[...]
+        var delay = Duration.seconds(8)
+        var interrupted = false
         while !Task.isCancelled {
             do {
                 try await session.restart(deviceUID: nil)
+                if interrupted, !Task.isCancelled { channels.healthContinuation.yield(.running) }
                 return
             } catch {
-                guard let delay = delays.popFirst() else {
-                    guard !Task.isCancelled else { return }
+                guard !Task.isCancelled else { return }
+                if !interrupted {
+                    interrupted = true
+                    channels.healthContinuation.yield(.interrupted)
                     channels.errorContinuation.yield((error as? AppError) ?? .deviceUnavailable)
-                    await session.stop()
-                    return
                 }
+                delay = delays.popFirst() ?? delay
                 do { try await Task.sleep(for: delay) } catch { return }
             }
         }

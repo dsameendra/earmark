@@ -1,6 +1,6 @@
 # SCR-022: per-app audio sources
 
-Status: Proposed, owner approval required. Not applied. The health cases and the chunk-time rule land in 1.2.4 (Stage 1); the rest lands with the per-app audio stage (Stage 2), in whichever release that is.
+Status: Proposed, owner approval required. **Partly applied** in 1.2.4 Stage 1: only `AudioSourceHealth.interrupted` (emitted by `SystemAudioSource` while it retries a failed restart; the source no longer gives up), the chunk-time rule on `AudioChunk`, and `CaptureConfiguration.originHostTime`. Everything else, including the other four health cases, is not applied. The health cases and the chunk-time rule land in 1.2.4 (Stage 1); the rest lands with the per-app audio stage (Stage 2), in whichever release that is.
 Reason: Earmark 1.2.4 per-app audio capture ([plan](../releases/1.2.4/plan.md)). `CaptureSource` can express one app only, no mic plus app and no exclusion, and a running source cannot say that it is waiting, quiet or reconnecting.
 
 ## Change

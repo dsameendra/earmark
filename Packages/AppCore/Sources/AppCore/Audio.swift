@@ -68,6 +68,9 @@ public enum AudioSourceHealth: Sendable, Equatable {
     case silent  // all-zero buffers (possible silent permission denial)
     case deviceChanged(to: String?)  // route change / hot-plug, fell back to default
     case stopped
+    /// SCR-022, tap sources only: the capture could not be rebuilt and is being retried. `.running` follows when it is
+    /// back.
+    case interrupted
 }
 
 public protocol AudioDeviceProviding: Sendable {

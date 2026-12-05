@@ -390,7 +390,7 @@ Status on `feature/1.2.4`, 2026-12-05. "Done" means code and unit tests; nothing
 | Quiet sources are no longer reported as a permission problem; Live names permission only when macOS says denied and says when sound returns | B-04 |
 | Live and menu bar stop the whole meeting | B-31, B-38 |
 | Live transcript follows, with a listening state | B-71, B-72, B-73 |
-| A failed capture restart is retried, then reported (the SCR-022 "interrupted" state is not applied; the source ends instead) | B-12 |
+| A failed computer-audio restart says "interrupted" and is retried until it is back or stopped (SCR-022 `interrupted` only; no Retry button yet; not tried on hardware) | B-12 |
 | Low disk stops video with audio; a video stream that stops on its own is shown (the ScreenCaptureKit delegate itself needs hardware) | B-58, B-48 |
 | A meeting deleted while live stays in Recently Deleted | B-64 |
 | Meeting records beside the user's own captions, says so, and offers "Stop captions and transcribe this meeting" | B-32 |
@@ -406,12 +406,14 @@ Status on `feature/1.2.4`, 2026-12-05. "Done" means code and unit tests; nothing
 | Video starts in the background; browser calls record the chosen browser; missing window is said; recovery keeps an unplayable video on disk, listed on the meeting; finalization warns and uses the audio | B-57, B-49, B-55 |
 | A computer-audio track of only zeros is not claimed after a normal stop (crash recovery unchanged; the captured-app label is Stage 2) | B-83 (silent track) |
 | The tap is rebuilt after an audio service restart (not tried on hardware) | B-13 |
+| Lane times jump forward by what a restart lost; live engines and the diarizer follow the jump (not tried on hardware; a stall with no restart is still compressed, which needs spike E11) | B-09, B-19, B-20 |
+| Two live lanes, the recorder and a meeting's captions count from one host time; a slow computer-audio start keeps the microphone (not tried on hardware) | B-15, B-18 |
 
-Not done in Stage 1: the timeline group (B-09, B-15, B-18, B-19, B-20); items waiting for hardware (B-06, B-07, B-10, B-11, the rest of B-05, B-53 with spike S7, the B-43 screenshot); B-76 (theoretical, needs a transactional save); the SCR-022 "interrupted" state of B-12, which should follow the timeline group so that retrying does not compress a lane. B-82 belongs to Stage 5. SCR-022 and SCR-023 are not applied yet.
+Not done in Stage 1: items waiting for hardware (B-06, B-07, B-10, B-11, the rest of B-05, B-53 with spike S7, the B-43 screenshot); B-76 (theoretical, needs a transactional save). B-82 belongs to Stage 5. SCR-022 is applied only as marked in its file; SCR-023 is not applied.
 
-Package unit tests for AudioCapture, LiveCaptions, Meetings, Dictation and Features pass locally (Xcode 27), and the app builds. Exception: the Features suites `SeekLatencyTests` and `EditorRenderTests` did not finish on 2026-12-05 with the owner away (their code is unchanged); rerun them at the Mac. Not yet compiled with Xcode 26: that needs the branch pushed.
+Package unit tests for AppCore, AudioCapture, Transcription, Diarization, QwenASR, LiveCaptions, Meetings, Dictation and Features pass locally (Xcode 27), and the app builds. Exception: the Features suites `SeekLatencyTests` and `EditorRenderTests` are skipped while the screen is locked; rerun them at the Mac. Not yet compiled with Xcode 26: that needs the branch pushed.
 
-Next without hardware: the timeline items (B-09, B-15, B-18, B-19, B-20).
+To check on hardware for the timeline items: after output switches the tracks stay within 100 ms (G1); a meeting's live times match the recording; Apple Speech and Parakeet times across a pause.
 
 Waiting for the owner at the Mac: the UI test run (UI automation prompt), real-meeting checks, and the spikes that record audio or prompt for permission.
 

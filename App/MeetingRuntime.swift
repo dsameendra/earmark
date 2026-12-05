@@ -337,8 +337,11 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
             } else {
                 notice("silent", "No sound from the meeting yet.")
             }
+        case .remoteAudioInterrupted:
+            notice("interrupted", "Computer audio stopped. Earmark is retrying.")
         case .remoteAudioResumed:
             notice("silent", nil)
+            notice("interrupted", nil)
         case .microphoneChanged:
             notice("device", MeetingNotice.microphoneChanged)
         case .recorder(.videoFailed(let reason)):

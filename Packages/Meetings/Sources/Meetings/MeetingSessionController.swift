@@ -49,7 +49,9 @@ public enum MeetingSessionEvent: Sendable, Equatable {
     case remoteAudioUnavailable(reason: String)
     /// Remote capture delivers only zero buffers (silent permission denial).
     case remoteAudioSilent
-    /// Sound arrived again after ``remoteAudioSilent``.
+    /// The computer-audio capture failed and is being retried.
+    case remoteAudioInterrupted
+    /// Sound arrived again after ``remoteAudioSilent`` or ``remoteAudioInterrupted``.
     case remoteAudioResumed
     /// The recorder's microphone went away or came back.
     case microphoneChanged
@@ -387,6 +389,9 @@ public actor MeetingSessionController {
                     if h == .silent {
                         silent = true
                         notify.send(.remoteAudioSilent)
+                    } else if h == .interrupted {
+                        silent = true
+                        notify.send(.remoteAudioInterrupted)
                     } else if h == .running, silent {
                         silent = false
                         notify.send(.remoteAudioResumed)

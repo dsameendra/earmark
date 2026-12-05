@@ -402,3 +402,38 @@ struct FileSummaryTests {
         #expect(try await services.workspace.attachments.attachments(for: id).isEmpty)
     }
 }
+
+@MainActor
+@Suite("Superseded drafts", .serialized)
+struct SupersededDraftTests {
+    private func rig() async -> (AppServices, Transcript, Transcript) {
+        let meetingID = MeetingID()
+        let draft = Transcript(title: "Draft", source: .meeting, meetingID: meetingID)
+        let final = Transcript(title: "Final", source: .meeting, meetingID: meetingID, revisionOf: draft.id)
+        var services = AppServices.preview(meetings: [Meeting(id: meetingID, app: .zoom, startedAt: Date(), transcriptID: final.id)])
+        services.transcripts = InMemoryTranscripts(items: [draft, final], segments: [:])
+        services.workspace = .inMemory(intelligence: nil)
+        return (services, draft, final)
+    }
+
+    @Test func openingAReplacedDraftGoesToTheFinalTranscript() async {
+        let (services, draft, final) = await rig()
+        let workspace = WorkspaceModel(transcriptID: draft.id, services: services)
+        var opened: TranscriptID?
+        workspace.onSuperseded = { opened = $0 }
+        await workspace.start()
+        #expect(opened == final.id)
+        await workspace.stop()
+    }
+
+    @Test func notesTypedOnTheDraftAfterTheMoveReachTheFinalTranscript() async throws {
+        let (services, draft, final) = await rig()
+        try await services.workspace.notes.save(
+            TranscriptNotes(transcriptID: final.id, markdown: "moved", updatedAt: Date(timeIntervalSince1970: 10)))
+        try await services.workspace.notes.save(TranscriptNotes(transcriptID: draft.id, markdown: "moved, then typed"))
+        let workspace = WorkspaceModel(transcriptID: draft.id, services: services)
+        await workspace.start()
+        #expect(try await services.workspace.notes.notes(for: final.id)?.markdown == "moved, then typed")
+        await workspace.stop()
+    }
+}

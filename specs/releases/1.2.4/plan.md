@@ -461,7 +461,7 @@ On `feature/1.2.4-meetings`, 2026-12-05. Entry: the owner chose M3 and popover A
 | 3.5 Test support | `-EarmarkTestMeetingState` and `-EarmarkTestMeetings`; three UI tests written and compiled, **not run** |
 | 3.6 Verify and release | AppCore, Meetings, LiveCaptions, Persistence and Features tests pass (`SeekLatencyTests` and `EditorRenderTests` skipped); the app and UI test bundle build (Xcode 27). Title is tested across checkpoint, transcribe-only stop, finalization, re-run and recovery. Gate G3 is open |
 
-Until the fan-out is wired (N7) the computer audio choice changes the recording only: the live transcript still hears all computer audio, and the interface says so. B-56 has code: the Video control is on the page, including for browser calls.
+Until the fan-out is wired (N7), choosing the meeting app or All apps changes the recording only: the live transcript still hears all computer audio, and the interface says so. Off leaves computer audio out of both. B-56 has code: the Video control is on the page, including for browser calls.
 
 Layouts were checked with offscreen renders of the views (home wide, narrow, dark and empty; meeting screen; return bar), not window screenshots. Not seen: the popover, menus, the toolbar, hover and focus, the transcript view with the return bar, the menu bar switches, Reduce Motion, Reduce Transparency and Increase Contrast. Not compiled with Xcode 26.
 
@@ -478,7 +478,7 @@ On `feature/1.2.4-workspace`, 2026-12-05. Everything here was proven with unit t
 | 5.5 Contention, 5.6 | Not started (S5, G5) |
 | 4.2 Recorder | Video events (starting, recording, paused, resumed, window closed, failed, disk low) through the recorder. **No picker, no region.** The ScreenCaptureKit recorder reports only failures: paused and window closed are driven by fakes until S3 |
 | 4.3 Mid-meeting | Off or Meeting window while recording, for that meeting only; each stretch is its own file, joined onto the audio timeline after the meeting; an unreadable piece is kept and listed. **Not done:** changing to another window or screen |
-| 4.4 Presets and disk | Small, Standard, Sharp in Settings and the ready card, Small suggested on 8 GB, sizes labelled as estimates; video does not start, or stops before audio, when space is low. **Not done:** free space beside the estimate, attaching old silent videos (decision 13) |
+| 4.4 Presets and disk | Small, Standard, Sharp in Settings and the ready card, Small suggested on 8 GB, sizes labelled as estimates; video does not start, or stops before audio, when space is low. Free space is shown beside the estimate. **Not done:** attaching old silent videos (decision 13) |
 | 4.5 Interface | Video control and its states on the meeting screen, with retry. The menu bar has no video control |
 | 4.1, 4.6 | Not started (spikes, G4). Gate GV is open |
 

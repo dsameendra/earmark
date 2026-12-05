@@ -219,9 +219,9 @@ struct MeetingScreenTests {
 
     @Test("free space is worded against the quality's own size")
     func roomForVideo() {
-        #expect(MeetingVideoQuality.standard.roomNote(freeBytes: 100_000_000).contains("not enough for video"))
-        #expect(MeetingVideoQuality.standard.roomNote(freeBytes: 500_000_000).contains("less than an hour"))
-        #expect(MeetingVideoQuality.standard.roomNote(freeBytes: 8_300_000_000).contains("about 10 hours"))
+        #expect(MeetingVideoQuality.standard.roomNote(freeBytes: 500_000_000).contains("not enough to record"))
+        #expect(MeetingVideoQuality.standard.roomNote(freeBytes: 1_500_000_000).contains("less than an hour"))
+        #expect(MeetingVideoQuality.standard.roomNote(freeBytes: 8_300_000_000).contains("about 5 hours"))
         #expect(MeetingSourceText.pausedNote(recording: true).contains("Recording carries on"))
         #expect(MeetingSourceText.pausedNote(recording: false) == "What is said now is not transcribed.")
     }

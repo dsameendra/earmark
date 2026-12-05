@@ -157,20 +157,23 @@ public enum MeetingVideoQuality: String, Codable, Sendable, CaseIterable {
         case .sharp: "Estimate: up to about 1.8 GB per hour"
         }
     }
-    /// What the free space means for video at this quality. The thresholds are the recorder's (200 MB plus a quarter of
-    /// an hour of video is kept back); the hours are an estimate from the bit rate.
+    /// What the free space means for video at this quality. The thresholds are the recorder's: nothing starts below
+    /// 1 GB, and video stops while there is still 200 MB plus as much as it has written, so it can be joined afterwards.
+    /// The hours are an estimate from the bit rate.
     public func roomNote(freeBytes: Int64) -> String {
+        let free = freeBytes.formatted(.byteCount(style: .file))
+        let minimumToRecord: Int64 = 1_000_000_000
+        guard freeBytes >= minimumToRecord else {
+            return "\(free) free: not enough to record. At least 1 GB is needed."
+        }
         let hourly: Int64 = Int64(bitRate / 8) * 3600
         let margin: Int64 = 200_000_000
-        let free = freeBytes.formatted(.byteCount(style: .file))
-        let needed: Int64 = margin + hourly / 4
-        guard freeBytes >= needed else {
-            return "\(free) free: not enough for video. Audio still records if there is room."
-        }
-        let hours: Int64 = (freeBytes - margin) / hourly
-        if hours < 1 { return "\(free) free: less than an hour of video at this quality." }
+        let forVideo: Int64 = (freeBytes - margin) / 2
+        let hours: Int64 = forVideo / hourly
+        let joining = "Joining it afterwards needs as much again."
+        if hours < 1 { return "\(free) free: less than an hour of video at this quality. \(joining)" }
         let unit = hours == 1 ? "hour" : "hours"
-        return "\(free) free: room for about \(hours) \(unit) of video at this quality."
+        return "\(free) free: room for about \(hours) \(unit) of video at this quality. \(joining)"
     }
     /// Small on a Mac with 8 GB of memory or less, otherwise Standard.
     public static func suggested(physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) -> MeetingVideoQuality {

@@ -47,6 +47,11 @@ public struct ModelStatusSummary: Sendable, Equatable {
     }
 }
 
+/// What the Home "Capture a meeting" card says it covers.
+public enum HomeCopy {
+    public static let meetingDetail = "Zoom, Teams, Meet, Discord and browser calls"
+}
+
 /// Drives the Home screen. Event-driven: no timers; updates arrive from `JobQueue.events()`.
 @MainActor @Observable
 public final class HomeModel {

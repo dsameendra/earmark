@@ -108,6 +108,7 @@ final class EarmarkUITests: XCTestCase {
         XCTAssertTrue(app.buttons["chat.quick.actions"].exists)
         capture(app, "meetings-chat")
         app.buttons["meetings.current.home"].click()
+        XCTAssertTrue(app.buttons["meetings.current.back"].waitForExistence(timeout: 5))
         app.buttons["meetings.current.back"].click()
         XCTAssertTrue(element(app, "chat.message.assistant").waitForExistence(timeout: 5))
         app.buttons["meetings.inspector.tabs.slides"].click()

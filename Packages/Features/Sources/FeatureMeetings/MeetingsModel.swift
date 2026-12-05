@@ -151,6 +151,12 @@ public final class MeetingsModel {
     public var inspectorTab = MeetingInspectorTab.transcript
     /// The in-app transcript on the meeting screen.
     public private(set) var showsTranscriptPanel = true
+    /// The floating meeting controls shown while Earmark is not in front. Off until chosen.
+    public private(set) var companionEnabled = false
+    /// Closed on the panel itself: it stays away until the next meeting.
+    public private(set) var isCompanionClosed = false
+    /// What is being typed in the panel's note field; kept when the panel hides.
+    public var quickNoteDraft = ""
     /// The floating caption overlay; `nil` where it is unavailable.
     public private(set) var overlayEnabled: Bool?
     /// Meetings being processed after they ended, by the transcript their job runs on (0...1).
@@ -375,6 +381,7 @@ public final class MeetingsModel {
         microphoneUID = await settings.value(for: SettingsKey.meetingsInputDeviceUID, as: String.self) ?? ""
         globalMicrophoneUID = await settings.value(for: SettingsKey.inputDeviceUID, as: String.self) ?? ""
         showsTranscriptPanel = await settings.value(for: SettingsKey.meetingShowsTranscript, as: Bool.self) ?? true
+        companionEnabled = await settings.value(for: SettingsKey.meetingCompanion, as: Bool.self) ?? false
         videoQuality =
             await settings.value(for: SettingsKey.meetingVideoQuality, as: MeetingVideoQuality.self) ?? .suggested()
         if let extras { overlayEnabled = await extras.isOverlayEnabled() }
@@ -397,7 +404,7 @@ public final class MeetingsModel {
 
     /// Settings, the menu bar and a plugged-in device change the same values this screen shows.
     private func watchChoices() async {
-        var keys = [SettingsKey.meetingsInputDeviceUID, SettingsKey.inputDeviceUID, SettingsKey.meetingVideoQuality]
+        var keys = [SettingsKey.meetingsInputDeviceUID, SettingsKey.inputDeviceUID, SettingsKey.meetingVideoQuality, SettingsKey.meetingCompanion]
         for app in MeetingApp.allCases + [.browser] {
             keys.append(SettingsKey.meetingPolicy(app.rawValue))
             keys.append(SettingsKey.meetingSources(app.rawValue))
@@ -486,6 +493,30 @@ public final class MeetingsModel {
         guard let extras else { return }
         overlayEnabled = enabled
         await extras.setOverlayEnabled(enabled)
+    }
+
+    public func setCompanion(_ enabled: Bool) {
+        companionEnabled = enabled
+        isCompanionClosed = false
+        save { settings in await settings.set(enabled, for: SettingsKey.meetingCompanion) }
+    }
+
+    public func closeCompanion() { isCompanionClosed = true }
+
+    /// Adds the quick note to the meeting's notes with the time it was written. The text stays if it cannot be saved.
+    public func saveQuickNote() async {
+        let text = quickNoteDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, let workspace, let time = workspace.currentTime() else { return }
+        let notes = workspace.notes
+        await notes.reloadIfClean()
+        guard notes.isLoaded, !notes.isSummarizing else { return }
+        let line = NotesModel.timestamp(time) + " " + text
+        let before = notes.markdown
+        let separator = before.isEmpty || before.hasSuffix("\n") ? "" : "\n"
+        notes.markdown = before + separator + line
+        quickNoteDraft = ""
+        await notes.flush()
+        services.workspace.events.send(.notesChanged(workspace.transcriptID))
     }
 
     public func bookmark() async {
@@ -725,6 +756,8 @@ public final class MeetingsModel {
             captureTargetBundleID = nil
             liveDraftID = nil
             videoState = .off
+            isCompanionClosed = false
+            quickNoteDraft = ""
             closeWorkspace()
         }
         switch next {

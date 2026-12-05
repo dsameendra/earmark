@@ -154,6 +154,15 @@ struct InMeetingWorkspaceTests {
         #expect(ChatModel.suggestions(for: .meeting, hasFiles: false).first == "What were the action items?")
     }
 
+    @Test("the companion shows only when chosen, capturing, behind another app and not closed")
+    func companionVisibility() {
+        #expect(MeetingCompanionController.shows(enabled: true, capturing: true, appActive: false, closed: false))
+        #expect(!MeetingCompanionController.shows(enabled: false, capturing: true, appActive: false, closed: false))
+        #expect(!MeetingCompanionController.shows(enabled: true, capturing: false, appActive: false, closed: false))
+        #expect(!MeetingCompanionController.shows(enabled: true, capturing: true, appActive: true, closed: false))
+        #expect(!MeetingCompanionController.shows(enabled: true, capturing: true, appActive: false, closed: true))
+    }
+
     @Test("the meeting keeps one workspace while it runs, takes slides, and lets it go on stop")
     func meetingWorkspace() async throws {
         let header = Transcript(title: "Zoom meeting", source: .meeting, createdAt: Date(timeIntervalSinceNow: -100))
@@ -190,9 +199,20 @@ struct InMeetingWorkspaceTests {
         workspace.open(ChatSource(kind: .transcript, label: "00:20", time: 20))
         #expect(model.inspectorTab == .transcript)
 
+        model.quickNoteDraft = "ask Priya"
+        await model.saveQuickNote()
+        #expect(model.quickNoteDraft.isEmpty)
+        let noted = try await services.workspace.notes.notes(for: header.id)?.markdown
+        #expect(noted?.hasSuffix("] ask Priya") == true)
+
+        model.setCompanion(true)
+        model.closeCompanion()
+        #expect(model.companionEnabled && model.isCompanionClosed)
+
         workspace.notes.markdown = "typed just before Stop"
         await model.stopCapture()
         #expect(model.workspace == nil)
+        #expect(!model.isCompanionClosed)
         #expect(try await services.workspace.notes.notes(for: header.id)?.markdown == "typed just before Stop")
     }
 }

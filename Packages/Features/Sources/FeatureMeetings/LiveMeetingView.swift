@@ -363,8 +363,9 @@ struct LiveMeetingSources: View {
             ? MeetingSourceText.computerAudioNote(audio, app: current.app, targetBundleID: model.captureTargetBundleID)
             : "Everything the Mac plays is transcribed. Nothing is recorded."
         guard records else { return heard }
-        return heard + " Audio sources are chosen before the meeting starts; video can change at any time. "
-            + MeetingSourceText.videoConsentNote
+        let sources = heard + " Audio sources are chosen before the meeting starts; video can change at any time."
+        guard model.videoState.isOn else { return sources }
+        return sources + " " + MeetingSourceText.videoConsentNote
     }
 
     private var captions: some View {
@@ -376,6 +377,14 @@ struct LiveMeetingSources: View {
             .toggleStyle(.switch).controlSize(.small)
             .accessibilityIdentifier("meetings.current.showTranscript")
             OverlayToggle(model: model, identifier: "meetings.current.overlay")
+            Toggle("Floating controls", isOn: Binding(get: { model.companionEnabled }, set: { model.setCompanion($0) }))
+                .toggleStyle(.switch).controlSize(.small)
+                .help("A small panel with Stop and a quick note, shown while Earmark is not in front")
+                .accessibilityIdentifier("meetings.current.companion")
+            if model.companionEnabled {
+                Text("May appear if you share your screen.").font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                    .accessibilityIdentifier("meetings.current.companionWarning")
+            }
         }
     }
 

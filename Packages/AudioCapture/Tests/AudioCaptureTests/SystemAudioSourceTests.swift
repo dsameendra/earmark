@@ -73,6 +73,24 @@ import Testing
         await source.stop()
     }
 
+    @Test func realAudioIsReportedOnceAndSilenceNever() async throws {
+        let reports = Mutex(0)
+        let tap = ScriptedCaptureBackend()
+        let source = SystemAudioSource(
+            target: .system, configuration: testConfiguration(silenceWindow: 0.1), backends: [tap],
+            onAudio: { reports.withLock { $0 += 1 } })
+        let chunks = Recorder(try await source.start())
+        tap.pushConstant(0, seconds: 0.4)
+        #expect(await chunks.wait { $0.count >= 4 })
+        #expect(reports.withLock { $0 } == 0)
+        tap.push(sine(count: 3_200, rate: 16_000))
+        tap.push(sine(count: 3_200, rate: 16_000))
+        #expect(await chunks.wait { $0.count >= 8 })
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(reports.withLock { $0 } == 1)
+        await source.stop()
+    }
+
     @Test func backendEventRestartsTheBackend() async throws {
         let tap = ScriptedCaptureBackend()
         let source = SystemAudioSource(target: .system, configuration: testConfiguration(), backends: [tap])

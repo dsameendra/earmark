@@ -134,7 +134,9 @@ struct SystemMeetingSources: MeetingAudioSourceProviding {
     }
 
     func remoteSource(for app: MeetingApp) -> any AudioSource {
-        SystemAudioSource(target: .app(bundleID: Self.bundleID(for: app, chosen: targets.target(for: app))), permissions: permissions)
+        SystemAudioSource(
+            target: .app(bundleID: Self.bundleID(for: app, chosen: targets.target(for: app))), permissions: permissions,
+            onAudio: permissions.audioActivityReport())
     }
 
     /// What to capture for `app`: the source the user picked, else the running app matching the product (Zoom, new or classic

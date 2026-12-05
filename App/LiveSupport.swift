@@ -3,6 +3,7 @@ import AudioCapture
 import FeatureSupport
 import Foundation
 import LiveCaptions
+import Permissions
 import os
 
 /// Builds the capture lanes for a live session over the `AudioCapture` sources (LIVE-AC-04): Mic, System, one app, or
@@ -29,19 +30,22 @@ final class LiveAudioProvider: LiveAudioProviding, Sendable {
             MicrophoneSource(
                 deviceUID: uid, voiceProcessing: voiceProcessing, permissions: permissions, deviceProvider: deviceProvider)
         }
+        func computer(_ target: SystemAudioTarget) -> SystemAudioSource {
+            SystemAudioSource(target: target, permissions: permissions, onAudio: permissions.audioActivityReport())
+        }
         let lanes: [LiveAudioLane]
         switch source {
         case .mic(let uid):
             lanes = [LiveAudioLane(source: mic(uid), diarize: false)]
         case .system:
-            lanes = [LiveAudioLane(source: SystemAudioSource(target: .system, permissions: permissions))]
+            lanes = [LiveAudioLane(source: computer(.system))]
         case .app(let bundleID):
-            lanes = [LiveAudioLane(source: SystemAudioSource(target: .app(bundleID: bundleID), permissions: permissions))]
+            lanes = [LiveAudioLane(source: computer(.app(bundleID: bundleID)))]
         case .micAndSystem(let uid, let labelled):
             // Both lanes feed one caption list; labelled lanes tag the mic "You" and the system audio "Them".
             lanes = [
                 LiveAudioLane(label: labelled ? "You" : nil, source: mic(uid), diarize: false),
-                LiveAudioLane(label: labelled ? "Them" : nil, source: SystemAudioSource(target: .system, permissions: permissions)),
+                LiveAudioLane(label: labelled ? "Them" : nil, source: computer(.system)),
             ]
         }
         laneLevels.withLock { $0 = [:] }
@@ -196,5 +200,13 @@ final class LiveExtrasService: LiveSessionExtras, Sendable {
 extension CaptionPresetStore {
     fileprivate func activeOrDefault() async -> CaptionPreset {
         (try? await activePreset()) ?? CaptionPresetCatalog.defaultPreset
+    }
+}
+
+extension PermissionsServicing {
+    /// Records that computer audio really arrived, so a permission state macOS cannot report reads as granted.
+    func audioActivityReport() -> (@Sendable () async -> Void)? {
+        guard let service = self as? PermissionsService else { return nil }
+        return { await service.reportAudioActivity(.systemAudioRecording) }
     }
 }

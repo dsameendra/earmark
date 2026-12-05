@@ -76,11 +76,14 @@ actor CaptureSession {
 
     /// True when exact silence needs no explanation (nothing the source listens to is playing). Never for a microphone.
     private let silenceIsExpected: @Sendable () -> Bool
+    /// Called once, at the first non-silent audio.
+    private var onFirstSignal: (@Sendable () -> Void)?
 
     init(
         tag: AudioSourceTag, config: CaptureConfiguration, channels: CaptureChannels,
-        silenceIsExpected: @escaping @Sendable () -> Bool = { false }
+        silenceIsExpected: @escaping @Sendable () -> Bool = { false }, onFirstSignal: (@Sendable () -> Void)? = nil
     ) {
+        self.onFirstSignal = onFirstSignal
         self.silenceIsExpected = silenceIsExpected
         self.tag = tag
         self.config = config
@@ -221,6 +224,10 @@ actor CaptureSession {
                     sawSignal = true
                 }
             }
+        }
+        if sawSignal, let report = onFirstSignal {
+            onFirstSignal = nil
+            report()
         }
         let windowSamples = Int(config.silenceWindowSeconds * nativeRate)
         if !silentFlagged, zeroRun >= windowSamples, silenceIsExpected() {

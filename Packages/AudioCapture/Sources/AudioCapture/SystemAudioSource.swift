@@ -28,13 +28,17 @@ public final class SystemAudioSource: ErrorReportingAudioSource, Sendable {
     /// - Parameters:
     ///   - backends: Injected for tests; defaults to `[ProcessTapBackend, ScreenCaptureKitBackend]`.
     ///   - permissions: Optional; a `.denied` system-audio-recording status fails fast with `permissionDenied`.
+    ///   - onAudio: Called once, when the first non-silent audio arrives: proof that recording is allowed. Silence never
+    ///     proves the opposite, so there is no counterpart for it.
     ///   - restartDelays: Waits between attempts to rebuild a capture that failed to restart. When they are used up the
     ///     source stops: `health` emits `.stopped` and its streams end.
     public init(
         target: SystemAudioTarget = .system, configuration: CaptureConfiguration = CaptureConfiguration(),
         permissions: (any PermissionsServicing)? = nil, backends: [any AudioCaptureBackend]? = nil,
-        restartDelays: [Duration] = SystemAudioSource.defaultRestartDelays
+        restartDelays: [Duration] = SystemAudioSource.defaultRestartDelays, onAudio: (@Sendable () async -> Void)? = nil
     ) {
+        var firstSignal: (@Sendable () -> Void)?
+        if let onAudio { firstSignal = { Task { await onAudio() } } }
         switch target {
         case .system: tag = .system
         case .app(let bundleID): tag = .app(bundleID: bundleID)
@@ -49,7 +53,7 @@ public final class SystemAudioSource: ErrorReportingAudioSource, Sendable {
         controller = SystemAudioController(
             tag: tag, configuration: configuration, channels: channels, permissions: permissions,
             backends: backends ?? [ProcessTapBackend(target: target), ScreenCaptureKitBackend(target: target)],
-            silenceIsExpected: expected, restartDelays: restartDelays)
+            silenceIsExpected: expected, restartDelays: restartDelays, onFirstSignal: firstSignal)
     }
 
     public static let defaultRestartDelays: [Duration] = [.milliseconds(500), .seconds(1), .seconds(2), .seconds(4), .seconds(8)]
@@ -76,13 +80,14 @@ actor SystemAudioController {
     init(
         tag: AudioSourceTag, configuration: CaptureConfiguration, channels: CaptureChannels, permissions: (any PermissionsServicing)?,
         backends: [any AudioCaptureBackend], silenceIsExpected: @escaping @Sendable () -> Bool = { false },
-        restartDelays: [Duration] = SystemAudioSource.defaultRestartDelays
+        restartDelays: [Duration] = SystemAudioSource.defaultRestartDelays, onFirstSignal: (@Sendable () -> Void)? = nil
     ) {
         self.restartDelays = restartDelays
         self.channels = channels
         self.permissions = permissions
         self.backends = backends
-        session = CaptureSession(tag: tag, config: configuration, channels: channels, silenceIsExpected: silenceIsExpected)
+        session = CaptureSession(
+            tag: tag, config: configuration, channels: channels, silenceIsExpected: silenceIsExpected, onFirstSignal: onFirstSignal)
     }
 
     func start() async throws -> AsyncStream<AudioChunk> {

@@ -76,8 +76,10 @@ public enum SettingsKey {
     public static let liveSaveAsTranscript = "liveCaptions.saveAsTranscript"
     /// `Bool`; explicit live translation choice, migrated once from the active appearance preset.
     public static let liveTranslationEnabled = "liveCaptions.translationEnabled"
-    /// `String` raw value of the last live source (`mic`, `system`, `micAndSystem`).
+    /// `String` raw value of the last live source (`mic`, `system`, `micAndSystem`, or `apps`; see `LiveSourceSelection`).
     public static let liveSource = "liveCaptions.source"
+    /// `LiveSourceSelection`; read only when `liveSource` is `apps`.
+    public static let liveSourceSelection = "liveCaptions.selection"
     /// `Bool`; caption overlay ignores the mouse (click-through, default `true`).
     public static let liveClickThrough = "liveCaptions.clickThrough"
     /// `String` (`main`, `follow` or `display:<id>`); which display the caption overlay appears on (default `main`).

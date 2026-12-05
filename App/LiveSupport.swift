@@ -38,7 +38,7 @@ final class LiveAudioProvider: LiveAudioProviding, Sendable {
         let voiceProcessing = await settings.value(for: SettingsKey.voiceProcessing, as: Bool.self) ?? false
         // Two lanes count from one host time, so a lane that starts later keeps its place.
         var origin = sharedOrigin.withLock { $0 }
-        if origin == nil, case .micAndSystem = source { origin = mach_absolute_time() }
+        if origin == nil, source.microphone != nil, source.computerAudio != nil { origin = mach_absolute_time() }
         let configuration = CaptureConfiguration(originHostTime: origin)
         func mic(_ uid: String?) -> MicrophoneSource {
             MicrophoneSource(
@@ -63,9 +63,13 @@ final class LiveAudioProvider: LiveAudioProviding, Sendable {
                 LiveAudioLane(label: labelled ? "You" : nil, source: mic(uid), diarize: false),
                 LiveAudioLane(label: labelled ? "Them" : nil, source: computer(.system)),
             ]
-        case .computer:
-            // Nothing offers this choice yet.
-            throw AppError.other("This audio source is not available yet.")
+        case .computer(let audio, let microphone):
+            let others = LiveAudioLane(label: microphone == nil ? nil : "Them", source: computer(try SystemAudioTarget(audio)))
+            if let microphone {
+                lanes = [LiveAudioLane(label: "You", source: mic(microphone.deviceUID), diarize: false), others]
+            } else {
+                lanes = [others]
+            }
         }
         laneLevels.withLock { $0 = [:] }
         for (index, lane) in lanes.enumerated() {

@@ -12,6 +12,32 @@ public enum SystemAudioTarget: Sendable, Hashable {
     case system
     /// One app by its bundle ID, e.g. `us.zoom.xos`, with whatever processes `AudioAppResolver` attributes to it.
     case app(bundleID: String)
+    /// Several apps mixed into one lane. A tap takes the processes present when it starts.
+    case apps(bundleIDs: [String])
+
+    /// The target for a computer-audio choice. Anything that cannot be captured exactly throws; it never widens.
+    public init(_ audio: ComputerAudio) throws {
+        let ids = audio.apps.map(\.bundleID)
+        switch audio.mode {
+        case .allApps: self = .system
+        case .allExcept:
+            // A fixed list of processes would let an excluded app that starts later be heard.
+            guard ids.isEmpty else { throw AppError.other("Excluding apps from computer audio is not available yet.") }
+            self = .system
+        case .chosenApps:
+            guard let first = ids.first else { throw AppError.other("Choose at least one app to record its audio.") }
+            self = ids.count == 1 ? .app(bundleID: first) : .apps(bundleIDs: ids)
+        }
+    }
+
+    /// The chosen apps; empty for all computer audio.
+    var appBundleIDs: [String] {
+        switch self {
+        case .system: []
+        case .app(let id): [id]
+        case .apps(let ids): ids
+        }
+    }
 }
 
 /// System or per-app audio (AUD-AC-04, 07, 14). By default a Core Audio process tap. For all computer audio only,
@@ -46,6 +72,7 @@ public final class SystemAudioSource: ErrorReportingAudioSource, Sendable {
         switch target {
         case .system: tag = .system
         case .app(let bundleID): tag = .app(bundleID: bundleID)
+        case .apps(let bundleIDs): tag = .apps(bundleIDs: bundleIDs)
         }
         let channels = CaptureChannels(chunkBufferCount: configuration.chunkBufferCount)
         levels = channels.levels
@@ -64,7 +91,7 @@ public final class SystemAudioSource: ErrorReportingAudioSource, Sendable {
         let tap = ProcessTapBackend(target: target)
         switch target {
         case .system: return [tap, ScreenCaptureKitBackend(target: target)]
-        case .app: return [tap]
+        case .app, .apps: return [tap]
         }
     }
 
@@ -244,12 +271,15 @@ public final class ProcessTapBackend: AudioCaptureBackend, @unchecked Sendable {
         case .system:
             let own = HAL.ownProcessObject().map { [$0] } ?? []
             return CATapDescription(stereoGlobalTapButExcludeProcesses: own)
-        case .app(let bundleID):
+        case .app, .apps:
+            let bundleIDs = target.appBundleIDs
             let deadline = ContinuousClock.now + appWaitTimeout
             while true {
-                let objects = SystemProcesses.processObjects(of: [bundleID])
+                let objects = SystemProcesses.processObjects(of: bundleIDs)
                 if !objects.isEmpty { return CATapDescription(stereoMixdownOfProcesses: objects) }
-                if ContinuousClock.now >= deadline { throw AppError.other(Self.noAudioMessage(bundleID: bundleID)) }
+                if ContinuousClock.now >= deadline {
+                    throw AppError.other(Self.noAudioMessage(bundleID: bundleIDs.joined(separator: ", ")))
+                }
                 try await Task.sleep(for: .milliseconds(500))
             }
         }
@@ -340,13 +370,13 @@ public final class ScreenCaptureKitBackend: AudioCaptureBackend, @unchecked Send
         switch target {
         case .system:
             filter = SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
-        case .app(let bundleID):
+        case .app, .apps:
             let resolver = AudioAppResolver(SystemProcesses.inspection())
-            let target = AudioAppResolver.canonical(bundleID)
+            let targets = Set(self.target.appBundleIDs.map { AudioAppResolver.canonical($0) })
             let apps = content.applications.filter { app in
                 let process = AudioProcessInfo(objectID: 0, pid: app.processID, bundleID: app.bundleIdentifier)
                 let owner = resolver.appBundleID(for: process) ?? app.bundleIdentifier
-                return AudioAppResolver.canonical(owner) == target
+                return targets.contains(AudioAppResolver.canonical(owner))
             }
             guard !apps.isEmpty else { throw AppError.deviceUnavailable }
             filter = SCContentFilter(display: display, including: apps, exceptingWindows: [])

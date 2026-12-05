@@ -184,3 +184,25 @@ private struct FixtureSystem {
         #expect(directory.appBundleID(forProcess: 41, bundleID: "com.apple.WebKit.GPU") == "com.apple.Safari")
     }
 }
+
+@Suite struct ComputerAudioTargetTests {
+    private let zoom = CapturedApp(bundleID: "us.zoom.xos", name: "Zoom")
+    private let chrome = CapturedApp(bundleID: "com.google.Chrome", name: "Google Chrome")
+
+    @Test func aChoiceBecomesExactlyThatTarget() throws {
+        #expect(try SystemAudioTarget(.allApps) == .system)
+        #expect(try SystemAudioTarget(.allExcept([])) == .system)
+        #expect(try SystemAudioTarget(.chosen([zoom])) == .app(bundleID: "us.zoom.xos"))
+        #expect(try SystemAudioTarget(.chosen([zoom, chrome])) == .apps(bundleIDs: ["us.zoom.xos", "com.google.Chrome"]))
+    }
+
+    @Test func whatCannotBeCapturedExactlyIsRefused() {
+        #expect(throws: AppError.self) { try SystemAudioTarget(.chosen([])) }
+        #expect(throws: AppError.self) { try SystemAudioTarget(.allExcept([zoom])) }
+    }
+
+    @Test func severalAppsShareOneLaneAndNeverFallBack() {
+        let target = SystemAudioTarget.apps(bundleIDs: ["us.zoom.xos", "com.google.Chrome"])
+        #expect(SystemAudioSource.defaultBackends(for: target).map(\.name) == ["processTap"])
+    }
+}

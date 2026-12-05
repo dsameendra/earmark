@@ -127,8 +127,8 @@ enum HAL {
         case .system:
             let own = ownProcessObject()
             objects = audioProcesses().map(\.objectID).filter { $0 != own }
-        case .app(let bundleID):
-            objects = SystemProcesses.processObjects(of: [bundleID])
+        case .app, .apps:
+            objects = SystemProcesses.processObjects(of: target.appBundleIDs)
         }
         return objects.contains { (get($0, kAudioProcessPropertyIsRunningOutput, default: UInt32(0)) ?? 0) != 0 }
     }

@@ -29,35 +29,26 @@ public enum LiveSourceChoice: String, CaseIterable, Identifiable, Sendable {
     /// Stock fallback name of `symbol`.
     public var systemImage: String { symbol.systemImageName }
 
-    /// The matching capture source (default device for the mic).
-    public var captureSource: CaptureSource {
+    /// The stored form of this choice.
+    public var selection: LiveSourceSelection {
         switch self {
-        case .mic: .mic(deviceUID: nil)
-        case .system: .system
-        case .micAndSystem: .micAndSystem(deviceUID: nil, lanes: true)
+        case .mic: .microphoneOnly
+        case .system: LiveSourceSelection(microphone: false, computerAudio: .allApps)
+        case .micAndSystem: LiveSourceSelection(microphone: true, computerAudio: .allApps)
         }
     }
 
-    /// The capture source using a specific input device (ignored for system audio).
-    public func captureSource(deviceUID: String?) -> CaptureSource {
-        switch self {
-        case .mic: .mic(deviceUID: deviceUID)
-        case .system: .system
-        case .micAndSystem: .micAndSystem(deviceUID: deviceUID, lanes: true)
-        }
+    /// The choice that is exactly `selection`, nil for a per-app selection.
+    public init?(selection: LiveSourceSelection) {
+        guard let value = selection.legacyValue else { return nil }
+        self.init(rawValue: value)
     }
 
     /// Whether the choice involves an input device.
-    public var usesMicrophone: Bool { self != .system }
+    public var usesMicrophone: Bool { selection.microphone }
 
     /// The permissions this source needs.
-    public var requiredPermissions: [PermissionKind] {
-        switch self {
-        case .mic: [.microphone]
-        case .system: [.systemAudioRecording]
-        case .micAndSystem: [.microphone, .systemAudioRecording]
-        }
-    }
+    public var requiredPermissions: [PermissionKind] { selection.requiredPermissions }
 }
 
 /// Shared catalog-driven language choice, also used by the menu-bar controls.
@@ -71,7 +62,12 @@ public final class LiveModel {
     /// Counts for the side panel, kept here so the view does not walk every line each time it is drawn.
     public private(set) var summary = LiveSessionSummary(lines: [])
     public private(set) var languageChoices: [LiveLanguageChoice] = [.auto, .english]
-    public var source: LiveSourceChoice = .mic { didSet { if source != oldValue { persist(SettingsKey.liveSource, source.rawValue) } } }
+    public var selection = LiveSourceSelection.microphoneOnly { didSet { if selection != oldValue { persistSelection() } } }
+    /// The three simple choices of the source control; nil while a per-app selection is in use.
+    public var source: LiveSourceChoice? {
+        get { LiveSourceChoice(selection: selection) }
+        set { if let newValue { selection = newValue.selection } }
+    }
     public var language: LiveLanguageChoice = .english {
         didSet { if language != oldValue { persistLanguage() } }
     }
@@ -116,6 +112,7 @@ public final class LiveModel {
     @ObservationIgnored private let audioDevices: any AudioDeviceProviding
     @ObservationIgnored private var isLoadingPreferences = false
     @ObservationIgnored private var languageSaveTask: Task<Void, Never>?
+    @ObservationIgnored private var sourceSaveTask: Task<Void, Never>?
 
     public init(services: AppServices) {
         translation = services.translation
@@ -134,8 +131,9 @@ public final class LiveModel {
     /// Why Start is unavailable, or `nil` when it can start.
     public var startDisabledReason: String? {
         // `devices` also lists a saved-but-unplugged microphone, so ask the connected list (nil until the first read).
-        if source.usesMicrophone, let connected = connectedDevices, connected.isEmpty { return "No input device available" }
-        if source.usesMicrophone, connectedDevices == nil, devices.isEmpty { return "No input device available" }
+        if !selection.isValid { return "Choose a microphone or computer audio" }
+        if selection.microphone, let connected = connectedDevices, connected.isEmpty { return "No input device available" }
+        if selection.microphone, connectedDevices == nil, devices.isEmpty { return "No input device available" }
         return nil
     }
 
@@ -212,9 +210,7 @@ public final class LiveModel {
     public func loadPreferences() async {
         isLoadingPreferences = true
         defer { isLoadingPreferences = false }
-        if let raw = await settings.value(for: SettingsKey.liveSource, as: String.self), let value = LiveSourceChoice(rawValue: raw) {
-            source = value
-        }
+        if let stored = await LiveSourceSelection.stored(in: settings) { selection = stored }
         if let mode = await settings.value(for: SettingsKey.languageMode, as: LanguageMode.self) {
             language = LiveLanguageChoice(mode: mode)
         }
@@ -280,6 +276,17 @@ public final class LiveModel {
         }
     }
 
+    private func persistSelection() {
+        guard !isLoadingPreferences else { return }
+        let choice = selection
+        let settings = settings
+        let prior = sourceSaveTask
+        sourceSaveTask = Task {
+            await prior?.value
+            await choice.save(to: settings)
+        }
+    }
+
     private func persist<T: Codable & Sendable>(_ key: String, _ value: T) {
         guard !isLoadingPreferences else { return }
         let settings = settings
@@ -301,20 +308,22 @@ public final class LiveModel {
             return
         }
         let target = preferences.isEnabled ? preferences.target : nil
+        let chosen = selection
+        guard let captureSource = chosen.captureSource(deviceUID: effectiveDeviceUID) else { return }
+        let usesComputer = chosen.computerAudio != nil
         let config = LiveSessionConfig(
-            source: source.captureSource(deviceUID: effectiveDeviceUID), languageMode: language.mode, diarize: source != .mic,
+            source: captureSource, languageMode: language.mode, diarize: usesComputer,
             translateTo: target, saveAsTranscript: saveAsTranscript, presetID: preset.id)
         do {
             try await live.start(config)
         } catch {
-            let usesComputer = source != .mic
-            let message = CaptureErrorText.message(for: error, microphone: source.usesMicrophone, computerAudio: usesComputer)
+            let message = CaptureErrorText.message(for: error, microphone: chosen.microphone, computerAudio: usesComputer)
             guard let message else { return }
             startFailure = message
             state = .failed(message)
             return
         }
-        if source == .micAndSystem, let hint = await HeadphoneHint.take(devices: audioDevices, settings: settings) {
+        if chosen.microphone, usesComputer, let hint = await HeadphoneHint.take(devices: audioDevices, settings: settings) {
             notice = LiveNotice(kind: .info, message: hint)
         }
     }

@@ -493,12 +493,26 @@ On `feature/1.2.4-finish`, 2026-12-05. "Built" means code with unit tests, fakes
 | Stage | Built | Not built | Gate |
 |---|---|---|---|
 | 1. Fix what is broken | The register items marked above | B-76; items that need hardware (B-06, B-07, B-10, B-11, rest of B-05, B-53, the B-43 screenshot) | G1 open |
-| 2. Per-app audio | SCR-022 types, resolver and app directory, source model, shared source (not wired) | Reconciler, health monitor, retargeting, fan-out wiring (N7), source picker, ADR-010, feature specs | G0 not run |
+| 2. Per-app audio | SCR-022 types, resolver and app directory, source model, shared source (not wired), ADR-010, feature specs | Reconciler, health monitor, retargeting, fan-out wiring (N7), source picker | G0 not run |
 | 3. Meetings redesign | Tasks 3.1 to 3.4 as in the table above; test support | Changing audio sources while running, choosing a browser; UI tests not run | G3 open |
 | 4. Video controls | Video events, Off or Meeting window mid-meeting, joining, presets, low-disk handling, free space | System content picker, window, screen or region choice, attaching old silent videos | GV and G4 not run |
-| 5. In-meeting workspace | Inspector with chat and slides, quick actions, companion panel (off until chosen) | Capture slide (needs a change request), transcription priority, 8 GB rule | S4, S5, S9 and G5 not run |
+| 5. In-meeting workspace | Inspector with chat and slides, quick actions, capture slide, chat waiting for transcription, companion panel (off until chosen) | 8 GB rule | S4, S5, S9 and G5 not run |
 
-No `AppCore` change was made beyond SCR-022 and SCR-023. Not compiled with Xcode 26.
+`AppCore` changes are SCR-022, SCR-023 and SCR-024. The `feature/1.2.4-gaps` work has not been compiled with Xcode 26.
+
+### Gaps that needed no hardware
+
+On `feature/1.2.4-gaps`, 2026-12-05. Proven with unit tests, fakes and generated files, plus offscreen renders. Nothing was recorded, the app was not launched and no UI test was run.
+
+| Item | State |
+|---|---|
+| B-69 | The finished transcript says that notes, files and chat stayed on the live draft, with Open live draft and Dismiss. It also says when video could not be added (that warning was produced and never shown, so the earlier B-55 row overstated it) |
+| B-83 | Crash recovery drops a computer track of only zeros, as a normal stop does; a single non-zero sample keeps it, and the microphone is never dropped. The captured-app label is still Stage 2 |
+| B-77 | Chat source times move with the chat; notes and answers that arrive on the draft after the move are put on the recording's clock. Bookmarks added on a draft after the move are not covered |
+| Capture slide (5.3) | Built under [SCR-024](../../changes/SCR-024-captured-slides.md), offered only while video is recording. **Taking the picture from ScreenCaptureKit is compile-checked only** |
+| Transcription priority (5.5) | A chat answer does not start while 2 s or more of audio wait for an engine, and says so. An answer already being written is not paused, summaries are not deferred, and an engine that buffers audio itself (Apple Speech may) looks caught up. Thresholds are not tuned on hardware (S5). No 8 GB rule |
+| Docs | [ADR-010](../../adr/ADR-010-per-app-attribution.md); audio and meetings feature specs say what is built |
+| Visual review | Offscreen renders of the home, meeting screen and its tabs, floating controls and return bar, light and dark, 760 and 1240 points. Fixed: unreadable prominent buttons in a window that is not active, a cut caption-language value, a wrapping header and slide number, a cut retry button, video state said twice in the floating controls. The renders do not show glass, popovers, menus or the toolbar |
 
 ## Appendix: bug register
 

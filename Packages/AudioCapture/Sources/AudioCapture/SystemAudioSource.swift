@@ -10,7 +10,7 @@ import Synchronization
 public enum SystemAudioTarget: Sendable, Hashable {
     /// Everything the Mac plays (Earmark's own audio excluded).
     case system
-    /// One app (and its helper processes) by bundle ID, e.g. `us.zoom.xos`, `com.microsoft.teams2`.
+    /// One app by its bundle ID, e.g. `us.zoom.xos`, with whatever processes `AudioAppResolver` attributes to it.
     case app(bundleID: String)
 }
 
@@ -247,7 +247,7 @@ public final class ProcessTapBackend: AudioCaptureBackend, @unchecked Sendable {
         case .app(let bundleID):
             let deadline = ContinuousClock.now + appWaitTimeout
             while true {
-                let objects = HAL.processObjects(bundleID: bundleID)
+                let objects = SystemProcesses.processObjects(of: [bundleID])
                 if !objects.isEmpty { return CATapDescription(stereoMixdownOfProcesses: objects) }
                 if ContinuousClock.now >= deadline { throw AppError.other(Self.noAudioMessage(bundleID: bundleID)) }
                 try await Task.sleep(for: .milliseconds(500))
@@ -341,10 +341,12 @@ public final class ScreenCaptureKitBackend: AudioCaptureBackend, @unchecked Send
         case .system:
             filter = SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
         case .app(let bundleID):
-            let apps = content.applications.filter {
-                let id = $0.bundleIdentifier.lowercased()
-                let target = bundleID.lowercased()
-                return id == target || id.hasPrefix(target + ".")
+            let resolver = AudioAppResolver(SystemProcesses.inspection())
+            let target = AudioAppResolver.canonical(bundleID)
+            let apps = content.applications.filter { app in
+                let process = AudioProcessInfo(objectID: 0, pid: app.processID, bundleID: app.bundleIdentifier)
+                let owner = resolver.appBundleID(for: process) ?? app.bundleIdentifier
+                return AudioAppResolver.canonical(owner) == target
             }
             guard !apps.isEmpty else { throw AppError.deviceUnavailable }
             filter = SCContentFilter(display: display, including: apps, exceptingWindows: [])

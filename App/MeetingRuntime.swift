@@ -37,7 +37,7 @@ enum MeetingRuntimeFactory {
         let targets = MeetingCaptureTargets()
         // The end grace follows each app's policy (default 15 s), read when a meeting goes quiet.
         let detector = ProbeMeetingDetector(
-            probe: CoreAudioMeetingProbe(context: AccessibilityMeetingContext()),
+            probe: CoreAudioMeetingProbe(context: AccessibilityMeetingContext(), attribution: AudioAppDirectory()),
             config: MeetingDetectorConfig(endGrace: { app in await policies.policy(for: app).autoStopGraceSeconds }))
         let root: @Sendable () async -> URL = { await recordingsRoot(settings: settings) }
         let controller = MeetingSessionController(
@@ -172,7 +172,8 @@ struct SystemMeetingSources: MeetingAudioSourceProviding {
     static func bundleID(for app: MeetingApp, chosen: String? = nil) -> String {
         if let chosen { return chosen }
         if app == .meet || app == .browser {
-            return CoreAudioMeetingProbe.browserUsingMicrophone()?.captureBundleID ?? "com.google.Chrome"
+            let browser = CoreAudioMeetingProbe.browserUsingMicrophone(attribution: AudioAppDirectory())
+            return browser?.captureBundleID ?? "com.google.Chrome"
         }
         let signature = MeetingAppSignature.defaults.first { $0.app == app }
         let running = NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)

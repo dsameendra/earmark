@@ -120,16 +120,6 @@ enum HAL {
         }
     }
 
-    /// Process objects whose bundle ID is `bundleID` or one of its helpers (`bundleID.something`).
-    static func processObjects(bundleID: String) -> [AudioObjectID] {
-        audioProcesses().filter {
-            // Case-insensitive: some browsers name their helpers in a different case than the app (Arc).
-            let id = $0.bundleID.lowercased()
-            let target = bundleID.lowercased()
-            return id == target || id.hasPrefix(target + ".")
-        }.map(\.objectID)
-    }
-
     /// Whether any process the target covers has audio output running. When none has, silence is just quiet.
     static func isOutputRunning(_ target: SystemAudioTarget) -> Bool {
         let objects: [AudioObjectID]
@@ -138,7 +128,7 @@ enum HAL {
             let own = ownProcessObject()
             objects = audioProcesses().map(\.objectID).filter { $0 != own }
         case .app(let bundleID):
-            objects = processObjects(bundleID: bundleID)
+            objects = SystemProcesses.processObjects(of: [bundleID])
         }
         return objects.contains { (get($0, kAudioProcessPropertyIsRunningOutput, default: UInt32(0)) ?? 0) != 0 }
     }

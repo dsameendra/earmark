@@ -7,7 +7,7 @@ public struct BrowserSignature: Sendable, Equatable, Identifiable {
     public var name: String
     public var bundleIDPrefixes: [String]
     public var executableNames: [String]
-    /// The bundle ID the audio tap targets. The tap also captures every `<id>.` helper process.
+    /// The app the audio tap targets; its helper and web-content processes are found by attribution, not by this prefix.
     public var captureBundleID: String
     /// Whether Meet may be started from this browser without the user's confirmation. Safari plays web audio through shared
     /// WebKit processes, so its microphone signal is not proven to belong to Safari: it is listed for manual choice only.
@@ -35,7 +35,7 @@ public struct BrowserSignature: Sendable, Equatable, Identifiable {
         BrowserSignature(name: "Firefox", bundleIDPrefixes: ["org.mozilla.firefox"], executableNames: ["firefox"], captureBundleID: "org.mozilla.firefox"),
         BrowserSignature(
             name: "Safari", bundleIDPrefixes: ["com.apple.Safari", "com.apple.WebKit."], executableNames: ["Safari"],
-            captureBundleID: "com.apple.WebKit", detectsAutomatically: false),
+            captureBundleID: "com.apple.Safari", detectsAutomatically: false),
     ]
 
     func matches(_ bundleID: String) -> Bool {

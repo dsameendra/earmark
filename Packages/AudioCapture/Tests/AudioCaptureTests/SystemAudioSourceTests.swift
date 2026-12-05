@@ -191,14 +191,6 @@ import Testing
         #expect(await health.wait { $0.last == .running })
         await source.stop()
     }
-
-    @Test func bundleIDMatchingIncludesHelpersButNotLookalikes() {
-        // Pure matching rule used for process objects.
-        func matches(_ candidate: String, _ bundleID: String) -> Bool { candidate == bundleID || candidate.hasPrefix(bundleID + ".") }
-        #expect(matches("us.zoom.xos", "us.zoom.xos"))
-        #expect(matches("us.zoom.xos.helper", "us.zoom.xos"))
-        #expect(!matches("us.zoom.xosx", "us.zoom.xos"))
-    }
 }
 
 private final class UnavailableBackend: AudioCaptureBackend {

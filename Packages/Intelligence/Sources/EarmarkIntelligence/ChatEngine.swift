@@ -78,6 +78,30 @@ struct ChatEngine: Sendable {
         return result
     }
 
+    /// The transcript passages a time or "so far" question is about, most important first. Word search would miss them:
+    /// "Catch me up" shares no words with what was said. Empty means search as usual.
+    func routed(_ route: ChatRoute, material: Material, budget: Int) -> [TextChunk] {
+        guard let end = material.lines.last?.end else { return [] }
+        var spoken = material
+        spoken.notes = ""
+        spoken.files = []
+        switch route {
+        case .search:
+            return []
+        case .recent(let seconds, _):
+            spoken.lines = material.lines.filter { $0.end >= end - seconds }
+            // Newest first, so a window too long for the model keeps its latest part.
+            return chunks(spoken, scope: .everything).reversed()
+        case .decisions, .actions:
+            let all = chunks(spoken, scope: .everything)
+            if all.reduce(0, { $0 + $1.tokens }) <= budget { return all }
+            // Too long to read whole: the latest passage, then the ones that sound like a decision or a promise.
+            let latest = Array(all.suffix(1))
+            let cues = Retriever.rank(question: route.cues, chunks: all, limit: 24)
+            return latest + cues.filter { !latest.contains($0) }
+        }
+    }
+
     func answer(request: ChatRequest, material: Material) -> AsyncThrowingStream<ChatEvent, any Error> {
         let model = model
         return AsyncThrowingStream { continuation in
@@ -93,14 +117,19 @@ struct ChatEngine: Sendable {
                         continuation.finish()
                         return
                     }
-                    let history = Array(request.history.suffix(4))
+                    let route = request.scope == .everything ? ChatRoute(question: request.question) : .search
+                    // "Catch me up" is about the transcript alone: earlier turns would only be repeated.
+                    let history = route.isQuickAction ? [] : Array(request.history.suffix(4))
                     let historyTokens = history.reduce(0) { $0 + TokenEstimate.tokens($1.text) }
                     let reserve = 700 + 900 + historyTokens + TokenEstimate.tokens(request.question)
                     var budget = max(400, model.contextTokens - reserve)
-                    let ranked = Retriever.rank(
-                        question: request.question, chunks: all, limit: 24, embedding: embeddingFactory(material.languageCode))
-                    // When nothing matches the words, fall back to the start of the notes/summary rather than answering blind.
-                    let pool = ranked.isEmpty ? Array(all.filter { $0.source.kind == .notes }.prefix(6)) : ranked
+                    var pool = routed(route, material: material, budget: budget)
+                    if pool.isEmpty {
+                        let ranked = Retriever.rank(
+                            question: request.question, chunks: all, limit: 24, embedding: embeddingFactory(material.languageCode))
+                        // When nothing matches the words, fall back to the start of the notes/summary rather than answering blind.
+                        pool = ranked.isEmpty ? Array(all.filter { $0.source.kind == .notes }.prefix(6)) : ranked
+                    }
                     var used: [TextChunk] = []
                     for chunk in pool {
                         guard chunk.tokens <= budget else { continue }
@@ -114,7 +143,7 @@ struct ChatEngine: Sendable {
                     }
                     let excerpts = used.sorted { $0.order < $1.order }.map { "[\($0.source.label)] \($0.text)" }.joined(separator: "\n\n")
                     var final = ""
-                    for try await partial in model.answer(question: request.question, excerpts: excerpts, history: history) {
+                    for try await partial in model.answer(question: route.prompt(for: request.question), excerpts: excerpts, history: history) {
                         try Task.checkCancellation()
                         final = partial
                         continuation.yield(.partial(partial))
@@ -141,6 +170,84 @@ struct ChatEngine: Sendable {
         var seen = Set<String>()
         return scored.sorted { $0.1 > $1.1 }.prefix(4).sorted { $0.0.order < $1.0.order }.compactMap { entry in
             seen.insert(entry.0.source.id).inserted ? entry.0.source : nil
+        }
+    }
+}
+
+/// How a question picks what to read. Recognised in English; anything else is answered by word search as before.
+enum ChatRoute: Equatable, Sendable {
+    case search
+    /// The last `seconds` of the transcript. `summary` replaces the question with a request for what was said.
+    case recent(seconds: TimeInterval, summary: Bool)
+    case decisions
+    case actions
+
+    private static let catchUpSeconds: TimeInterval = 300
+    private static let spelled: [String: Int] = [
+        "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+        "fifteen": 15, "twenty": 20, "thirty": 30, "few": 5, "couple": 2,
+    ]
+
+    init(question: String) {
+        let words = Words.tokens(question)
+        let text = words.joined(separator: " ")
+        if text == "catch me up" || text == "what did i miss" {
+            self = .recent(seconds: Self.catchUpSeconds, summary: true)
+        } else if text == "decisions so far" {
+            self = .decisions
+        } else if text == "action items so far" {
+            self = .actions
+        } else if let minutes = Self.minutes(in: words) {
+            self = .recent(seconds: TimeInterval(minutes * 60), summary: false)
+        } else {
+            self = .search
+        }
+    }
+
+    /// "the last five minutes", "past 10 minutes", "last few minutes", "last minute".
+    private static func minutes(in words: [String]) -> Int? {
+        for (index, word) in words.enumerated() where word == "last" || word == "past" {
+            var rest = Array(words.dropFirst(index + 1).prefix(4))
+            if rest.first == "minute" { return 1 }
+            guard let unit = rest.firstIndex(where: { $0 == "minutes" || $0 == "minute" || $0 == "mins" }) else { continue }
+            rest = rest.prefix(unit).filter { $0 != "of" && $0 != "a" }
+            guard rest.count == 1, let count = Int(rest[0]) ?? spelled[rest[0]], count > 0 else { continue }
+            return min(count, 600)
+        }
+        return nil
+    }
+
+    var isQuickAction: Bool {
+        switch self {
+        case .search: false
+        case .recent(_, let summary): summary
+        case .decisions, .actions: true
+        }
+    }
+
+    /// What the model is asked, given the user's words. It is not told what the excerpts are otherwise, and the small model
+    /// stops after one item unless asked for every one.
+    func prompt(for question: String) -> String {
+        switch self {
+        case .search:
+            question
+        case .recent(_, let summary):
+            summary
+                ? "The excerpts are the latest part of a conversation. Summarise it in three to six short points, covering each topic."
+                : "The excerpts are exactly the part of the recording asked about. \(question)"
+        case .decisions:
+            "Read all the excerpts, then list every decision stated in them, one per line. There may be several."
+        case .actions:
+            "Read all the excerpts, then list each thing a person said they will do, one per line, with who and by when. "
+                + "Include every such promise. Leave out what is already done and anything nobody took on."
+        }
+    }
+
+    var cues: String {
+        switch self {
+        case .decisions: "decision decided agreed agree approve going chose confirmed"
+        case .actions: "will action need todo send write post share follow deadline tomorrow monday friday week"
+        case .search, .recent: ""
         }
     }
 }

@@ -398,12 +398,12 @@ Status on `feature/1.2.4`, 2026-12-05. "Done" means code and unit tests; nothing
 | Real computer audio is reported to the permission service (partial: silence is still not read as a denial, so the status does not reflect it) | B-05 |
 | No screen-capture fallback for one app; All apps falls back only when Screen Recording is already granted | B-08 |
 | Headphone hint (also for menu bar captions), Home card copy, worded capture errors | B-40, B-41, B-17 |
-| Speaker names, You, bookmarks, highlights and slide times carried to the final transcript on the recording's clock | B-65, B-66, B-77, B-80 |
+| Speaker names, You, bookmarks, highlights, slide times and notes time links carried to the final transcript on the recording's clock (partial for B-77: source times in chat answers, and notes typed on the draft after it was moved, stay on the live clock) | B-65, B-66, B-77, B-80 |
 | One clock on the live page for Insert time, slide marks and bookmarks | B-78, B-79 |
 | A replaced draft hands over to the final transcript, with late notes; a failed move keeps the draft listed | B-67, B-68, B-69 |
 | Speakers, Translate, Export and Re-transcribe wait for the session to end; names and title refresh; a stale page no longer overwrites finished values | B-70, B-74, B-75 |
 | Indicator for live and transcribe-only meetings; running row says "In progress"; chosen browser not kept; microphone changes on the card; menu bar row only when there is a transcript | B-39, B-61, B-27, B-37, B-81 |
-| Video starts in the background; browser calls record the chosen browser; missing window is said; recovery does not claim unplayable video (the file stays on disk, unlisted) | B-57, B-49, B-55 |
+| Video starts in the background; browser calls record the chosen browser; missing window is said; recovery removes an unplayable video instead of claiming it | B-57, B-49, B-55 |
 | A computer-audio track of only zeros is not claimed after a normal stop (crash recovery unchanged; the captured-app label is Stage 2) | B-83 (silent track) |
 | The tap is rebuilt after an audio service restart (not tried on hardware) | B-13 |
 

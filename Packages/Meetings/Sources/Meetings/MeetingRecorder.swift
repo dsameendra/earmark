@@ -466,11 +466,13 @@ public enum RecordingRecovery {
             let existing = try? await meetings?.meetings().first { $0.id == manifest.meetingID }
             var meeting = existing ?? Meeting(id: manifest.meetingID, app: manifest.app, startedAt: manifest.startedAt)
             var recording = outcome.recording
-            // An interrupted movie can be unplayable. It stays on disk but the meeting does not claim to have video.
+            // An interrupted movie can be unplayable. Nothing can show it, and left unlisted it would also survive a
+            // permanent delete of the meeting, so it is removed.
             if let video = outcome.manifest.tracks.first(where: { $0.role == .video }),
                 await !Self.isPlayableVideo(dir.appendingPathComponent(video.relativePath))
             {
                 recording.tracks.removeAll { $0.role == .video }
+                try? FileManager.default.removeItem(at: dir.appendingPathComponent(video.relativePath))
             }
             meeting.endedAt = meeting.endedAt ?? manifest.startedAt.addingTimeInterval(recording.duration)
             meeting.recording = recording

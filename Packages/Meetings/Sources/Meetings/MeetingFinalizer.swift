@@ -509,6 +509,7 @@ public actor MeetingFinalizer {
         guard let workspace = deps.workspace else { return nil }
         // Listed before the move, so a second pass (which finds nothing on the draft) never shifts a slide twice.
         let files = (try? await deps.attachments?.attachments(for: draft)) ?? []
+        let written = try? await workspace.notes(for: draft)
         do {
             do { try await workspace.moveWorkspace(from: draft, to: final) } catch {
                 try await workspace.moveWorkspace(from: draft, to: final)  // one retry: usually a busy database
@@ -517,13 +518,39 @@ public actor MeetingFinalizer {
             log.error("could not move notes: \(String(describing: error), privacy: .public)")
             return String(describing: error)
         }
-        guard offset > 0, let attachments = deps.attachments else { return nil }
+        guard offset > 0 else { return nil }
+        // "[12:52]" links in the notes were inserted on the live clock too.
+        if let written, var moved = try? await workspace.notes(for: final), moved.markdown == written.markdown {
+            let shifted = Self.shiftingTimestamps(in: moved.markdown, by: offset)
+            if shifted != moved.markdown {
+                moved.markdown = shifted
+                try? await workspace.save(moved)
+            }
+        }
+        guard let attachments = deps.attachments else { return nil }
         for file in files {
             guard let links = try? await attachments.links(for: file.id), !links.isEmpty else { continue }
             let moved = links.map { SlideLink(attachmentID: $0.attachmentID, page: $0.page, time: $0.time + offset) }
             try? await attachments.replaceLinks(moved, for: file.id)
         }
         return nil
+    }
+
+    /// Moves every "[mm:ss]" or "[h:mm:ss]" link, as the notes page writes them, later by `offset`.
+    static func shiftingTimestamps(in markdown: String, by offset: TimeInterval) -> String {
+        let seconds = Int(offset.rounded())
+        let pattern = /\[(?:(\d{1,2}):)?(\d{2}):(\d{2})\]/
+        guard seconds > 0 else { return markdown }
+        return markdown.replacing(pattern) { match in
+            let hours = match.output.1.flatMap { Int($0) } ?? 0
+            let minutes = Int(match.output.2) ?? 0
+            var total = hours * 3600
+            total += minutes * 60
+            total += (Int(match.output.3) ?? 0) + seconds
+            let (h, m, s) = (total / 3600, (total % 3600) / 60, total % 60)
+            if h > 0 { return String(format: "[%d:%02d:%02d]", h, m, s) }
+            return String(format: "[%02d:%02d]", m, s)
+        }
     }
 
     /// The hotkey's bookmarks (already on the recording's clock) and the ones added on the draft (on the live clock).

@@ -508,6 +508,13 @@ struct LiveCarryOverTests {
         #expect(await slides.saved.map(\.time) == [8])
     }
 
+    @Test("time links in notes move onto the recording's clock")
+    func noteTimes() {
+        let notes = "Budget [00:58], later [1:00:00]. [link](https://example.com)"
+        #expect(MeetingFinalizer.shiftingTimestamps(in: notes, by: 4) == "Budget [01:02], later [1:00:04]. [link](https://example.com)")
+        #expect(MeetingFinalizer.shiftingTimestamps(in: notes, by: 0) == notes)
+    }
+
     @Test("names given to speakers and to the user are kept")
     func speakerNames() async throws {
         let rig = Rig()

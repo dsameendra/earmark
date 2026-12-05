@@ -139,7 +139,11 @@ public enum HighlightCarry {
         _ highlights: [TextHighlight], from draft: [Segment], to final: [Segment], offset: TimeInterval = 0
     ) -> [TextHighlight] {
         highlights.compactMap { highlight in
-            if final.contains(where: { $0.id == highlight.segmentID }) { return highlight }
+            if let same = final.first(where: { $0.id == highlight.segmentID }) {
+                var kept = highlight
+                kept.time = same.start
+                return kept
+            }
             guard let old = draft.first(where: { $0.id == highlight.segmentID }) else { return nil }
             let start = old.start + offset
             let end = old.end + offset

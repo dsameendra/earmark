@@ -145,6 +145,11 @@ struct SystemMeetingSources: MeetingAudioSourceProviding {
     }
 
     var transcriptFollowsMeetingChoice: Bool { features[.meetingTranscriptUsesMeetingApp] }
+    func computerAudioIsGuessed(for app: MeetingApp) -> Bool {
+        guard app == .meet || app == .browser, targets.target(for: app) == nil, targets.choice(for: app).computerAudio == .meetingApp
+        else { return false }
+        return CoreAudioMeetingProbe.browserUsingMicrophone(attribution: AudioAppDirectory()) == nil
+    }
     func shareCapturesWithCaptions(_ on: Bool) async { liveAudio.captures.lend(on) }
     func endSharedCaptures() async { liveAudio.captures.end() }
 

@@ -146,8 +146,8 @@ struct CaptureNoticeRow: View {
     let notice: String
 
     var body: some View {
-        if notice == MeetingNotice.microphoneChanged {
-            Label(notice, systemImage: "mic")  // stock-chrome: microphone glyph
+        if MeetingNotice.isNeutral(notice) {
+            Label(notice, systemImage: notice == MeetingNotice.microphoneChanged ? "mic" : "info.circle")  // stock-chrome: state glyph
                 .font(DSTypography.caption)
                 .foregroundStyle(DSColor.secondaryText)
                 .accessibilityIdentifier("meetings.current.notice")

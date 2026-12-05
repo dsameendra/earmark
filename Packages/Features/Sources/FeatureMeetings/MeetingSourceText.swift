@@ -55,10 +55,13 @@ public enum MeetingSourceText {
         case .off: return "Computer audio is off. Only the microphone is recorded and transcribed."
         case .meetingApp:
             let name = meetingAppName(app, targetBundleID: targetBundleID)
-            var note =
-                followsChoice
-                ? "Only \(name) is recorded and transcribed from the computer."
-                : "The recording captures \(name). The live transcript hears all computer audio."
+            if followsChoice, app == .meet || app == .browser, targetBundleID == nil {
+                return
+                    "The recording captures the meeting browser. The live transcript hears the same if Earmark can tell which "
+                    + "browser it is, otherwise all computer audio. A browser means all its tabs."
+            }
+            var note = "The recording captures \(name). The live transcript hears all computer audio."
+            if followsChoice { note = "Only \(name) is recorded and transcribed from the computer." }
             if app == .meet || app == .browser { note += " A browser means all its tabs." }
             return note
         }

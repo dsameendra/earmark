@@ -16,6 +16,17 @@ import Testing
         #expect(CaptureStateText.name(of: nil) == "Computer audio")
     }
 
+    @Test func quietAndWaitingAreNotShownAsFaults() {
+        for name in ["Zoom", "the chosen apps"] {
+            for health in [AudioSourceHealth.quiet, .waitingForApp] {
+                let message = CaptureStateText.message(for: health, name: name) ?? ""
+                #expect(MeetingNotice.isNeutral(message))
+            }
+            let reconnecting = CaptureStateText.message(for: .reconnecting, name: name) ?? ""
+            #expect(!MeetingNotice.isNeutral(reconnecting))
+        }
+    }
+
     @Test func eachStateUsesThePlansWords() {
         #expect(CaptureStateText.message(for: .waitingForApp, name: "Zoom") == "Waiting for Zoom to open")
         #expect(CaptureStateText.message(for: .quiet, name: "the chosen apps") == "The chosen apps are quiet")

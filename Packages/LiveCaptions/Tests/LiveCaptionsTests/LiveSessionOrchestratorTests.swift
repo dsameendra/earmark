@@ -468,11 +468,15 @@ struct LiveSessionOrchestratorTests {
         let rig = makeRig(script: [])
         let events = Recorder(rig.orchestrator.events())
         try await rig.orchestrator.start(LiveSessionConfig(source: .system))
+        rig.source.report(.quiet)
         rig.source.report(.waitingForApp)
         rig.source.report(.reconnecting)
         rig.source.report(.running)
-        #expect(await waitUntil { events.all.count == 3 })
-        #expect(events.all == [.captureState(.waitingForApp), .captureState(.reconnecting), .captureResumed])
+        #expect(await waitUntil { events.all.count == 4 })
+        let expected: [LiveSessionEvent] = [
+            .captureState(.quiet), .captureState(.waitingForApp), .captureState(.reconnecting), .captureResumed,
+        ]
+        #expect(events.all == expected)
         _ = await rig.orchestrator.stop()
     }
 

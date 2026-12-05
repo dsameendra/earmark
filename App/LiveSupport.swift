@@ -201,9 +201,11 @@ final class LiveExtrasService: LiveSessionExtras, Sendable {
 
     private static func stateNotice(_ health: AudioSourceHealth, permissionDenied: Bool, computerAudio: String) -> LiveNotice? {
         if health == .permissionSuspected, permissionDenied { return silentNotice(permissionDenied: true) }
-        return CaptureStateText.message(for: health, name: computerAudio).map {
-            LiveNotice(kind: health == .quiet || health == .waitingForApp ? .info : .warning, message: $0)
-        }
+        guard let message = CaptureStateText.message(for: health, name: computerAudio) else { return nil }
+        var kind = LiveNotice.Kind.warning
+        if health == .quiet { kind = .info }
+        if health == .waitingForApp { kind = .info }
+        return LiveNotice(kind: kind, message: message)
     }
 
     /// Silence alone proves nothing: permission is named as the cause only when macOS says it is denied.

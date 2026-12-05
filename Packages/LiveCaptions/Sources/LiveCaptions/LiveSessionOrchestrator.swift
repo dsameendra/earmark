@@ -282,6 +282,8 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
                         silent = true  // `.running` then says that sound is back
                         self.eventBus.send(.captureProblem(.other(Self.interruptedMessage)))
                     case .waitingForApp, .quiet, .reconnecting, .permissionSuspected:
+                        // Nothing playing anywhere is not news, unless it follows a warning.
+                        if health == .quiet, source.tag == .system, !silent { continue }
                         load.report(lane: index, waiting: 0, session: loadSession)
                         silent = true  // `.running` then says that sound is back
                         self.eventBus.send(.captureState(health))

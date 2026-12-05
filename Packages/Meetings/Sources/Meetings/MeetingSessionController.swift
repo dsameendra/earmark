@@ -23,6 +23,8 @@ public protocol MeetingAudioSourceProviding: Sendable {
     func captionLanguage(for app: MeetingApp) -> LanguageMode?
     /// True when the live transcript hears the meeting's computer-audio choice through the recording's own captures (N7).
     var transcriptFollowsMeetingChoice: Bool { get }
+    /// True when the computer audio asked for `app` rests on a guess at which app that is (an unknown browser).
+    func computerAudioIsGuessed(for app: MeetingApp) -> Bool
     /// While true, live-caption lanes being created are taken from the recording's captures.
     func shareCapturesWithCaptions(_ on: Bool) async
     /// The meeting is over: its captures are not handed out again.
@@ -37,6 +39,7 @@ extension MeetingAudioSourceProviding {
     public func capturedAudio(for app: MeetingApp) -> CapturedAudioInfo? { nil }
     public func captionLanguage(for app: MeetingApp) -> LanguageMode? { nil }
     public var transcriptFollowsMeetingChoice: Bool { false }
+    public func computerAudioIsGuessed(for app: MeetingApp) -> Bool { false }
     public func shareCapturesWithCaptions(_ on: Bool) async {}
     public func endSharedCaptures() async {}
 
@@ -115,6 +118,8 @@ public actor MeetingSessionController {
         /// The live transcript counts on the recording's clock.
         var liveSharesClock = false
         var startedLive = false
+        /// N7 for this meeting: decided once, when it starts.
+        var followsChoice = false
         var liveTranscriptID: TranscriptID?
         var bookmarks: [RecordingManifest.Bookmark] = []
     }
@@ -322,9 +327,11 @@ public actor MeetingSessionController {
         let started = startedAt ?? clock.now()
         // A transcribe-only meeting has the live transcript alone, whose computer audio is everything.
         let everything: ComputerAudio? = parts.computer ? .allApps : nil
-        // With N7 the transcript hears the choice too, so it is what a transcribe-only meeting is asked for.
+        // With N7 the transcript hears the choice too, so it is what a transcribe-only meeting is asked for. A guessed
+        // app is never followed: the transcript keeps hearing everything rather than the wrong browser.
+        let follows = sources.transcriptFollowsMeetingChoice && !sources.computerAudioIsGuessed(for: app)
         let heard =
-            record || sources.transcriptFollowsMeetingChoice
+            record || follows
             ? sources.capturedAudio(for: app) : CapturedAudioInfo(microphone: parts.microphone, computerAudio: everything)
         var meeting = Meeting(app: app, startedAt: started, capturedAudio: heard, title: requestedTitle)
         startingMeetingID = meeting.id
@@ -332,6 +339,7 @@ public actor MeetingSessionController {
         var info = MeetingSessionInfo(
             meetingID: meeting.id, app: app, startedAt: started, transcribing: transcribe, recording: false, recordsVideo: false)
         var state = Active(info: info, meeting: meeting, helpers: [], timelineStart: clock.now())
+        state.followsChoice = follows
 
         if record {
             if await consent.needsNotice() { broadcaster.send(.consentNoticeRequired) }
@@ -392,7 +400,7 @@ public actor MeetingSessionController {
         var shares = false
         if let origin = state.captureOrigin { shares = await sources.shareCaptureOrigin(origin) }
         // Only a running recording has captures to lend.
-        if state.recorder != nil { await sources.shareCapturesWithCaptions(true) }
+        if state.recorder != nil, state.followsChoice { await sources.shareCapturesWithCaptions(true) }
         do { try await live.start(config) } catch {
             await sources.shareCapturesWithCaptions(false)
             if shares { _ = await sources.shareCaptureOrigin(nil) }
@@ -415,7 +423,7 @@ public actor MeetingSessionController {
         let app = state.info.app
         let captions = await captionSettings()
         let parts = sources.audioParts(for: app)
-        let follows = sources.transcriptFollowsMeetingChoice
+        let follows = state.followsChoice
         var computer: ComputerAudio? = parts.computer ? .allApps : nil
         if follows, let asked = state.meeting.capturedAudio {
             computer = asked.computerAudio
@@ -539,15 +547,19 @@ public actor MeetingSessionController {
             if startedAt == nil { startedAt = clock.now() }
             state.remote = remote
             let health = remote.health
+            let everything = remote.tag == .system
             let notify = broadcaster
             state.remoteWatcher = Task {
+                let states: [AudioSourceHealth] = [.waitingForApp, .quiet, .reconnecting, .permissionSuspected]
                 var silent = false
                 for await h in health {
                     if Task.isCancelled { break }
                     if h == .silent {
                         silent = true
                         notify.send(.remoteAudioSilent)
-                    } else if [.waitingForApp, .quiet, .reconnecting, .permissionSuspected].contains(h) {
+                    } else if h == .quiet, everything, !silent {
+                        continue  // nothing playing anywhere is not news
+                    } else if states.contains(h) {
                         silent = true
                         notify.send(.remoteAudioState(h))
                     } else if h == .interrupted {

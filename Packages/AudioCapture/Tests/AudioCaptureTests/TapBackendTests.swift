@@ -31,10 +31,12 @@ private func features(_ flags: CaptureFeatures.Flag...) -> CaptureFeatures { Cap
         let backend = ProcessTapBackend(target: zoom, features: .off, hardware: hardware)
         _ = try await backend.start(deviceUID: nil, sink: sink())
         let spec = try #require(hardware.snapshot.specs.first)
-        #expect(spec.processes == [3, 4] && !spec.isExclusive && spec.excludedBundleIDs.isEmpty)
+        #expect(spec.processes == [3, 4])
+        #expect(!spec.isExclusive)
+        #expect(spec.excludedBundleIDs.isEmpty)
         await backend.stop()
-        #expect(
-            hardware.snapshot.log == ["createTap", "createAggregate", "startIO", "stopIO", "destroyAggregate", "destroyTap"])
+        let order: [String] = ["createTap", "createAggregate", "startIO", "stopIO", "destroyAggregate", "destroyTap"]
+        #expect(hardware.snapshot.log == order)
         #expect(hardware.snapshot.observers.isEmpty)
     }
 
@@ -43,7 +45,9 @@ private func features(_ flags: CaptureFeatures.Flag...) -> CaptureFeatures { Cap
         let backend = ProcessTapBackend(target: .allExcept(bundleIDs: ["com.spotify.client"]), features: .off, hardware: hardware)
         _ = try await backend.start(deviceUID: nil, sink: sink())
         let spec = try #require(hardware.snapshot.specs.first)
-        #expect(spec.isExclusive && spec.processes == [1, 9] && spec.excludedBundleIDs == ["com.spotify.client"])
+        #expect(spec.isExclusive)
+        #expect(spec.processes == [1, 9])
+        #expect(spec.excludedBundleIDs == ["com.spotify.client"])
         // One that left changes nothing; one to leave out that appeared does.
         hardware.setMembers([1])
         #expect(!backend.needsRebuild())
@@ -130,7 +134,8 @@ private func features(_ flags: CaptureFeatures.Flag...) -> CaptureFeatures { Cap
         hardware.change { $0.failCreateTap = true }
         let backend = ProcessTapBackend(target: zoom, features: .off, hardware: hardware)
         await #expect(throws: AppError.deviceUnavailable) { _ = try await backend.start(deviceUID: nil, sink: sink()) }
-        #expect(hardware.snapshot.observers.isEmpty && hardware.snapshot.running.isEmpty)
+        #expect(hardware.snapshot.observers.isEmpty)
+        #expect(hardware.snapshot.running.isEmpty)
     }
 }
 

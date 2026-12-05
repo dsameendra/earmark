@@ -430,12 +430,13 @@ struct LiveMeetingSources: View {
 
     private var onlyApp: String? {
         guard model.transcriptFollowsChoice else { return nil }
+        if current.app == .meet || current.app == .browser, model.captureTargetBundleID == nil { return nil }
         return MeetingSourceText.meetingAppName(current.app, targetBundleID: model.captureTargetBundleID)
     }
 
     private var computerAudio: String {
         // A transcribe-only meeting has the live transcript alone, which hears everything.
-        guard records || model.transcriptFollowsChoice else { return audio == .off ? "Off" : "All apps" }
+        guard records || onlyApp != nil else { return audio == .off ? "Off" : "All apps" }
         return MeetingSourceText.computerAudioName(audio, app: current.app, targetBundleID: model.captureTargetBundleID)
     }
 

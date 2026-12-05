@@ -64,7 +64,8 @@ import Testing
     @Test func noChosenAppIsWaiting() {
         var monitor = TapHealthMonitor()
         let result = run(&monitor, .init(hasProcesses: false), from: 0, through: 120)
-        #expect(result.changes == [.waitingForApp] && result.rebuilds.isEmpty)
+        #expect(result.changes == [.waitingForApp])
+        #expect(result.rebuilds.isEmpty)
         let answer9 = monitor.step(.init(), at: .seconds(121))
         #expect(answer9.change == .quiet)
     }
@@ -72,7 +73,8 @@ import Testing
     @Test func anAppWithNothingPlayingIsQuietAndNeverRebuilt() {
         var monitor = TapHealthMonitor()
         let result = run(&monitor, .init(), from: 0, through: 300)
-        #expect(result.changes == [.quiet] && result.rebuilds.isEmpty)
+        #expect(result.changes == [.quiet])
+        #expect(result.rebuilds.isEmpty)
     }
 
     @Test func soundIsReceivingAndSilenceAfterItIsQuiet() {
@@ -80,7 +82,8 @@ import Testing
         let answer10 = monitor.step(.init(sawSignal: true, sawCallbacks: true), at: .zero)
         #expect(answer10.change == .running)
         let result = run(&monitor, .init(sawCallbacks: true), from: 1, through: 20)
-        #expect(result.changes == [.quiet] && result.rebuilds.isEmpty)
+        #expect(result.changes == [.quiet])
+        #expect(result.rebuilds.isEmpty)
     }
 
     @Test func zerosWhilePlayingRebuildOnceThenSuspectPermission() {
@@ -143,10 +146,12 @@ import Testing
         hardware.setMembers([3])
         #expect(await until { hardware.tapsCreated == 1 })
         hardware.push(0.5)
-        #expect(await until { health.values.last == .running && !chunks.values.isEmpty })
+        let received = await until { health.values.last == .running && !chunks.values.isEmpty }
+        #expect(received)
 
         hardware.setMembers([])  // the app quit
-        #expect(await until { health.values.last == .waitingForApp && hardware.snapshot.running.isEmpty })
+        let waitingAgain = await until { health.values.last == .waitingForApp && hardware.snapshot.running.isEmpty }
+        #expect(waitingAgain)
         #expect(hardware.snapshot.taps.isEmpty)
         #expect(hardware.tapsCreated == 1)
 
@@ -156,7 +161,8 @@ import Testing
         #expect(hardware.snapshot.specs.allSatisfy { !$0.isExclusive })
         #expect(hardware.snapshot.mostRunning == 1)
         await source.stop()
-        #expect(hardware.snapshot.taps.isEmpty && hardware.snapshot.running.isEmpty)
+        #expect(hardware.snapshot.taps.isEmpty)
+        #expect(hardware.snapshot.running.isEmpty)
     }
 
     @Test func aListChangeThatDoesNotConcernTheAppRebuildsNothing() async throws {

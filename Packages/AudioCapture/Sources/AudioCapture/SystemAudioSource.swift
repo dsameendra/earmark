@@ -354,7 +354,9 @@ actor SystemAudioController {
         let tap = backend as? any MembershipCaptureBackend
         sample.hasProcesses = tap?.hasProcesses ?? true
         if !sample.sawSignal {
-            if askedAt.map({ now - $0 >= .seconds(1) }) ?? true {
+            var due = true
+            if let askedAt { due = now - askedAt >= .seconds(1) }
+            if due {
                 askedAt = now
                 running = tap?.isOutputRunning() ?? outputRunning()
                 if let permissions { denied = await permissions.status(.systemAudioRecording) == .denied }

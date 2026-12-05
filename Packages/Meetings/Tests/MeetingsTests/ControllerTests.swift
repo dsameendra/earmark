@@ -44,6 +44,8 @@ private final class FakeSources: MeetingAudioSourceProviding {
     let follows = Mutex(false)
     let sharing = Mutex<[String]>([])
     var transcriptFollowsMeetingChoice: Bool { follows.withLock { $0 } }
+    let guessed = Mutex(false)
+    func computerAudioIsGuessed(for app: MeetingApp) -> Bool { guessed.withLock { $0 } }
     func shareCapturesWithCaptions(_ on: Bool) async { sharing.withLock { $0.append(on ? "lend" : "stop lending") } }
     func endSharedCaptures() async { sharing.withLock { $0.append("end") } }
     func capturedAudio(for app: MeetingApp) -> CapturedAudioInfo? { asked.withLock { $0 } }
@@ -485,9 +487,29 @@ struct ControllerTests {
             Issue.record("expected the chosen app")
             return
         }
-        #expect(audio == Self.zoomOnly.computerAudio && microphone != nil)
+        #expect(audio == Self.zoomOnly.computerAudio)
+        #expect(microphone != nil)
         await rig.controller.stopSession()
-        #expect(rig.sources.sharing.withLock { $0 } == (record ? ["lend", "stop lending", "end"] : ["stop lending", "end"]))
+        var expected = ["stop lending", "end"]
+        if record { expected.insert("lend", at: 0) }
+        let told = rig.sources.sharing.withLock { $0 }
+        #expect(told == expected)
+    }
+
+    @Test("a guessed browser is never followed: the transcript hears everything, from its own capture")
+    func guessedAppIsNotFollowed() async {
+        let rig = Rig()
+        rig.sources.follows.withLock { $0 = true }
+        rig.sources.guessed.withLock { $0 = true }
+        rig.sources.asked.withLock { $0 = Self.zoomOnly }
+        await rig.controller.startSession(app: .zoom, transcribe: true, record: true)
+        guard case .micAndSystem = rig.live.configs.withLock({ $0 }).last?.source else {
+            Issue.record("expected all computer audio")
+            return
+        }
+        let told = rig.sources.sharing.withLock { $0 }
+        #expect(!told.contains("lend"))
+        await rig.controller.stopSession()
     }
 
     @Test("computer audio the recording could not capture is left out of the transcript, never widened")

@@ -278,6 +278,14 @@ extension MeetingCapturing {
 /// Notices that report a change rather than a fault, so they are not shown as warnings.
 public enum MeetingNotice {
     public static let microphoneChanged = "The microphone changed. Capture continues with the current input device."
+
+    /// A changed microphone, a quiet source and one not open yet are states, not faults.
+    public static func isNeutral(_ notice: String) -> Bool {
+        if notice == microphoneChanged { return true }
+        if notice.hasPrefix("Waiting for "), notice.hasSuffix(" to open") { return true }
+        if notice.hasSuffix(" is quiet") { return true }
+        return notice.hasSuffix(" are quiet")
+    }
 }
 
 // MARK: - Detect meetings

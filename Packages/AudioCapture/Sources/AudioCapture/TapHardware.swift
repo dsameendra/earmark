@@ -26,8 +26,12 @@ enum TapLayout {
         let total = aggregate.count
         let own = device.count
         guard tapChannels > 0, own > 0, total > own else { return nil }
-        let deviceFirst = Array(aggregate.prefix(own)) == device && aggregate.dropFirst(own).reduce(0, +) == tapChannels
-        let tapFirst = Array(aggregate.suffix(own)) == device && aggregate.dropLast(own).reduce(0, +) == tapChannels
+        let leading: [Int] = Array(aggregate.prefix(own))
+        let trailing: [Int] = Array(aggregate.suffix(own))
+        let afterLeading: Int = aggregate.dropFirst(own).reduce(0, +)
+        let beforeTrailing: Int = aggregate.dropLast(own).reduce(0, +)
+        let deviceFirst = leading == device && afterLeading == tapChannels
+        let tapFirst = trailing == device && beforeTrailing == tapChannels
         if deviceFirst && !tapFirst { return TapBuffers(range: own..<total, total: total) }
         if tapFirst && !deviceFirst { return TapBuffers(range: 0..<(total - own), total: total) }
         return nil
@@ -121,10 +125,11 @@ struct CoreAudioTapHardware: TapHardware {
 
     func updateTap(_ tap: UInt32, _ spec: TapSpec) -> Bool {
         var address = HAL.address(kAudioTapPropertyDescription)
-        var value = Unmanaged.passUnretained(Self.description(spec))
+        let description = Self.description(spec)
         let size = UInt32(MemoryLayout<Unmanaged<CATapDescription>>.size)
-        return withExtendedLifetime(value.takeUnretainedValue()) {
-            AudioObjectSetPropertyData(tap, &address, 0, nil, size, &value) == noErr
+        return withExtendedLifetime(description) {
+            var value = Unmanaged.passUnretained(description)
+            return AudioObjectSetPropertyData(tap, &address, 0, nil, size, &value) == noErr
         }
     }
 
@@ -133,7 +138,8 @@ struct CoreAudioTapHardware: TapHardware {
         var value: Unmanaged<CATapDescription>?
         var size = UInt32(MemoryLayout<Unmanaged<CATapDescription>?>.size)
         let status = AudioObjectGetPropertyData(tap, &address, 0, nil, &size, &value)
-        guard status == noErr, let description = value?.takeRetainedValue() else { return nil }
+        // The header does not say who releases it, so it is not released: a small leak is better than a double release.
+        guard status == noErr, let description = value?.takeUnretainedValue() else { return nil }
         return description.processes.sorted()
     }
 

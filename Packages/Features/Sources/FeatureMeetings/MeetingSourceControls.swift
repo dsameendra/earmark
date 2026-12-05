@@ -11,11 +11,27 @@ struct MeetingSourceControls: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DSSpacing.sm) {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: DSSpacing.sm)], alignment: .leading, spacing: DSSpacing.sm) {
-                SourceField(title: "Microphone") { microphone }
-                SourceField(title: "Computer audio") { ComputerAudioControl(model: model, app: app, targetBundleID: targetBundleID) }
-                SourceField(title: "Video") { video }
-                SourceField(title: "Caption language") { language }
+            // Four in a row, else two and two: never three and one, and never so narrow that "Same as Settings" is cut.
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: DSSpacing.sm) {
+                    Group {
+                        microphoneField
+                        computerAudioField
+                        videoField
+                        languageField
+                    }
+                    .frame(minWidth: Self.fieldWidth, maxWidth: .infinity, alignment: .leading)
+                }
+                Grid(alignment: .topLeading, horizontalSpacing: DSSpacing.sm, verticalSpacing: DSSpacing.sm) {
+                    GridRow {
+                        microphoneField
+                        computerAudioField
+                    }
+                    GridRow {
+                        videoField
+                        languageField
+                    }
+                }
             }
             note(MeetingSourceText.note(model.sourceChoice(for: app), app: app, targetBundleID: targetBundleID))
                 .accessibilityIdentifier("meetings.sources.note")
@@ -31,6 +47,16 @@ struct MeetingSourceControls: View {
             }
         }
     }
+
+    /// Wide enough for the longest standard value, "Same as Settings".
+    private static let fieldWidth: CGFloat = 164
+
+    private var microphoneField: some View { SourceField(title: "Microphone") { microphone } }
+    private var computerAudioField: some View {
+        SourceField(title: "Computer audio") { ComputerAudioControl(model: model, app: app, targetBundleID: targetBundleID) }
+    }
+    private var videoField: some View { SourceField(title: "Video") { video } }
+    private var languageField: some View { SourceField(title: "Caption language") { language } }
 
     private func note(_ text: String) -> some View {
         Text(text).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
@@ -144,7 +170,7 @@ struct ComputerAudioControl: View {
                     .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
             }
             .padding(.horizontal, DSSpacing.md)
-            .frame(maxWidth: .infinity, minHeight: DSLayout.prominentControlHeight, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: DSMenuField<EmptyView>.height, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: DSRadius.medium).fill(DSColor.contentBackground))
             .overlay(RoundedRectangle(cornerRadius: DSRadius.medium).strokeBorder(DSColor.hairline))
             .contentShape(RoundedRectangle(cornerRadius: DSRadius.medium))

@@ -82,6 +82,8 @@ public struct DSSegmentedControl<Value: Hashable>: View {
 
 /// A full-width, left-aligned menu field: current value on the left, a chevron on the right, filling its container.
 public struct DSMenuField<MenuContent: View>: View {
+    /// The height of a menu field, for controls that look like one but open something else.
+    public static var height: CGFloat { 34 }
     private let value: String
     private let content: MenuContent
     @Environment(\.isEnabled) private var isEnabled
@@ -102,7 +104,7 @@ public struct DSMenuField<MenuContent: View>: View {
                     .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
             }
             .padding(.horizontal, DSSpacing.md)
-            .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: Self.height, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: DSRadius.medium).fill(DSColor.contentBackground))
             .overlay(RoundedRectangle(cornerRadius: DSRadius.medium).strokeBorder(DSColor.hairline))
             .contentShape(RoundedRectangle(cornerRadius: DSRadius.medium))

@@ -136,7 +136,8 @@ struct CompanionView: View {
             if case .capturing(_, let mode, _) = model.captureState {
                 MeetingStateLabel(mode: mode, video: model.isRecordingVideo)
             }
-            if model.videoState != .off && model.videoState != .unavailable {
+            // A problem is shown with its ways out below, so it is not said twice.
+            if model.videoState != .off && model.videoState != .unavailable && model.videoState.problem == nil {
                 Label(model.videoState.title, systemImage: "video")  // stock-chrome: video glyph
                     .font(DSTypography.caption)
                     .accessibilityIdentifier("companion.video")

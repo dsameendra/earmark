@@ -116,6 +116,7 @@ struct SlideStageView: View {
             }
             Text("Slide \(workspace.page + 1) of \(workspace.deck?.pageCount ?? 0)")
                 .font(DSTypography.caption).monospacedDigit().foregroundStyle(DSColor.secondaryText)
+                .lineLimit(1).fixedSize()
                 .accessibilityIdentifier("slides.position")
             Spacer()
             Button("Previous slide", systemImage: "chevron.left") { workspace.previous() }  // stock-chrome: slide paging

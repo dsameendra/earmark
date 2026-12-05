@@ -306,7 +306,7 @@ struct SidebarView: View {
         if targeted {
             guard targetedRow != id else { return }
             targetedRow = id
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+            DSHaptics.alignment()
         } else if targetedRow == id {
             targetedRow = nil
         }
@@ -556,7 +556,7 @@ private extension View {
             if inside {
                 if targeted.wrappedValue != id {
                     targeted.wrappedValue = id
-                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+                    DSHaptics.alignment()
                 }
             } else if targeted.wrappedValue == id {
                 targeted.wrappedValue = nil

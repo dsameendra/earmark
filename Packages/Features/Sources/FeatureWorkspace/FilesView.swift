@@ -83,11 +83,12 @@ struct FilesView: View {
     private var list: some View {
         ScrollView {
             VStack(spacing: DSSpacing.sm) {
-                ForEach(files.attachments) { attachment in card(attachment) }
+                ForEach(files.attachments) { attachment in card(attachment).dsTransition() }
                 Text("PDF and images are supported. Files are copied into your library, read on this Mac, and used in summaries and chat while the switch is on. For PowerPoint or Keynote, export to PDF first.")
                     .font(DSTypography.caption).foregroundStyle(DSColor.tertiaryText).padding(.top, DSSpacing.sm)
             }
             .padding(DSSpacing.md)
+            .dsAnimation(.settle, value: files.attachments.map(\.id))
         }
     }
 

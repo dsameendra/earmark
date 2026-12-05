@@ -55,6 +55,47 @@ public struct DSPressButtonStyle: ButtonStyle {
     }
 }
 
+/// Hover and press feedback for a control that draws its own surface (cards, rows, chips): a faint wash in the surface's
+/// shape, and the usual press scale. Unlike ``DSHoverButtonStyle`` it adds no padding, so layout does not change.
+public struct DSCardButtonStyle: ButtonStyle {
+    public var radius: CGFloat
+    /// Off for full-width rows, where scaling would pull the edges in.
+    public var scales: Bool
+
+    public init(radius: CGFloat, scales: Bool = true) {
+        self.radius = radius
+        self.scales = scales
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        CardBody(configuration: configuration, style: self)
+    }
+
+    private struct CardBody: View {
+        let configuration: ButtonStyle.Configuration
+        let style: DSCardButtonStyle
+        @Environment(\.isEnabled) private var isEnabled
+        @State private var hovering = false
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: style.radius, style: .continuous)
+            configuration.label
+                .overlay {
+                    shape.fill(DSColor.primaryText.opacity(!isEnabled ? 0 : configuration.isPressed ? 0.08 : hovering ? 0.04 : 0))
+                        .allowsHitTesting(false)
+                }
+                .contentShape(shape)
+                .onHover { hovering = $0 }
+                .dsAnimation(.glide, value: hovering)
+                .dsPressScale(style.scales && configuration.isPressed)
+        }
+    }
+}
+
+extension ButtonStyle where Self == DSCardButtonStyle {
+    public static func dsCard(radius: CGFloat, scales: Bool = true) -> DSCardButtonStyle { DSCardButtonStyle(radius: radius, scales: scales) }
+}
+
 extension View {
     /// A 2 % scale-down while pressed on the exit curve; nothing moves under Reduce Motion.
     func dsPressScale(_ isPressed: Bool) -> some View {

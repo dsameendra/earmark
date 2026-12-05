@@ -210,3 +210,22 @@ import Testing
         }
     }
 }
+
+@Suite("Snapping") struct SnappingTests {
+    @Test func aValueNearTheRestingPositionIsPulledOntoIt() {
+        let snap = DSSnap(target: 0.42, radius: 0.012)
+        #expect(snap.apply(0.43) == 0.42)
+        #expect(snap.apply(0.41) == 0.42)
+        #expect(snap.apply(0.45) == 0.45)
+    }
+
+    @Test func scrubbingSnapsOnlyToABookmarkWithinReach() {
+        let marks = [WaveformBookmark(time: 25), WaveformBookmark(time: 26)]
+        func snapped(_ x: CGFloat) -> Int? {
+            WaveformHitTesting.snappedBookmark(atX: x, width: 100, viewport: WaveformViewport(), duration: 100, bookmarks: marks)
+        }
+        #expect(snapped(22) == 0)
+        #expect(snapped(26.4) == 1)  // the closer of two
+        #expect(snapped(40) == nil)
+    }
+}

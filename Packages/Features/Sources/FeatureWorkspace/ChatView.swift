@@ -92,7 +92,7 @@ struct ChatView: View {
                 .dsAnimation(.glide, value: chat.isAnswering)
                 .padding(DSSpacing.md)
             }
-            .onChange(of: chat.messages.count) { withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { proxy.scrollTo("end") } }
+            .onChange(of: chat.messages.count) { withAnimation(reduceMotion ? nil : DSMotion.glide.animation()) { proxy.scrollTo("end") } }
         }
         .accessibilityIdentifier("chat.conversation")
     }

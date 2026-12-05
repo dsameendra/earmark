@@ -160,7 +160,7 @@ struct ModelRowView: View {
             .background(DSColor.primaryText.opacity(0.08), in: Capsule())
             .fixedSize()
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.dsCard(radius: DSRadius.large))
         .accessibilityLabel(chip?.spoken ?? "Languages")
         .accessibilityHint("Shows the full list")
         .accessibilityIdentifier("models.languages.\(row.id.rawValue)")

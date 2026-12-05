@@ -45,6 +45,7 @@ public struct WaveformView: View {
     @State private var dragMoved = false
     @State private var dragPansView = false
     @State private var dragIgnored = false
+    @State private var snappedBookmark: Int?
     @State private var dragStartViewport = WaveformViewport()
     @State private var magnifyStart: WaveformViewport?
 
@@ -153,6 +154,7 @@ public struct WaveformView: View {
                     dragMoved = false
                     dragPansView = false
                     dragIgnored = false
+                    snappedBookmark = nil
                 }
                 guard let origin = dragOrigin, !dragIgnored, !dragMoved, !dragPansView else { return }
                 switch hit(at: origin, metrics: metrics) {
@@ -169,7 +171,14 @@ public struct WaveformView: View {
 
     private func scrub(to x: CGFloat, width: CGFloat) {
         viewport.follows = true
-        onSeek(WaveformGeometry.time(atX: x, width: width, viewport: viewport, duration: duration))
+        // Dragging onto a bookmark flag lands exactly on it, with one tap as it catches.
+        let snapped =
+            dragMoved
+            ? WaveformHitTesting.snappedBookmark(atX: x, width: width, viewport: viewport, duration: duration, bookmarks: bookmarks)
+            : nil
+        if let snapped, snapped != snappedBookmark { DSHaptics.alignment() }
+        snappedBookmark = snapped
+        onSeek(snapped.map { bookmarks[$0].time } ?? WaveformGeometry.time(atX: x, width: width, viewport: viewport, duration: duration))
     }
 
     private func magnifyGesture(width: CGFloat) -> some Gesture {

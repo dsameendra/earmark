@@ -83,6 +83,7 @@ struct MarkdownTextEditor: NSViewRepresentable {
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         layout.delegate = context.coordinator
+        storage.delegate = context.coordinator
         view.delegate = context.coordinator
         view.isRichText = false
         view.allowsUndo = true
@@ -117,11 +118,12 @@ struct MarkdownTextEditor: NSViewRepresentable {
             context.coordinator.undoManager.removeAllActions()
             view.setSelectedRange(NSRange(location: min(selection.location, (text as NSString).length), length: 0))
             MarkdownStyler.apply(to: view)
+            context.coordinator.restyledEverything()
         }
     }
 
     @MainActor
-    final class Coordinator: NSObject, NSTextViewDelegate, NSLayoutManagerDelegate {
+    final class Coordinator: NSObject, NSTextViewDelegate, NSLayoutManagerDelegate, NSTextStorageDelegate {
         var parent: MarkdownTextEditor
         weak var textView: NSTextView?
         var isEditing = false
@@ -129,6 +131,23 @@ struct MarkdownTextEditor: NSViewRepresentable {
         let undoManager = UndoManager()
         /// The lines the caret covered, and the text length, at the last restyle: a caret move inside the same lines needs none.
         private var styled: (lines: NSRange, length: Int)?
+        /// Characters changed since the last restyle, and by how much the text grew: only those lines need restyling.
+        private var edit: (range: NSRange, delta: Int)?
+
+        func restyledEverything() {
+            styled = nil
+            edit = nil
+        }
+
+        nonisolated func textStorage(
+            _ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorageEditActions, range editedRange: NSRange,
+            changeInLength delta: Int
+        ) {
+            guard editedMask.contains(.editedCharacters) else { return }
+            MainActor.assumeIsolated {
+                edit = (edit.map { NSUnionRange($0.range, editedRange) } ?? editedRange, (edit?.delta ?? 0) + delta)
+            }
+        }
 
         init(_ parent: MarkdownTextEditor) { self.parent = parent }
 
@@ -138,18 +157,30 @@ struct MarkdownTextEditor: NSViewRepresentable {
             guard let view = notification.object as? NSTextView else { return }
             isEditing = true
             parent.text = view.string
-            MarkdownStyler.apply(to: view)
-            styled = caretLines(in: view)
+            restyle(view)
             isEditing = false
         }
 
         /// The caret moved: the line it is on shows its markers, the line it left hides them.
         func textViewDidChangeSelection(_ notification: Notification) {
-            guard let view = notification.object as? NSTextView, !view.hasMarkedText() else { return }
+            // While an edit is pending, `textDidChange` restyles.
+            guard let view = notification.object as? NSTextView, !view.hasMarkedText(), edit == nil else { return }
             let now = caretLines(in: view)
             if let styled, styled.lines == now.lines, styled.length == now.length { return }
-            MarkdownStyler.apply(to: view)
+            restyle(view)
+        }
+
+        /// Restyles the edited lines, the lines the caret was on and the lines it is on now.
+        private func restyle(_ view: NSTextView) {
+            let now = caretLines(in: view)
+            if var previous = styled?.lines {
+                if let edit, previous.location > edit.range.location { previous.location = max(0, previous.location + edit.delta) }
+                MarkdownStyler.apply(to: view, touching: [previous, now.lines] + (edit.map { [$0.range] } ?? []))
+            } else {
+                MarkdownStyler.apply(to: view)
+            }
             styled = now
+            edit = nil
         }
 
         private func caretLines(in view: NSTextView) -> (lines: NSRange, length: Int) {
@@ -324,18 +355,27 @@ enum MarkdownStyler {
         return ListMarker(next: next, isEmptyItem: rest.trimmingCharacters(in: .whitespaces).isEmpty)
     }
 
-    static func apply(to view: NSTextView) {
+    /// Styles the whole page, or with `touching` only the paragraphs those ranges are in: restyling a long page on every
+    /// keystroke took longer than a frame.
+    static func apply(to view: NSTextView, touching: [NSRange]? = nil) {
         guard let storage = view.textStorage, let layout = view.layoutManager else { return }
         let full = NSRange(location: 0, length: storage.length)
         let text = storage.string as NSString
         let palette = Palette()
         let active = activeLines(in: view, text: text)
+        // A code fence changes how every later line reads, so a page with one is always styled whole.
+        var targets = [full]
+        if let touching, text.range(of: "```").location == NSNotFound {
+            targets = touching.map { range in
+                let start = min(range.location, text.length)
+                return text.paragraphRange(for: NSRange(location: start, length: min(range.length, text.length - start)))
+            }
+        }
         storage.beginEditing()
-        storage.setAttributes(palette.base, range: full)
-        storage.removeAttribute(concealKey, range: full)
-        storage.removeAttribute(glyphKey, range: full)
         var inFence = false
-        text.enumerateSubstrings(in: full, options: [.byLines, .substringNotRequired]) { _, line, _, _ in
+        for target in targets where target.length > 0 {
+        storage.setAttributes(palette.base, range: target)
+        text.enumerateSubstrings(in: target, options: [.byLines, .substringNotRequired]) { _, line, _, _ in
             let content = text.substring(with: line)
             let revealed = active.contains { NSIntersectionRange($0, NSRange(location: line.location, length: max(line.length, 1))).length > 0
                 || ($0.location == line.location + line.length && line.length > 0) }
@@ -352,10 +392,13 @@ enum MarkdownStyler {
             block(line: line, content: content, revealed: revealed, storage: storage, palette: palette)
             inline(line: line, content: content, revealed: revealed, storage: storage, text: text, palette: palette)
         }
+        }
         storage.endEditing()
-        // Attribute changes alone do not regenerate glyphs: do it for the whole page (notes are small).
-        layout.invalidateGlyphs(forCharacterRange: full, changeInLength: 0, actualCharacterRange: nil)
-        layout.invalidateLayout(forCharacterRange: full, actualCharacterRange: nil)
+        // Attribute changes alone do not regenerate glyphs.
+        for target in targets {
+            layout.invalidateGlyphs(forCharacterRange: target, changeInLength: 0, actualCharacterRange: nil)
+            layout.invalidateLayout(forCharacterRange: target, actualCharacterRange: nil)
+        }
         view.typingAttributes = palette.base
     }
 
@@ -441,7 +484,7 @@ enum MarkdownStyler {
             let checked = content[content.index(content.startIndex, offsetBy: lead + 3)] != " "
             storage.addAttribute(.paragraphStyle, value: paragraph(indent: 0, first: 0), range: line)
             let box = NSRange(location: line.location + lead + 2, length: 3)
-            storage.addAttributes([.link: URL(string: "earmark-check://\(line.location)") as Any, .cursor: NSCursor.pointingHand], range: box)
+            storage.addAttributes([.link: URL(string: "earmark-check://box") as Any, .cursor: NSCursor.pointingHand], range: box)
             if revealed {
                 storage.addAttributes([.font: NSFont.monospacedSystemFont(ofSize: 13, weight: .regular), .foregroundColor: checked ? palette.accent : palette.secondary], range: box)
             } else {

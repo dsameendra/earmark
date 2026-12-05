@@ -127,7 +127,7 @@ struct QuickOpenView: View {
                                     index == model.highlighted ? DSColor.accent.opacity(0.2) : .clear,
                                     in: .rect(cornerRadius: DSRadius.small))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.dsCard(radius: DSRadius.small, scales: false))
                             .accessibilityIdentifier("quickOpen.result.\(result.id)")
                             .accessibilityLabel(result.title)
                             .accessibilityAddTraits(index == model.highlighted ? .isSelected : [])

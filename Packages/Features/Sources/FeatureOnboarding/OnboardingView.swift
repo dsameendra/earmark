@@ -238,12 +238,15 @@ private struct LanguageStep: View {
     }
 
     private func languageRow(_ option: OnboardingLanguageModel.LanguageOption) -> some View {
-        HStack {
+        HStack(spacing: DSSpacing.sm) {
+            // A fixed label column, so the switches line up.
+            Text(option.label).frame(width: 180, alignment: .leading).accessibilityHidden(true)
             Toggle(
                 option.label,
                 isOn: Binding(get: { model.isSelected(option.code) }, set: { _ in Task { await model.toggle(option.code) } })
             )
             .toggleStyle(.switch)
+            .labelsHidden()
             .accessibilityIdentifier("onboarding.language.\(option.code.rawValue)")
             if option.isDefault { StatusPill("Default", tone: .neutral) }
             if option.isExperimental { StatusPill("Experimental", systemImage: "flask", tone: .warning) }

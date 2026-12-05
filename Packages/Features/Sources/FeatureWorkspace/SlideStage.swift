@@ -62,14 +62,17 @@ struct SlideStageView: View {
 
     private static let controlsHeight: CGFloat = 36
     private static let thumbsHeight: CGFloat = 62
+    /// Shorter than this, the thumbnails give their room to the slide (the arrows and arrow keys still page).
+    private static let thumbsMinStageHeight: CGFloat = 340
 
     var body: some View {
         // The slide, its controls and the thumbnails form one block, centred in the column, so the controls sit right under the
         // slide whatever the column's shape.
         GeometryReader { proxy in
+            let showsThumbnails = proxy.size.height >= Self.thumbsMinStageHeight
+            let chrome = Self.controlsHeight + (showsThumbnails ? Self.thumbsHeight + DSSpacing.md * 3 : DSSpacing.md * 2)
             let available = CGSize(
-                width: max(120, proxy.size.width - DSSpacing.md * 2),
-                height: max(80, proxy.size.height - Self.controlsHeight - Self.thumbsHeight - DSSpacing.md * 3))
+                width: max(120, proxy.size.width - DSSpacing.md * 2), height: max(80, proxy.size.height - chrome))
             VStack(spacing: DSSpacing.sm) {
                 if let source, workspace.page < source.pageCount {
                     SlideImage(source: source, page: workspace.page, available: available)
@@ -79,7 +82,7 @@ struct SlideStageView: View {
                     ProgressView().frame(width: available.width, height: available.height)
                 }
                 controls.frame(height: Self.controlsHeight)
-                if let source { ThumbnailStrip(source: source, workspace: workspace).clipShape(RoundedRectangle(cornerRadius: DSRadius.small)) }
+                if showsThumbnails, let source { ThumbnailStrip(source: source, workspace: workspace).clipShape(RoundedRectangle(cornerRadius: DSRadius.small)) }
             }
             .padding(.horizontal, DSSpacing.md)
             .frame(width: proxy.size.width, height: proxy.size.height)
@@ -198,7 +201,7 @@ private struct ThumbnailStrip: View {
             }
             .scrollIndicators(.hidden)
             .background(DSColor.solidChrome)
-            .onChange(of: workspace.page) { withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { proxy.scrollTo(workspace.page, anchor: .center) } }
+            .onChange(of: workspace.page) { withAnimation(reduceMotion ? nil : DSMotion.glide.animation()) { proxy.scrollTo(workspace.page, anchor: .center) } }
         }
         .frame(height: 62)
     }

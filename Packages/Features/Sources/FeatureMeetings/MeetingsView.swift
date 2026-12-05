@@ -29,7 +29,10 @@ public struct MeetingsView: View {
         VStack(spacing: 0) {
             PermissionGateBanner(model: model.permissionGate, feature: "Meeting capture", identifier: "meetings.permissions")
                 .padding(.bottom, model.permissionGate.isBlocked ? DSSpacing.md : 0)
-            inline
+            VStack(spacing: 0) { inline }
+                .dsAnimation(.settle, value: model.bannerDetections.map(\.id))
+                .dsAnimation(.glide, value: model.pendingRecording != nil)
+                .dsAnimation(.glide, value: model.currentMeeting != nil)
             content
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -51,7 +54,7 @@ public struct MeetingsView: View {
             !banners.isEmpty || current != nil || model.pendingRecording != nil || model.consentReminder != nil || model.actionError != nil
         if hasInline {
             VStack(spacing: DSSpacing.md) {
-                ForEach(banners) { DetectionBanner(model: model, detection: $0) }
+                ForEach(banners) { DetectionBanner(model: model, detection: $0).dsTransition() }
                 if let pending = model.pendingRecording {
                     RecordingConsentNotice(
                         onAcknowledge: { Task { await model.confirmConsent() } }, onCancel: { model.cancelConsent() }

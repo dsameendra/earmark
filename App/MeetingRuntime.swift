@@ -298,7 +298,8 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
         let refused = await unsupportedLanguage(choice.captionLanguage)
         if refused != nil { choice.captionLanguage = nil }
         targets.set(choice, for: app)
-        microphoneOff.withLock { $0 = !choice.microphone }
+        let alone = !choice.microphone
+        microphoneOff.withLock { $0 = alone }
         lastFailure.withLock { $0 = nil }
         clearNotices()
         if let refused { notice("language", refused) }

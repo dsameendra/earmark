@@ -244,9 +244,11 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
         let source = lane.source
         ctx.auxTasks.append(
             Task {
+                var silent = false
                 for await health in source.health {
                     switch health {
                     case .silent:
+                        silent = true
                         self.eventBus.send(.captureProblem(.captureSilent(reason: "No audio is arriving from the selected source")))
                     case .deviceChanged(let to):
                         self.eventBus.send(.deviceFallback(to: to))
@@ -256,7 +258,8 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
                             self.eventBus.send(.captureProblem(.other(Self.sourceEndedMessage(source.tag))))
                         }
                     case .running:
-                        break
+                        if silent { self.eventBus.send(.captureResumed) }
+                        silent = false
                     }
                 }
             })

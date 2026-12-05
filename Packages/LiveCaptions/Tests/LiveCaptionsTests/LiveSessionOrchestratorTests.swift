@@ -398,6 +398,19 @@ struct LiveSessionOrchestratorTests {
 
     // MARK: health (LIVE-AC-05, LIVE-AC-15)
 
+    @Test("sound returning after silence is reported, once")
+    func captureResumed() async throws {
+        let rig = makeRig(script: [])
+        let events = Recorder(rig.orchestrator.events())
+        try await rig.orchestrator.start(LiveSessionConfig(source: .system))
+        rig.source.report(.running)
+        rig.source.report(.silent)
+        rig.source.report(.running)
+        #expect(await waitUntil { events.all.count == 2 })
+        #expect(events.all.last == .captureResumed)
+        _ = await rig.orchestrator.stop()
+    }
+
     @Test("Silent capture and device fallback are relayed as events; the session continues")
     func healthEvents() async throws {
         let rig = makeRig(script: [])

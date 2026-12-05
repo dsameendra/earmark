@@ -181,6 +181,7 @@ public final class ProcessTapBackend: AudioCaptureBackend, @unchecked Sendable {
     private var aggregateID = AudioObjectID(kAudioObjectUnknown)
     private var procID: AudioDeviceIOProcID?
     private var outputListener: HAL.Listener?
+    private var serviceListener: HAL.Listener?
 
     /// - Parameter appWaitTimeout: How long `start` waits for the target app to appear (audio process objects only exist
     ///   while an app is running audio). Ignored for `.system`.
@@ -206,6 +207,10 @@ public final class ProcessTapBackend: AudioCaptureBackend, @unchecked Sendable {
             // Rebuild when the default output changes: the aggregate is clocked by the output device.
             let events = continuation
             outputListener = HAL.Listener(HAL.system, kAudioHardwarePropertyDefaultOutputDevice, queue: listenerQueue) {
+                events.yield(.configurationChanged)
+            }
+            // An audio service restart destroys the tap and the aggregate without any other notice.
+            serviceListener = HAL.Listener(HAL.system, kAudioHardwarePropertyServiceRestarted, queue: listenerQueue) {
                 events.yield(.configurationChanged)
             }
             return format
@@ -268,6 +273,7 @@ public final class ProcessTapBackend: AudioCaptureBackend, @unchecked Sendable {
 
     public func stop() async {
         outputListener = nil
+        serviceListener = nil
         if aggregateID != kAudioObjectUnknown, let procID {
             AudioDeviceStop(aggregateID, procID)
             AudioDeviceDestroyIOProcID(aggregateID, procID)

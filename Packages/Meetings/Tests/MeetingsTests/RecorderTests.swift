@@ -269,6 +269,17 @@ struct RecorderTests {
         #expect(try RecordingManifest.read(from: dir).haltedReason == "low disk space")
     }
 
+    @Test("computer audio that was only ever silence is not claimed")
+    func silentRemoteIsDropped() async throws {
+        let rec = recorder()
+        let dir = tempDirectory("silent")
+        let silence = AudioChunk(samples: [Float](repeating: 0, count: 16_000), hostTime: 0, startSeconds: 0, source: .system)
+        try await rec.start(config: RecordingConfig(directory: dir), mic: stream([tone(seconds: 1)]), remote: stream([silence]))
+        let recording = try await rec.stop()
+        #expect(!recording.tracks.contains { $0.role == .remote })
+        #expect(recording.tracks.contains { $0.role == .mic })
+    }
+
     @Test("a low-disk halt stops the video at once, not when the meeting ends")
     func lowDiskStopsVideo() async throws {
         let dir = tempDirectory()

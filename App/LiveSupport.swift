@@ -120,12 +120,17 @@ final class LiveExtrasService: LiveSessionExtras, Sendable {
             for await event in events {
                 if case .paused = event { overlay.setPaused(true) }
                 if case .resumed = event { overlay.setPaused(false) }
-                if let notice = Self.notice(for: event) { noticeBus.send(notice) }
+                var denied = false
+                if case .captureProblem(.captureSilent) = event {
+                    denied = await permissions.status(.systemAudioRecording) == .denied
+                    if await permissions.status(.microphone) == .denied { denied = true }
+                }
+                if let notice = Self.notice(for: event, permissionDenied: denied) { noticeBus.send(notice) }
             }
         }
     }
 
-    static func notice(for event: LiveSessionEvent) -> LiveNotice? {
+    static func notice(for event: LiveSessionEvent, permissionDenied: Bool = false) -> LiveNotice? {
         switch event {
         case .paused: LiveNotice(kind: .paused, message: "Paused. Audio is not being transcribed.")
         case .resumed: LiveNotice(kind: .resumed, message: "Resumed.")
@@ -133,21 +138,30 @@ final class LiveExtrasService: LiveSessionExtras, Sendable {
             LiveNotice(kind: .info, message: "The input device went away. Using \(name ?? "the system default") instead.")
         case .captureProblem(let error):
             if case .captureSilent = error {
-                LiveNotice(
-                    kind: .problem,
-                    message: "No audio is arriving. Check the microphone and System Audio Recording permissions in System Settings.")
+                silentNotice(permissionDenied: permissionDenied)
             } else {
                 LiveNotice(
                     kind: .problem,
                     message: CaptureErrorText.message(for: error, microphone: true, computerAudio: true)
                         ?? "Audio capture was interrupted.")
             }
+        case .captureResumed: LiveNotice(kind: .info, message: "Sound is arriving again.")
         case .speakerLimitReached: LiveNotice(kind: .info, message: "More than four speakers. Extra voices are labelled More speakers.")
         case .engineNotice(let message): LiveNotice(kind: .info, message: message)
         case .translationFailed(let reason):
             LiveNotice(kind: .warning, message: "Translation could not finish: \(reason). Original captions are still available.")
         case .checkpointFailed(let reason): LiveNotice(kind: .warning, message: "Could not save the transcript so far: \(reason)")
         }
+    }
+
+    /// Silence alone proves nothing: permission is named as the cause only when macOS says it is denied.
+    private static func silentNotice(permissionDenied: Bool) -> LiveNotice {
+        if permissionDenied {
+            return LiveNotice(
+                kind: .problem,
+                message: "Earmark does not have permission to record this audio. Allow it in System Settings.")
+        }
+        return LiveNotice(kind: .warning, message: "No sound is arriving from the selected source yet.")
     }
 
     private func presentationPreset(_ base: CaptionPreset) async -> CaptionPreset {

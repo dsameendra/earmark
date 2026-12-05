@@ -74,6 +74,8 @@ public actor MeetingRecorder: BookmarkingRecorder {
     private var videoStarting = false
     /// `stop()` is closing the recording: video that starts now is discarded.
     private var closing = false
+    /// The computer-audio track has had something other than silence.
+    private var remoteHeard = false
     private var videoFollower: Task<Void, Never>?
     /// Closing the movie after a halt; `stop()` waits for it.
     private var videoClosing: Task<Void, Never>?
@@ -179,6 +181,11 @@ public actor MeetingRecorder: BookmarkingRecorder {
         await stopVideo()
         // Re-read after the awaits above: `startVideo` may have added the video track while this actor was suspended.
         guard var manifest else { throw RecorderError.notRecording }
+        // A track of nothing but zeros was never captured: the meeting must not claim computer audio.
+        if !remoteHeard {
+            manifest.tracks.removeAll { $0.role == .remote }
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent(Self.remoteFile))
+        }
         manifest.state = .stopped
         try? manifest.write(to: directory)
         let outcome = await Task.detached(priority: .utility) { RecordingFinisher.finish(directory: directory, manifest: manifest) }.value
@@ -250,6 +257,7 @@ public actor MeetingRecorder: BookmarkingRecorder {
                 if let pad = startOffsetFrames(for: role, host: chunk.hostTime), pad > 0 { try writer.appendSilence(frames: pad) }
             }
             try writer.append(samples)
+            if role == .remote, !remoteHeard { remoteHeard = samples.contains { $0 != 0 } }
             framesSinceFlush += samples.count
             if Double(framesSinceFlush) >= config.flushIntervalSeconds * rate {
                 try flushAll()

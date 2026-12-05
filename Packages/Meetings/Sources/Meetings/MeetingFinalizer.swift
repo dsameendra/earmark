@@ -247,7 +247,8 @@ public actor MeetingFinalizer {
         try Task.checkCancellation()
 
         // 1. Best model.
-        let modelID = try await prepareModel(&warnings)
+        var modelID: ModelID?
+        if micURL != nil || remoteSource != nil { modelID = try await prepareModel(&warnings) }
         try Task.checkCancellation()
 
         // 2. Offline re-transcription, mic then remote. Auto-detect on a short clip can pick the wrong language (English
@@ -461,10 +462,11 @@ public actor MeetingFinalizer {
             assetID = asset.id
         }
         let languages = Set(assembly.segments.compactMap(\.languageCode))
+        // A recording with no audio track has no length of its own: the live lines then give it.
+        var duration: TimeInterval = input.recording.duration
+        if duration <= 0 { duration = assembly.segments.map(\.end).max() ?? 0 }
         var transcript = Transcript(
-            id: finalID, title: Self.title(for: meeting), source: .meeting,
-            // A recording with no audio track has no length of its own: the live lines then give it.
-            duration: input.recording.duration > 0 ? input.recording.duration : (assembly.segments.map(\.end).max() ?? 0),
+            id: finalID, title: Self.title(for: meeting), source: .meeting, duration: duration,
             languages: languages.isEmpty ? Self.languages(of: config.languageMode) : languages, speakers: assembly.speakers,
             mediaAssetID: assetID, meetingID: meeting.id,
             revisionOf: input.live?.transcriptID.flatMap { $0 == finalID ? nil : $0 }, createdAt: meeting.startedAt, modifiedAt: Date())

@@ -162,6 +162,36 @@ import Testing
         await source.stop()
     }
 
+    @Test func aRestartThatSucceedsButFailsAgainSoonStillBacksOff() async throws {
+        let tap = ScriptedCaptureBackend()
+        let source = SystemAudioSource(
+            target: .system, configuration: testConfiguration(), backends: [tap], restartDelays: [.milliseconds(600)])
+        let chunks = Recorder(try await source.start())
+        tap.emit(.configurationChanged)
+        #expect(await chunks.wait { _ in tap.snapshot.startCount == 2 })
+        tap.emit(.configurationChanged)
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(tap.snapshot.startCount == 2)
+        #expect(await chunks.wait { _ in tap.snapshot.startCount == 3 })
+        await source.stop()
+    }
+
+    @Test func aRestartNeverStartsABackendThatLostItsPermission() async throws {
+        let backend = RevocableBackend()
+        let source = SystemAudioSource(
+            target: .system, configuration: testConfiguration(), backends: [backend], restartDelays: [.milliseconds(5)])
+        let health = Recorder(source.health)
+        _ = try await source.start()
+        backend.available.withLock { $0 = false }
+        backend.emit(.configurationChanged)
+        #expect(await health.wait { $0.contains(.interrupted) })
+        try await Task.sleep(for: .milliseconds(40))
+        #expect(backend.starts.withLock { $0 } == 1)
+        backend.available.withLock { $0 = true }
+        #expect(await health.wait { $0.last == .running })
+        await source.stop()
+    }
+
     @Test func bundleIDMatchingIncludesHelpersButNotLookalikes() {
         // Pure matching rule used for process objects.
         func matches(_ candidate: String, _ bundleID: String) -> Bool { candidate == bundleID || candidate.hasPrefix(bundleID + ".") }
@@ -177,6 +207,23 @@ private final class UnavailableBackend: AudioCaptureBackend {
     var isAvailable: Bool { false }
     func start(deviceUID: String?, sink: AudioRenderSink) async throws -> CaptureFormat {
         throw AppError.permissionDenied(.screenRecording)
+    }
+    func stop() async {}
+}
+
+/// Stands for the ScreenCaptureKit backend, whose permission can be withdrawn while it runs.
+private final class RevocableBackend: AudioCaptureBackend, @unchecked Sendable {
+    let name = "revocable"
+    let events: AsyncStream<AudioBackendEvent>
+    private let continuation: AsyncStream<AudioBackendEvent>.Continuation
+    let available = Mutex(true)
+    let starts = Mutex(0)
+    var isAvailable: Bool { available.withLock { $0 } }
+    init() { (events, continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(8)) }
+    func emit(_ event: AudioBackendEvent) { continuation.yield(event) }
+    func start(deviceUID: String?, sink: AudioRenderSink) async throws -> CaptureFormat {
+        starts.withLock { $0 += 1 }
+        return CaptureFormat(sampleRate: 16_000)
     }
     func stop() async {}
 }

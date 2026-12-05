@@ -33,10 +33,13 @@ public final class SystemAudioSource: ErrorReportingAudioSource, Sendable {
     ///     proves the opposite, so there is no counterpart for it.
     ///   - restartDelays: Waits between attempts to rebuild a capture that failed to restart; the last one repeats.
     ///     Meanwhile `health` says `.interrupted`, then `.running` once it is back. Only `stop()` ends the source.
+    ///   - stablePeriod: How long a rebuilt capture must last before the waits start over. A capture that fails again
+    ///     sooner keeps backing off instead of being rebuilt in a tight loop.
     public init(
         target: SystemAudioTarget = .system, configuration: CaptureConfiguration = CaptureConfiguration(),
         permissions: (any PermissionsServicing)? = nil, backends: [any AudioCaptureBackend]? = nil,
-        restartDelays: [Duration] = SystemAudioSource.defaultRestartDelays, onAudio: (@Sendable () async -> Void)? = nil
+        restartDelays: [Duration] = SystemAudioSource.defaultRestartDelays, stablePeriod: Duration = .seconds(30),
+        onAudio: (@Sendable () async -> Void)? = nil
     ) {
         var firstSignal: (@Sendable () -> Void)?
         if let onAudio { firstSignal = { Task { await onAudio() } } }
@@ -54,7 +57,7 @@ public final class SystemAudioSource: ErrorReportingAudioSource, Sendable {
         controller = SystemAudioController(
             tag: tag, configuration: configuration, channels: channels, permissions: permissions,
             backends: backends ?? Self.defaultBackends(for: target),
-            silenceIsExpected: expected, restartDelays: restartDelays, onFirstSignal: firstSignal)
+            silenceIsExpected: expected, restartDelays: restartDelays, stablePeriod: stablePeriod, onFirstSignal: firstSignal)
     }
 
     static func defaultBackends(for target: SystemAudioTarget) -> [any AudioCaptureBackend] {
@@ -83,14 +86,20 @@ actor SystemAudioController {
     private var started = false
     private var watcher: Task<Void, Never>?
     private let restartDelays: [Duration]
+    private let stablePeriod: Duration
+    /// Restart attempts since the capture was last stable, and when one last succeeded.
+    private var attempts = 0
+    private var lastRestart: ContinuousClock.Instant?
 
     nonisolated var activeBackendName: String? { activeName.withLock { $0 } }
 
     init(
         tag: AudioSourceTag, configuration: CaptureConfiguration, channels: CaptureChannels, permissions: (any PermissionsServicing)?,
         backends: [any AudioCaptureBackend], silenceIsExpected: @escaping @Sendable () -> Bool = { false },
-        restartDelays: [Duration] = SystemAudioSource.defaultRestartDelays, onFirstSignal: (@Sendable () -> Void)? = nil
+        restartDelays: [Duration] = SystemAudioSource.defaultRestartDelays, stablePeriod: Duration = .seconds(30),
+        onFirstSignal: (@Sendable () -> Void)? = nil
     ) {
+        self.stablePeriod = stablePeriod
         self.restartDelays = restartDelays
         self.channels = channels
         self.permissions = permissions
@@ -138,20 +147,28 @@ actor SystemAudioController {
         watcher = Task { [weak self] in
             for await _ in backend.events {
                 guard let self else { return }
-                await self.restartBackend()
+                await self.restartBackend(backend)
             }
         }
     }
 
     /// A failed restart leaves no running backend, so it is retried until it comes back or the source is stopped. The
-    /// source says `.interrupted` meanwhile: it never looks alive while delivering nothing.
-    private func restartBackend() async {
-        var delays = restartDelays[...]
-        var delay = Duration.seconds(8)
+    /// source says `.interrupted` meanwhile: it never looks alive while delivering nothing. The first rebuild is
+    /// immediate; further ones wait longer until a rebuilt capture has lasted `stablePeriod`.
+    private func restartBackend(_ backend: any AudioCaptureBackend) async {
+        if let lastRestart, lastRestart.duration(to: .now) >= stablePeriod { attempts = 0 }
         var interrupted = false
         while !Task.isCancelled {
+            if attempts > 0 {
+                let delay = restartDelays.isEmpty ? .seconds(8) : restartDelays[min(attempts, restartDelays.count) - 1]
+                do { try await Task.sleep(for: delay) } catch { return }
+            }
+            attempts += 1
             do {
+                // A non-prompting check: restarting without it could raise the Screen Recording prompt.
+                guard backend.isAvailable else { throw AppError.permissionDenied(.screenRecording) }
                 try await session.restart(deviceUID: nil)
+                lastRestart = .now
                 if interrupted, !Task.isCancelled { channels.healthContinuation.yield(.running) }
                 return
             } catch {
@@ -161,8 +178,6 @@ actor SystemAudioController {
                     channels.healthContinuation.yield(.interrupted)
                     channels.errorContinuation.yield((error as? AppError) ?? .deviceUnavailable)
                 }
-                delay = delays.popFirst() ?? delay
-                do { try await Task.sleep(for: delay) } catch { return }
             }
         }
     }
@@ -312,6 +327,8 @@ public final class ScreenCaptureKitBackend: AudioCaptureBackend, @unchecked Send
 
     public func start(deviceUID: String?, sink: AudioRenderSink) async throws -> CaptureFormat {
         await stop()
+        // `SCShareableContent` prompts when access is missing, so check again on every start.
+        guard CGPreflightScreenCaptureAccess() else { throw AppError.permissionDenied(.screenRecording) }
         let content: SCShareableContent
         do {
             content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)

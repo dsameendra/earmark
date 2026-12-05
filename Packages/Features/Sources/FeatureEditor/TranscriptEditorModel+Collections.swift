@@ -103,11 +103,17 @@ extension TranscriptEditorModel {
     /// A bookmark at `time` (the playhead by default) with an optional note.
     @discardableResult
     public func addBookmark(at time: TimeInterval? = nil, note: String = "") -> TranscriptBookmark {
-        let bookmark = TranscriptBookmark(transcriptID: transcriptID, time: time ?? playback.currentTime, note: note)
+        let bookmark = TranscriptBookmark(transcriptID: transcriptID, time: time ?? defaultBookmarkTime, note: note)
         bookmarks.append(bookmark)
         bookmarks.sort { $0.time < $1.time }
         saveBookmark(bookmark)
         return bookmark
+    }
+
+    /// The playhead; while a session is running there is none, so the moment being said.
+    private var defaultBookmarkTime: TimeInterval {
+        if isLiveSession, let elapsed = liveElapsed() { return elapsed }
+        return playback.currentTime
     }
 
     public func updateBookmark(_ id: BookmarkID, note: String) {

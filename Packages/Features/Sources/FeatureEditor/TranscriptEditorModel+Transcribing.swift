@@ -183,5 +183,8 @@ extension TranscriptEditorModel {
 
 extension TranscriptEditorModel {
     /// A running meeting or live session keeps saving segments to this transcript: pull what it has saved so far into the list.
-    public func refreshSegmentsFromStore() async { await reloadLiveSegments() }
+    public func refreshSegmentsFromStore() async {
+        await reloadLiveSegments()
+        await refreshHeaderFromStore()
+    }
 }

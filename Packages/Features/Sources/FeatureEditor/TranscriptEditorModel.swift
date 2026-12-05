@@ -133,6 +133,29 @@ public final class TranscriptEditorModel {
         if live { followsLatest = true }
     }
 
+    /// Seconds into the running live session, on the clock its segments use: the time since the draft was created, and
+    /// never earlier than the last saved line. `nil` before the header is read.
+    public func liveElapsed(now: Date = Date()) -> TimeInterval? {
+        guard let transcript else { return nil }
+        return max(now.timeIntervalSince(transcript.createdAt), segments.last?.end ?? 0, 0)
+    }
+
+    /// While a session or job is writing the transcript, speakers, translation, export and re-transcription wait.
+    public var actionsAreLocked: Bool { isLockedByJob || isLiveSession }
+    public var actionsLockedHelp: String? {
+        if isLiveSession { return "Available when the session ends" }
+        return lockedHelp
+    }
+
+    /// Speaker names and the title can change while the page is open (diarization, a rename elsewhere, finalization).
+    public func refreshHeaderFromStore() async {
+        guard var stored = try? await repository.transcript(transcriptID), let current = transcript else { return }
+        if changedPin { stored.pinOrder = current.pinOrder }
+        if changedFolder { stored.folderID = current.folderID }
+        if changedSpeakers { stored.speakers = current.speakers }
+        if stored != current { transcript = stored }
+    }
+
     /// The file-transcription job that is still writing (or stopped writing) this transcript; `nil` for a finished transcript.
     public internal(set) var transcriptionJob: Job?
     /// Live mode: keep the newest segment in view until the user scrolls up.
@@ -173,6 +196,8 @@ public final class TranscriptEditorModel {
     /// Pin and folder changes made on this page and not yet written (otherwise the stored values win).
     @ObservationIgnored private var changedPin = false
     @ObservationIgnored private var changedFolder = false
+    /// Speakers were edited on this page; otherwise a save keeps the stored ones.
+    @ObservationIgnored private var changedSpeakers = false
     @ObservationIgnored private var ioChain: Task<Void, Never> = Task {}
     @ObservationIgnored private let persistDelay: Duration
 
@@ -546,7 +571,10 @@ public final class TranscriptEditorModel {
         delta.apply(to: &next)
         segments = next
         reconcileStaleTranslations(delta)
-        if let change = delta.speakers { transcript?.speakers = change.after }
+        if let change = delta.speakers {
+            transcript?.speakers = change.after
+            changedSpeakers = true
+        }
         if delta.isStructural { needsFullWrite = true } else { dirtyIDs.formUnion(delta.touchedIDs) }
         needsHeaderWrite = true
         revision += 1
@@ -686,6 +714,12 @@ public final class TranscriptEditorModel {
         guard let stored = try await repository.transcript(header.id) else { return }
         var merged = header
         merged.title = stored.title
+        // A page opened while a meeting was running still holds what the session had then.
+        merged.source = stored.source
+        merged.meetingID = stored.meetingID
+        merged.revisionOf = stored.revisionOf
+        merged.duration = stored.duration
+        if !changedSpeakers { merged.speakers = stored.speakers }
         merged.tags = stored.tags
         merged.deletedAt = stored.deletedAt
         if !keepingPin { merged.pinOrder = stored.pinOrder }

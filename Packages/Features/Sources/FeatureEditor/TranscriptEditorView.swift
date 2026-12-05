@@ -64,7 +64,7 @@ private struct EditorContent: View {
         workspace.currentTime = { [weak model] in
             guard let model else { return nil }
             if model.playback.canPlay { return model.playback.currentTime }
-            return workspace.isLive ? model.segments.last?.end : nil
+            return workspace.isLive ? model.liveElapsed() : nil
         }
         workspace.hasClock = { [weak model] in
             guard let model else { return false }
@@ -288,15 +288,15 @@ private struct EditorContent: View {
             Button { presentTool(.speakers) } label: { DSToolbarLabel("Speakers", symbol: .speaker, iconOnly: compactToolbar) }
                 .toolbarLabelStyle(iconOnly: compactToolbar)
                 .dsToolbarControl()
-                .disabled(model.isLockedByJob)
-                .help(model.lockedHelp ?? "Name, add or merge speakers")
+                .disabled(model.actionsAreLocked)
+                .help(model.actionsLockedHelp ?? "Name, add or merge speakers")
                 .toolPopover(.speakers, from: .toolbar, active: $activeTool, anchor: toolAnchor, edge: .bottom) { toolContent($0) }
                 .accessibilityIdentifier("editor.speakers")
             Button { presentTool(.translation) } label: { DSToolbarLabel("Translate", symbol: .translate, iconOnly: compactToolbar) }
                 .toolbarLabelStyle(iconOnly: compactToolbar)
                 .dsToolbarControl()
-                .disabled(model.isLockedByJob)
-                .help(model.lockedHelp ?? "Translate this transcript")
+                .disabled(model.actionsAreLocked)
+                .help(model.actionsLockedHelp ?? "Translate this transcript")
                 .toolPopover(.translation, from: .toolbar, active: $activeTool, anchor: toolAnchor, edge: .bottom) { toolContent($0) }
                 .accessibilityIdentifier("editor.translation")
         }
@@ -316,8 +316,8 @@ private struct EditorContent: View {
             Button { showExport = true } label: { DSToolbarLabel("Export", symbol: .export, iconOnly: compactToolbar) }
                 .toolbarLabelStyle(iconOnly: compactToolbar)
                 .dsToolbarControl()
-                .disabled(model.isLockedByJob)
-                .help(model.lockedHelp ?? "Export this transcript")
+                .disabled(model.actionsAreLocked)
+                .help(model.actionsLockedHelp ?? "Export this transcript")
                 .accessibilityIdentifier("editor.export")
         }
         ToolbarSpacer(.fixed)
@@ -623,7 +623,7 @@ private struct EditorMoreMenu: View {
             Button("Bookmarks and highlights", symbol: .earmark) { present(.bookmarks) }
             Button("View options", systemImage: "textformat.size") { present(.options) }  // stock-chrome: view options
             Button("Re-transcribe…", symbol: .retry) { present(.retranscribe) }
-                .disabled(model.isLockedByJob)
+                .disabled(model.actionsAreLocked)
         } label: {
             DSToolbarLabel("More", systemImage: "ellipsis", iconOnly: true)  // stock-chrome: overflow
         }

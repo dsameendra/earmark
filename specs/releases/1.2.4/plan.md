@@ -1,8 +1,9 @@
 # Earmark 1.2.4: per-app audio and meetings
 
-Status: **proposed, owner approval required**. Nothing below is implemented.
+Status: **approved by the owner on 2026-12-05**, in progress on `feature/1.2.4`.
+Owner decisions: **all five stages ship as 1.2.4**; Meetings home is **M3 (hero and grid)**; the source picker is **A (popover)**; the other defaults in section 11 are accepted. Spikes that record audio or show a permission prompt still need the owner's Mac and consent each time.
 Baseline: `main` after 1.2.3 (`v1.2.3`, build 11). Release identity of the first release: Earmark 1.2.4, build 12, tag `v1.2.4`, `Earmark-1.2.4.dmg`, per `CLAUDE.md`.
-Related: [SCR-022](../../changes/SCR-022-per-app-audio-sources.md), [SCR-023](../../changes/SCR-023-meeting-title.md), research on [per-app audio](../../research/1.2.4/research-per-app-audio.md) and [meetings](../../research/1.2.4/research-meetings.md), audits of [capture](../../research/1.2.4/audit-capture.md) and [meetings](../../research/1.2.4/audit-meetings.md), [release procedure](../../qa/release.md). Design mock-ups: [specs/design/1.2.4-mockups](../../design/1.2.4-mockups), awaiting approval; needed before Stage 3 (the source picker before Stage 2).
+Related: [SCR-022](../../changes/SCR-022-per-app-audio-sources.md), [SCR-023](../../changes/SCR-023-meeting-title.md), research on [per-app audio](../../research/1.2.4/research-per-app-audio.md) and [meetings](../../research/1.2.4/research-meetings.md), audits of [capture](../../research/1.2.4/audit-capture.md) and [meetings](../../research/1.2.4/audit-meetings.md), [release procedure](../../qa/release.md). Design mock-ups (approved: M3, popover A): [specs/design/1.2.4-mockups](../../design/1.2.4-mockups).
 
 ## Summary
 
@@ -12,14 +13,14 @@ Related: [SCR-022](../../changes/SCR-022-per-app-audio-sources.md), [SCR-023](..
 |---|---|---|---|
 | 1. Fix what is broken | Meetings stop when the call ends; video is playable with sound in the transcript; failures are visible; notes and titles survive; the Detection menu shows its choice; capture fixes | 30-41 | **1.2.4** |
 | 2. Per-app audio | Choose apps in Live, menu bar and Meetings; follows relaunches; the meeting transcript hears only the meeting | 24-32 | **1.2.4** |
-| 3. Meetings redesign | New Meetings home and live meeting screen; Microphone, Computer audio and Video as one set of controls; captions show/hide; naming; route to transcript and back | 22-30 | follow-up |
-| 4. Video controls | Off, meeting window, or chosen window or screen; quality presets with size; change mid-meeting | 22-29 | follow-up |
-| 5. In-meeting workspace | Notes, chat and slides inside the meeting screen; "Catch me up"; capture slide; optional floating companion | 19-25 | follow-up |
+| 3. Meetings redesign | New Meetings home and live meeting screen; Microphone, Computer audio and Video as one set of controls; captions show/hide; naming; route to transcript and back | 22-30 | **1.2.4** |
+| 4. Video controls | Off, meeting window, or chosen window or screen; quality presets with size; change mid-meeting | 22-29 | **1.2.4** |
+| 5. In-meeting workspace | Notes, chat and slides inside the meeting screen; "Catch me up"; capture slide; optional floating companion | 19-25 | **1.2.4** |
 | **Total** | | **117-157** | about 23-31 weeks for one developer |
 
 Effort includes each stage's verification and release. It excludes owner time to run spikes and review designs (about 5 to 8 days in total).
 
-**Release split.** **1.2.4 is Stages 1 and 2** (the fixes and per-app audio, as requested): 54-73 days, about 11-15 weeks. Stages 3 to 5 follow as their own releases; their version numbers need the owner's decision (1.3.0 is reserved for another plan). The cost of this scope is that the shipped 1.2.3 bugs reach users only with it. If that is too long, the auto-stop and Detection menu fixes are small and could ship first on their own, under a version number the owner picks. Every release repeats the update-path test.
+**Release.** The owner chose one 1.2.4 containing Stages 1 to 5 (117-157 estimated days). Stages are milestones on the branch, not releases.
 
 **What could change the plan.** Gate G0 (can apps be isolated and followed on real hardware) can reshape or cancel Stage 2. Gate GV (video behaviour on real hardware) can reshape Stage 4.
 

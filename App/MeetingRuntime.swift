@@ -33,7 +33,7 @@ enum MeetingRuntimeFactory {
     static func make(
         database: AppDatabase, settings: any SettingsStore, permissions: any PermissionsServicing, jobs: any JobQueue,
         live: LiveSessionOrchestrator, liveAudio: LiveAudioProvider, prompts: (any MeetingPromptPresenting)?,
-        models: any ModelManaging
+        models: any ModelManaging, features: CaptureFeatures
     ) -> MeetingRuntime {
         let policies = MeetingPolicyStore(store: settings)
         let targets = MeetingCaptureTargets()
@@ -45,7 +45,7 @@ enum MeetingRuntimeFactory {
         let controller = MeetingSessionController(
             detector: detector, policies: policies, consent: MeetingConsentStore(store: settings),
             sources: SystemMeetingSources(
-                permissions: permissions, settings: settings, targets: targets, liveAudio: liveAudio),
+                permissions: permissions, settings: settings, targets: targets, liveAudio: liveAudio, features: features),
             // Video is opt-in (policy `recordVideo`): the recorder only starts it when the session asks for it, which is
             // when the policy allows it; Screen Recording permission is requested at that first start, never at launch.
             makeRecorder: { session in
@@ -130,12 +130,14 @@ struct SystemMeetingSources: MeetingAudioSourceProviding {
     let targets: MeetingCaptureTargets
     /// The live lanes' provider, so a meeting's captions can count from the recording's origin.
     let liveAudio: LiveAudioProvider
+    let features: CaptureFeatures
     private let origin = OSAllocatedUnfairLock<UInt64?>(initialState: nil)
 
     init(
         permissions: any PermissionsServicing, settings: any SettingsStore, targets: MeetingCaptureTargets,
-        liveAudio: LiveAudioProvider
+        liveAudio: LiveAudioProvider, features: CaptureFeatures
     ) {
+        self.features = features
         self.permissions = permissions
         self.settings = settings
         self.targets = targets
@@ -169,15 +171,7 @@ struct SystemMeetingSources: MeetingAudioSourceProviding {
     func captionLanguage(for app: MeetingApp) -> LanguageMode? { targets.choice(for: app).captionLanguage }
 
     func capturedAudio(for app: MeetingApp) -> CapturedAudioInfo? {
-        let choice = targets.choice(for: app)
-        switch choice.computerAudio {
-        case .off: return CapturedAudioInfo(microphone: choice.microphone, computerAudio: nil)
-        case .allApps: return CapturedAudioInfo(microphone: choice.microphone, computerAudio: .allApps)
-        case .meetingApp:
-            let id = Self.bundleID(for: app, chosen: targets.target(for: app))
-            let name = MeetingSourceText.meetingAppName(app, targetBundleID: id)
-            return CapturedAudioInfo(microphone: choice.microphone, computerAudio: .chosen([CapturedApp(bundleID: id, name: name)]))
-        }
+        CapturedAudioInfo(microphone: targets.choice(for: app).microphone, computerAudio: targets.computerAudio(for: app))
     }
 
     func videoTargetBundleID(for app: MeetingApp) -> String? {
@@ -190,7 +184,8 @@ struct SystemMeetingSources: MeetingAudioSourceProviding {
         let target: SystemAudioTarget =
             targets.choice(for: app).computerAudio == .allApps ? .system : .app(bundleID: Self.bundleID(for: app, chosen: targets.target(for: app)))
         return SystemAudioSource(
-            target: target, configuration: configuration, permissions: permissions, onAudio: permissions.audioActivityReport())
+            target: target, configuration: configuration, permissions: permissions, features: features,
+            onAudio: permissions.audioActivityReport())
     }
 
     /// What to capture for `app`: the source the user picked, else the running app matching the product (Zoom, new or classic
@@ -225,6 +220,17 @@ final class MeetingCaptureTargets: Sendable {
     private let choices = OSAllocatedUnfairLock<[MeetingApp: MeetingSourceChoice]>(initialState: [:])
     func set(_ choice: MeetingSourceChoice, for app: MeetingApp) { choices.withLock { $0[app] = choice } }
     func choice(for app: MeetingApp) -> MeetingSourceChoice { choices.withLock { $0[app] } ?? MeetingSourceChoice() }
+
+    /// What a meeting of `app` is asked to hear from the computer; nil when it is off.
+    func computerAudio(for app: MeetingApp) -> ComputerAudio? {
+        switch choice(for: app).computerAudio {
+        case .off: return nil
+        case .allApps: return .allApps
+        case .meetingApp:
+            let id = SystemMeetingSources.bundleID(for: app, chosen: target(for: app))
+            return .chosen([CapturedApp(bundleID: id, name: MeetingSourceText.meetingAppName(app, targetBundleID: id))])
+        }
+    }
 }
 
 // MARK: - Capture adapter for the Meetings UI
@@ -249,6 +255,8 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
     private let recordingsRoot: @Sendable () async -> URL
     private let models: any ModelManaging
     private let microphoneOff = OSAllocatedUnfairLock(initialState: false)
+    /// What the running meeting's computer audio was asked to hear, for the capture states' words.
+    private let remoteAudio = OSAllocatedUnfairLock<ComputerAudio?>(initialState: nil)
     private let videoBus = FeatureSupport.Broadcaster<MeetingVideoState>()
     private let video = OSAllocatedUnfairLock(initialState: MeetingVideoState.off)
     private let current = OSAllocatedUnfairLock<MeetingCaptureState>(initialState: .idle)
@@ -306,6 +314,8 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
         publish(.starting)
         publishVideo(.off)
         let video = mode.recordsAudio ? await policies.policy(for: app).recordVideo : false
+        let heard = targets.computerAudio(for: app)
+        remoteAudio.withLock { $0 = heard }
         let started = await controller.startSession(app: app, transcribe: true, record: mode.recordsAudio, video: video)
         guard started else {
             let reason = lastFailure.withLock { $0 } ?? "The capture could not start. Check the microphone and audio permissions."
@@ -443,6 +453,14 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
                 notice("silent", "Earmark does not have permission to record the meeting's audio. Allow it in System Settings.")
             } else {
                 notice("silent", "No sound from the meeting yet.")
+            }
+        case .remoteAudioState(let health):
+            notice("interrupted", nil)
+            if health == .permissionSuspected, await permissions.status(.systemAudioRecording) == .denied {
+                notice("silent", "Earmark does not have permission to record the meeting's audio. Allow it in System Settings.")
+            } else {
+                let name = CaptureStateText.name(of: remoteAudio.withLock { $0 })
+                notice("silent", CaptureStateText.message(for: health, name: name))
             }
         case .remoteAudioInterrupted:
             notice("interrupted", "Computer audio stopped. Earmark is retrying.")

@@ -441,6 +441,18 @@ struct ControllerTests {
         await rig.controller.stopSession()
     }
 
+    @Test("computer audio waiting for its app is reported, then said to be back")
+    func remoteWaiting() async {
+        let rig = Rig()
+        await rig.controller.startSession(app: .zoom, transcribe: false, record: true)
+        rig.sources.remoteHealth.continuation.yield(.waitingForApp)
+        rig.sources.remoteHealth.continuation.yield(.running)
+        let events = await rig.sessionEvents.settled()
+        #expect(events.contains(.remoteAudioState(.waitingForApp)))
+        #expect(events.last == .remoteAudioResumed)
+        await rig.controller.stopSession()
+    }
+
     @Test("default policy prompts instead of starting")
     func askFirstPrompts() async {
         let rig = Rig()

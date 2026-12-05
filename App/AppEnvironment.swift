@@ -213,6 +213,8 @@ final class AppEnvironment {
                     + "No temporary library has been substituted.\n\n\(error.localizedDescription)",
                 services: recoveryServices, settingsDependencies: .standalone(store: recoveryServices.settings))
         }
+        // Read once: the hardware-unverified capture behaviour this run uses (SCR-025).
+        let captureFeatures = CaptureFeatures.current()
         let hardware = SystemHardwareTierProvider()
         // Apple's speech assets are system-managed; without this provider the Models screen reported them as "not available".
         let apple = AppleSpeechEngine()
@@ -251,7 +253,8 @@ final class AppEnvironment {
 
         let live = makeLive(
             database: database, models: models, hardware: hardware, settings: settings, permissions: permissions,
-            audioDevices: audioDevices, engines: engines, router: router, whisper: whisper, translation: translation.router)
+            audioDevices: audioDevices, engines: engines, router: router, whisper: whisper, translation: translation.router,
+            captureFeatures: captureFeatures)
         let dictation = makeDictation(
             database: database, models: models, hardware: hardware, settings: settings, permissions: permissions,
             engines: engines, router: router, translation: translation.router)
@@ -283,7 +286,7 @@ final class AppEnvironment {
             ])
         let meetings = MeetingRuntimeFactory.make(
             database: database, settings: settings, permissions: permissions, jobs: queue, live: live.session, liveAudio: live.audio,
-            prompts: meetingPrompter, models: models)
+            prompts: meetingPrompter, models: models, features: captureFeatures)
         let explicitModel: @Sendable () async -> ModelID? = { await PreferredModel.explicitID(for: .file, settings: settings) }
         var services = AppServices(
             jobQueue: queue, transcripts: database.transcripts, meetings: database.meetings, models: models, live: live.session,
@@ -341,9 +344,10 @@ final class AppEnvironment {
     private static func makeLive(
         database: AppDatabase, models: ModelManager, hardware: any HardwareTierProviding, settings: any SettingsStore,
         permissions: any PermissionsServicing, audioDevices: AudioDeviceProvider, engines: [EngineID: any TranscriptionEngine],
-        router: any EngineRouter, whisper: WhisperKitEngine, translation: any TranslationRouter
+        router: any EngineRouter, whisper: WhisperKitEngine, translation: any TranslationRouter, captureFeatures: CaptureFeatures
     ) -> LiveRuntime {
-        let audio = LiveAudioProvider(permissions: permissions, settings: settings, deviceProvider: audioDevices)
+        let audio = LiveAudioProvider(
+            permissions: permissions, settings: settings, deviceProvider: audioDevices, features: captureFeatures)
         // Live captions have their own preferred model (a file-only model must never reach streaming).
         let explicitModel: @Sendable () async -> ModelID? = { await PreferredModel.explicitID(for: .live, settings: settings) }
         // Single languages and auto-detect use the router; a multilingual set of several languages code-switches through

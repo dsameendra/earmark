@@ -463,6 +463,19 @@ struct LiveSessionOrchestratorTests {
         _ = await rig.orchestrator.stop()
     }
 
+    @Test("The capture states of computer audio are relayed, and sound after them is said to be back")
+    func captureStates() async throws {
+        let rig = makeRig(script: [])
+        let events = Recorder(rig.orchestrator.events())
+        try await rig.orchestrator.start(LiveSessionConfig(source: .system))
+        rig.source.report(.waitingForApp)
+        rig.source.report(.reconnecting)
+        rig.source.report(.running)
+        #expect(await waitUntil { events.all.count == 3 })
+        #expect(events.all == [.captureState(.waitingForApp), .captureState(.reconnecting), .captureResumed])
+        _ = await rig.orchestrator.stop()
+    }
+
     @Test("A source that gives up on its own is reported; stopping the session is not")
     func sourceEndedOnItsOwn() async throws {
         let rig = makeRig(script: [])

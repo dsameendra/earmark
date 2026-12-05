@@ -111,6 +111,8 @@ public enum LiveSessionEvent: Sendable, Equatable {
     case captureProblem(AppError)
     /// Audio is arriving again after a source reported silence.
     case captureResumed
+    /// A computer-audio lane is waiting for its app, quiet, reconnecting or perhaps not permitted (SCR-022).
+    case captureState(AudioSourceHealth)
     /// More than `maxLiveSpeakers` speakers; extras are labelled "More speakers".
     case speakerLimitReached
     case checkpointFailed(String)

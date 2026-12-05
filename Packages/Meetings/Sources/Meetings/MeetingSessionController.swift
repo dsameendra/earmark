@@ -63,7 +63,9 @@ public enum MeetingSessionEvent: Sendable, Equatable {
     case remoteAudioSilent
     /// The computer-audio capture failed and is being retried.
     case remoteAudioInterrupted
-    /// Sound arrived again after ``remoteAudioSilent`` or ``remoteAudioInterrupted``.
+    /// The computer audio is waiting for its app, quiet, reconnecting or perhaps not permitted (SCR-022).
+    case remoteAudioState(AudioSourceHealth)
+    /// Sound arrived again after ``remoteAudioSilent``, ``remoteAudioState(_:)`` or ``remoteAudioInterrupted``.
     case remoteAudioResumed
     /// The recorder's microphone went away or came back.
     case microphoneChanged
@@ -518,6 +520,9 @@ public actor MeetingSessionController {
                     if h == .silent {
                         silent = true
                         notify.send(.remoteAudioSilent)
+                    } else if [.waitingForApp, .quiet, .reconnecting, .permissionSuspected].contains(h) {
+                        silent = true
+                        notify.send(.remoteAudioState(h))
                     } else if h == .interrupted {
                         silent = true
                         notify.send(.remoteAudioInterrupted)

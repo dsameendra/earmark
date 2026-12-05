@@ -45,7 +45,12 @@ enum MeetingRuntimeFactory {
             // Video is opt-in (policy `recordVideo`): the recorder only starts it when the session asks for it, which is
             // when the policy allows it; Screen Recording permission is requested at that first start, never at launch.
             makeRecorder: { session in MeetingRecorder(session: session, video: ScreenCaptureVideoRecorder()) },
-            recordingsRoot: root, meetings: database.meetings, jobs: jobs, live: live, transcripts: database.transcripts)
+            recordingsRoot: root, meetings: database.meetings, jobs: jobs, live: live, transcripts: database.transcripts,
+            captionSettings: {
+                let language = await settings.value(for: SettingsKey.languageMode, as: LanguageMode.self) ?? .default
+                let translation = await LiveTranslationPreferences.load(settings: settings, legacyPreset: nil)
+                return (language, translation.isEnabled ? translation.target : nil)
+            })
         let capture = MeetingCaptureAdapter(
             controller: controller, policies: policies, meetings: database.meetings, live: live, prompts: prompts, targets: targets)
         return MeetingRuntime(detector: detector, controller: controller, capture: capture, recordingsRoot: root)

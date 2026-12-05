@@ -375,10 +375,11 @@ public actor MeetingFinalizer {
             languages: languages.isEmpty ? Self.languages(of: config.languageMode) : languages, speakers: assembly.speakers,
             mediaAssetID: assetID, meetingID: meeting.id,
             revisionOf: input.live?.transcriptID.flatMap { $0 == finalID ? nil : $0 }, createdAt: meeting.startedAt, modifiedAt: Date())
-        // Pins, folder and tags set on the live draft (or on an earlier pass) stay with the meeting.
+        // Title, pins, folder and tags set on the live draft (or on an earlier pass) stay with the meeting.
         var organised = try await deps.transcripts.transcript(finalID)
         if organised == nil, let draft = input.live?.transcriptID { organised = try await deps.transcripts.transcript(draft) }
         if let organised {
+            transcript.title = Self.title(for: meeting, keeping: organised.title)
             transcript.folderID = organised.folderID
             transcript.pinOrder = organised.pinOrder
             transcript.tags = organised.tags
@@ -526,6 +527,14 @@ public actor MeetingFinalizer {
         case .multilingual(let set): set
         case .autoDetect: []
         }
+    }
+
+    /// `existing` when the user chose it, else the default meeting title. The live pass's own "Live captions …" name
+    /// does not count as a choice.
+    public static func title(for meeting: Meeting, keeping existing: String) -> String {
+        let name = existing.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isDefault = name.isEmpty || name == "Live captions" || name.hasPrefix("Live captions ")
+        return isDefault ? title(for: meeting) : name
     }
 
     public static func title(for meeting: Meeting) -> String {

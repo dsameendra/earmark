@@ -189,6 +189,32 @@ struct ControllerTests {
         #expect(meeting.transcriptID == rig.live.transcriptID)
     }
 
+    @Test("the live transcript belongs to the meeting from the start, so a crash does not strand its notes")
+    func adoptsAtStart() async throws {
+        let rig = Rig()
+        await rig.setBehavior(.autoTranscribe)
+        try await rig.transcripts.save(Transcript(id: rig.live.transcriptID, title: "Live captions now", source: .liveCaptions))
+        await rig.zoomStarted()
+        let meeting = try #require(try await rig.meetings.meetings().first)
+        #expect(meeting.transcriptID == rig.live.transcriptID)
+        let draft = try #require(try await rig.transcripts.transcript(rig.live.transcriptID))
+        #expect(draft.source == .meeting && draft.meetingID == meeting.id)
+        #expect(draft.title == MeetingFinalizer.title(for: meeting))
+    }
+
+    @Test("a name given during the meeting is kept at stop")
+    func keepsUserTitle() async throws {
+        let rig = Rig()
+        await rig.setBehavior(.autoTranscribe)
+        try await rig.transcripts.save(Transcript(id: rig.live.transcriptID, title: "Live captions now", source: .liveCaptions))
+        await rig.zoomStarted()
+        var draft = try #require(try await rig.transcripts.transcript(rig.live.transcriptID))
+        draft.title = "Roadmap review"
+        try await rig.transcripts.save(draft)
+        _ = await rig.controller.stopSession()
+        #expect(try await rig.transcripts.transcript(rig.live.transcriptID)?.title == "Roadmap review")
+    }
+
     // MTG-AC-03 / -04
     @Test("default policy prompts instead of starting")
     func askFirstPrompts() async {

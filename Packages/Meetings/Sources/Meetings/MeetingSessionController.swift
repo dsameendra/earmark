@@ -70,6 +70,8 @@ public actor MeetingSessionController {
     }
 
     public typealias RecorderFactory = @Sendable (RecordingSession) -> any BookmarkingRecorder
+    /// The user's spoken language and translation target for a meeting's live transcript, read when it starts.
+    public typealias CaptionSettings = @Sendable () async -> (language: LanguageMode, translateTo: LanguageCode?)
 
     private let detector: any MeetingDetector
     private let policies: MeetingPolicyStore
@@ -81,6 +83,7 @@ public actor MeetingSessionController {
     private let jobs: (any JobQueue)?
     private let live: (any LiveSessionControlling)?
     private let transcripts: (any TranscriptRepository)?
+    private let captionSettings: CaptionSettings
     private let clock: any MeetingClock
     private let calendar: Calendar
     private let broadcaster = Broadcaster<MeetingSessionEvent>()
@@ -103,6 +106,7 @@ public actor MeetingSessionController {
         recordingsRoot: @escaping @Sendable () async -> URL,
         meetings: any MeetingRepository, jobs: (any JobQueue)? = nil, live: (any LiveSessionControlling)? = nil,
         transcripts: (any TranscriptRepository)? = nil,
+        captionSettings: @escaping CaptionSettings = { (.default, nil) },
         clock: any MeetingClock = SystemMeetingClock(), calendar: Calendar = .current
     ) {
         self.detector = detector
@@ -115,6 +119,7 @@ public actor MeetingSessionController {
         self.jobs = jobs
         self.live = live
         self.transcripts = transcripts
+        self.captionSettings = captionSettings
         self.clock = clock
         self.calendar = calendar
     }
@@ -195,13 +200,15 @@ public actor MeetingSessionController {
         }
         if transcribe, let live {
             do {
+                let captions = await captionSettings()
                 try await live.start(
                     LiveSessionConfig(
-                        source: .micAndSystem(deviceUID: await sources.preferredMicDeviceUID(), lanes: true), diarize: true,
-                        saveAsTranscript: true))
+                        source: .micAndSystem(deviceUID: await sources.preferredMicDeviceUID(), lanes: true),
+                        languageMode: captions.language, diarize: true, translateTo: captions.translateTo, saveAsTranscript: true))
                 // Remember which live session is this meeting's, so stopping the meeting never touches another one.
                 state.startedLive = true
                 state.liveTranscriptID = await live.activeTranscriptID()
+                await adoptLiveTranscript(&state)
             } catch {
                 broadcaster.send(.failed(reason: "Live transcription failed to start: \(error)"))
                 info.transcribing = false
@@ -295,7 +302,7 @@ public actor MeetingSessionController {
         if recording == nil, let liveID, let transcripts {
             // A transcribe-only meeting has no finalization pass, so its live transcript is the meeting: name it as one.
             if var header = try? await transcripts.transcript(liveID) {
-                header.title = MeetingFinalizer.title(for: state.meeting)
+                header.title = MeetingFinalizer.title(for: state.meeting, keeping: header.title)
                 header.source = .meeting
                 header.meetingID = state.meeting.id
                 try? await transcripts.save(header)
@@ -323,6 +330,19 @@ public actor MeetingSessionController {
         }
         broadcaster.send(.sessionEnded(meetingID: state.meeting.id, finalizationJob: jobID))
         return jobID
+    }
+
+    /// Links the live transcript to the meeting as soon as it exists, so a crash or quit mid-meeting still leaves the
+    /// notes, files and chat reachable, and recovery can carry them to the final transcript.
+    private func adoptLiveTranscript(_ state: inout Active) async {
+        guard let id = state.liveTranscriptID else { return }
+        state.meeting.transcriptID = id
+        try? await meetings.save(state.meeting)
+        guard let transcripts, var header = try? await transcripts.transcript(id) else { return }
+        header.title = MeetingFinalizer.title(for: state.meeting)
+        header.source = .meeting
+        header.meetingID = state.meeting.id
+        try? await transcripts.save(header)
     }
 
     /// Stops the live session this meeting started, and only that one. Captions the user started (before the meeting, or

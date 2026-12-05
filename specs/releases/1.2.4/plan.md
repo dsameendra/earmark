@@ -387,21 +387,31 @@ Status on `feature/1.2.4`, 2026-12-05. "Done" means code and unit tests; nothing
 | Transcript linked at start; titles kept; language and translation settings used | B-33, B-34, B-60, B-62, B-63 |
 | Video joined to audio and attached; Retina size | B-44, B-46, B-51, B-52 |
 | Capture problems shown on the meeting card | B-35, B-36, B-45 |
-| Quiet sources are no longer reported as a permission problem (partial: Live's wording and the permission status are unchanged) | B-04 |
+| Quiet sources are no longer reported as a permission problem; Live names permission only when macOS says denied and says when sound returns | B-04 |
 | Live and menu bar stop the whole meeting | B-31, B-38 |
 | Live transcript follows, with a listening state | B-71, B-72, B-73 |
 | A failed capture restart is retried, then reported (the SCR-022 "interrupted" state is not applied; the source ends instead) | B-12 |
 | Low disk stops video with audio; a video stream that stops on its own is shown (the ScreenCaptureKit delegate itself needs hardware) | B-58, B-48 |
 | A meeting deleted while live stays in Recently Deleted | B-64 |
-| Meeting records beside the user's own captions and says so (partial: no "Stop captions and transcribe this meeting" button) | B-32 |
+| Meeting records beside the user's own captions, says so, and offers "Stop captions and transcribe this meeting" | B-32 |
 | The three missing global shortcuts are registered | B-42 |
 | Real computer audio is reported to the permission service (partial: silence is still not read as a denial, so the status does not reflect it) | B-05 |
 | No screen-capture fallback for one app; All apps falls back only when Screen Recording is already granted | B-08 |
-| Headphone hint, Home card copy, worded capture errors (partial for B-40: not shown for captions started from the menu bar) | B-40, B-41, B-17 |
+| Headphone hint (also for menu bar captions), Home card copy, worded capture errors | B-40, B-41, B-17 |
+| Speaker names, You, bookmarks, highlights and slide times carried to the final transcript on the recording's clock | B-65, B-66, B-77, B-80 |
+| One clock on the live page for Insert time, slide marks and bookmarks | B-78, B-79 |
+| A replaced draft hands over to the final transcript, with late notes; a failed move keeps the draft listed | B-67, B-68, B-69 |
+| Speakers, Translate, Export and Re-transcribe wait for the session to end; names and title refresh; a stale page no longer overwrites finished values | B-70, B-74, B-75 |
+| Indicator for live and transcribe-only meetings; running row says "In progress"; chosen browser not kept; microphone changes on the card; menu bar row only when there is a transcript | B-39, B-61, B-27, B-37, B-81 |
+| Video starts in the background; browser calls record the chosen browser; missing window is said; recovery does not claim unplayable video (the file stays on disk, unlisted) | B-57, B-49, B-55 |
+| A computer-audio track of only zeros is not claimed after a normal stop (crash recovery unchanged; the captured-app label is Stage 2) | B-83 (silent track) |
+| The tap is rebuilt after an audio service restart (not tried on hardware) | B-13 |
+
+Not done in Stage 1: the timeline group (B-09, B-15, B-18, B-19, B-20); items waiting for hardware (B-06, B-07, B-10, B-11, the rest of B-05, B-53 with spike S7, the B-43 screenshot); B-76 (theoretical, needs a transactional save); the SCR-022 "interrupted" state of B-12, which should follow the timeline group so that retrying does not compress a lane. B-82 belongs to Stage 5. SCR-022 and SCR-023 are not applied yet.
 
 Package unit tests for AudioCapture, LiveCaptions, Meetings, Dictation and Features pass locally (Xcode 27), and the app builds. Exception: the Features suites `SeekLatencyTests` and `EditorRenderTests` did not finish on 2026-12-05 with the owner away (their code is unchanged); rerun them at the Mac. Not yet compiled with Xcode 26: that needs the branch pushed.
 
-Next without hardware: the timeline items (B-09, B-15, B-19, B-20).
+Next without hardware: the timeline items (B-09, B-15, B-18, B-19, B-20).
 
 Waiting for the owner at the Mac: the UI test run (UI automation prompt), real-meeting checks, and the spikes that record audio or prompt for permission.
 

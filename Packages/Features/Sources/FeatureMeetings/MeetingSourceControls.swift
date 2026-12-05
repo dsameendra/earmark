@@ -15,8 +15,13 @@ struct MeetingSourceControls: View {
                 SourceField(title: "Microphone") { microphone }
                 SourceField(title: "Computer audio") { ComputerAudioControl(model: model, app: app, targetBundleID: targetBundleID) }
                 SourceField(title: "Video") { video }
+                SourceField(title: "Caption language") { language }
             }
-            note(MeetingSourceText.computerAudioNote(model.sourceChoice(for: app).computerAudio, app: app, targetBundleID: targetBundleID))
+            note(MeetingSourceText.note(model.sourceChoice(for: app), app: app, targetBundleID: targetBundleID))
+                .accessibilityIdentifier("meetings.sources.note")
+            if model.sourceChoice(for: app).captionLanguage != nil {
+                note("This language is also used for the transcript made after you stop.")
+            }
             if model.policy(for: app).recordVideo {
                 note(MeetingSourceText.videoOnNote(model.videoQuality))
                 if let free = model.recordingFreeBytes {
@@ -32,9 +37,24 @@ struct MeetingSourceControls: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
+    /// Not a device: the microphone left out of this app's captures.
+    private static let microphoneOff = "earmark.off"
+
+    private var microphoneSelection: Binding<String> {
+        Binding(
+            get: { model.sourceChoice(for: app).microphone ? model.microphoneUID : Self.microphoneOff },
+            set: { value in
+                let on = value != Self.microphoneOff
+                model.chooseMicrophoneOn(on, for: app)
+                if on { model.chooseMicrophone(value) }
+            })
+    }
+
     private var microphone: some View {
-        DSMenuField(value: model.microphoneName) {
-            Picker("Microphone", selection: Binding(get: { model.microphoneUID }, set: { model.chooseMicrophone($0) })) {
+        let shown = model.sourceChoice(for: app).microphone ? model.microphoneName : "Off"
+        return DSMenuField(value: shown) {
+            Picker("Microphone", selection: microphoneSelection) {
+                Text("Off").tag(Self.microphoneOff).accessibilityIdentifier("meetings.sources.microphone.off")
                 Text(model.globalMicrophoneTitle).tag("").accessibilityIdentifier("meetings.sources.microphone.global")
                 ForEach(model.microphones) { device in
                     Text(device.name).tag(device.id).accessibilityIdentifier("meetings.sources.microphone.\(device.id)")
@@ -43,8 +63,30 @@ struct MeetingSourceControls: View {
             .pickerStyle(.inline).labelsHidden()
         }
         .accessibilityLabel("Microphone")
-        .accessibilityValue(model.microphoneName)
+        .accessibilityValue(shown)
         .accessibilityIdentifier("meetings.sources.microphone")
+    }
+
+    private var language: some View {
+        let chosen = model.sourceChoice(for: app).captionLanguage
+        let shown = chosen.map { TranscriptionLanguageChoice(mode: $0).title } ?? "Same as Settings"
+        return DSMenuField(value: shown) {
+            Picker(
+                "Caption language",
+                selection: Binding(get: { model.sourceChoice(for: app).captionLanguage }, set: { model.chooseCaptionLanguage($0, for: app) })
+            ) {
+                Text("Same as Settings").tag(LanguageMode?.none)
+                    .accessibilityIdentifier("meetings.sources.language.settings")
+                ForEach(model.languageChoices) { choice in
+                    Text(choice.title).tag(LanguageMode?.some(choice.mode))
+                        .accessibilityIdentifier("meetings.sources.language.\(choice.id)")
+                }
+            }
+            .pickerStyle(.inline).labelsHidden()
+        }
+        .accessibilityLabel("Caption language")
+        .accessibilityValue(shown)
+        .accessibilityIdentifier("meetings.sources.language")
     }
 
     private var video: some View {
@@ -155,8 +197,9 @@ struct ComputerAudioChoices: View {
             Text("Computer audio").font(DSTypography.headline).accessibilityAddTraits(.isHeader)
             choice(.meetingApp, MeetingSourceText.meetingAppName(app, targetBundleID: targetBundleID))
             choice(.allApps, "All apps")
+            choice(.off, "Off")
             Divider()
-            Text(MeetingSourceText.computerAudioNote(selected, app: app, targetBundleID: targetBundleID))
+            Text(MeetingSourceText.note(model.sourceChoice(for: app), app: app, targetBundleID: targetBundleID))
                 .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
         }

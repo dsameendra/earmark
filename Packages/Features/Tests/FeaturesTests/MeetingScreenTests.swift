@@ -225,4 +225,32 @@ struct MeetingScreenTests {
         #expect(MeetingSourceText.pausedNote(recording: true).contains("Recording carries on"))
         #expect(MeetingSourceText.pausedNote(recording: false) == "What is said now is not transcribed.")
     }
+
+    @Test("a stored choice from before a field existed keeps what it said")
+    func oldChoiceDecodes() throws {
+        let old = try JSONDecoder().decode(MeetingSourceChoice.self, from: Data(#"{"computerAudio":"allApps"}"#.utf8))
+        #expect(old == MeetingSourceChoice(computerAudio: .allApps))
+        let full = MeetingSourceChoice(computerAudio: .off, microphone: false, captionLanguage: .single("si"))
+        #expect(try JSONDecoder().decode(MeetingSourceChoice.self, from: JSONEncoder().encode(full)) == full)
+        #expect(!full.isValid)
+    }
+
+    @Test("a part turned off is saved per app and said in words; both off refuses to start")
+    func partsOff() async {
+        let capture = ScreenCapture()
+        let settings = InMemorySettingsStore()
+        let model = model(capture, settings: settings)
+        await model.load()
+        model.chooseMicrophoneOn(false, for: .zoom)
+        model.chooseCaptionLanguage(.single("si"), for: .zoom)
+        #expect(MeetingSourceText.records(model.sourceChoice(for: .zoom), app: .zoom, targetBundleID: nil) == "Records: Zoom, microphone off")
+        model.chooseComputerAudio(.off, for: .zoom)
+        await model.startCapture(.zoom, mode: .transcribeOnly)
+        #expect(model.actionError == "Zoom: Choose a microphone or computer audio.")
+        #expect(model.captureState == .idle && capture.titles.withLock { $0 }.isEmpty)
+        let stored = await settings.value(for: SettingsKey.meetingSources("zoom"), as: MeetingSourceChoice.self)
+        #expect(stored == MeetingSourceChoice(computerAudio: .off, microphone: false, captionLanguage: .single("si")))
+        #expect(await settings.value(for: SettingsKey.languageMode, as: LanguageMode.self) == nil)
+        #expect(model.sourceChoice(for: .teams) == MeetingSourceChoice())
+    }
 }

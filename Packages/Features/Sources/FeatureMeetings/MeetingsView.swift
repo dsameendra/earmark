@@ -218,7 +218,7 @@ struct AvailableRow: View {
     let item: LiveMeetingCandidate
 
     var body: some View {
-        let busy = model.captureState.isActive
+        let busy = model.captureState.isActive || !model.sourceChoice(for: item.app).isValid
         HStack(spacing: DSSpacing.md) {
             DSIcon(item.app.symbol)
             VStack(alignment: .leading, spacing: DSSpacing.xxs) {

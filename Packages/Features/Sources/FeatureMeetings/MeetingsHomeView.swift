@@ -154,7 +154,8 @@ struct MeetingHeroCard: View {
                         .accessibilityIdentifier("meetings.banner.\(detection.app.rawValue).dismiss")
                     Button("Transcribe") { Task { await model.startCapture(detection.app, mode: .transcribeOnly) } }
                         .accessibilityIdentifier("meetings.banner.\(detection.app.rawValue).transcribe")
-                    recordButton("meetings.banner.\(detection.app.rawValue).record") {
+                        .disabled(!model.sourceChoice(for: detection.app).isValid)
+                    recordButton("meetings.banner.\(detection.app.rawValue).record", app: detection.app) {
                         await model.startCapture(detection.app, mode: .transcribeAndRecord)
                     }
                 }
@@ -166,7 +167,8 @@ struct MeetingHeroCard: View {
                 actions {
                     Button("Transcribe") { Task { await model.startCapture(item, mode: .transcribeOnly) } }
                         .accessibilityIdentifier("meetings.available.\(item.id).transcribe")
-                    recordButton("meetings.available.\(item.id).record") {
+                        .disabled(!model.sourceChoice(for: item.app).isValid)
+                    recordButton("meetings.available.\(item.id).record", app: item.app) {
                         await model.startCapture(item, mode: .transcribeAndRecord)
                     }
                 }
@@ -190,7 +192,8 @@ struct MeetingHeroCard: View {
                 }
                 Button("Transcribe") { Task { await model.startCapture(current.app, mode: .transcribeOnly) } }
                     .accessibilityIdentifier("meetings.current.transcribe")
-                recordButton("meetings.current.record") { await model.startCapture(current.app, mode: .transcribeAndRecord) }
+                    .disabled(!model.sourceChoice(for: current.app).isValid)
+                recordButton("meetings.current.record", app: current.app) { await model.startCapture(current.app, mode: .transcribeAndRecord) }
             }
         case .starting, .stopping:
             heading(current.app.occurrenceName, app: current.app) {
@@ -279,9 +282,12 @@ struct MeetingHeroCard: View {
         }
     }
 
-    private func recordButton(_ identifier: String, _ action: @escaping @MainActor () async -> Void) -> some View {
+    private func recordButton(
+        _ identifier: String, app: MeetingApp, _ action: @escaping @MainActor () async -> Void
+    ) -> some View {
         Button("Transcribe and record") { Task { await action() } }
             .dsProminentButton().tint(DSColor.recording)
+            .disabled(!model.sourceChoice(for: app).isValid)
             .accessibilityIdentifier(identifier)
     }
 }
@@ -345,8 +351,10 @@ struct OtherDetectionRow: View {
                 .accessibilityIdentifier("meetings.banner.\(app.rawValue).dismiss")
             Button("Transcribe") { Task { await model.startCapture(app, mode: .transcribeOnly) } }
                 .accessibilityIdentifier("meetings.banner.\(app.rawValue).transcribe")
+                .disabled(!model.sourceChoice(for: app).isValid)
             Button("Transcribe and record") { Task { await model.startCapture(app, mode: .transcribeAndRecord) } }
                 .accessibilityIdentifier("meetings.banner.\(app.rawValue).record")
+                .disabled(!model.sourceChoice(for: app).isValid)
         }
         .accessibilityLabel("\(app.occurrenceName) detected")
         .accessibilityIdentifier("meetings.banner.\(app.rawValue)")
@@ -361,8 +369,10 @@ struct OtherDetectedRow: View {
         CallRow(model: model, app: current.app, title: current.app.occurrenceName, detail: "Detected, not capturing") {
             Button("Transcribe") { Task { await model.startCapture(current.app, mode: .transcribeOnly) } }
                 .accessibilityIdentifier("meetings.current.transcribe")
+                .disabled(!model.sourceChoice(for: current.app).isValid)
             Button("Transcribe and record") { Task { await model.startCapture(current.app, mode: .transcribeAndRecord) } }
                 .accessibilityIdentifier("meetings.current.record")
+                .disabled(!model.sourceChoice(for: current.app).isValid)
         }
         .accessibilityLabel("Current meeting")
         .accessibilityIdentifier("meetings.current")

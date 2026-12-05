@@ -57,6 +57,8 @@ public struct RecordingManifest: Codable, Sendable, Equatable {
     /// How long after the recording began the live transcript did. Notes, slides and bookmarks made during the meeting
     /// are on the live clock and move by this much. Nil without live transcription and in older recordings.
     public var liveStartOffset: TimeInterval? = nil
+    /// The spoken language chosen for this meeting, so the transcript made afterwards uses it too. Nil follows Settings.
+    public var languageMode: LanguageMode? = nil
 
     public func write(to directory: URL) throws {
         let encoder = JSONEncoder()
@@ -85,10 +87,13 @@ public struct RecordingSession: Sendable, Equatable {
     /// Host time (`mach_absolute_time` units) the sources count from: time zero of the recording. Nil lines the tracks up
     /// on whichever of them starts first.
     public var originHostTime: UInt64?
+    /// The spoken language chosen for this meeting, saved in the manifest.
+    public var languageMode: LanguageMode? = nil
     public init(
         meetingID: MeetingID = MeetingID(), app: MeetingApp, startedAt: Date = Date(), relativeDirectory: String? = nil,
-        videoTargetBundleID: String? = nil, originHostTime: UInt64? = nil
+        videoTargetBundleID: String? = nil, originHostTime: UInt64? = nil, languageMode: LanguageMode? = nil
     ) {
+        self.languageMode = languageMode
         self.originHostTime = originHostTime
         self.videoTargetBundleID = videoTargetBundleID
         self.meetingID = meetingID

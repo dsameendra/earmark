@@ -131,8 +131,12 @@ struct MeetingLevelMeters: View {
         let layout = stacked ? AnyLayout(VStackLayout(spacing: DSSpacing.sm)) : AnyLayout(HStackLayout(spacing: DSSpacing.lg))
         layout {
             if let levels {
-                MeetingLevelMeter(title: "Microphone", value: levels.microphone, identifier: identifier + ".microphone")
-                MeetingLevelMeter(title: "Computer audio", value: levels.computer, identifier: identifier + ".computer")
+                if model.captureChoice.microphone {
+                    MeetingLevelMeter(title: "Microphone", value: levels.microphone, identifier: identifier + ".microphone")
+                }
+                if model.captureChoice.computerAudio != .off {
+                    MeetingLevelMeter(title: "Computer audio", value: levels.computer, identifier: identifier + ".computer")
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -379,7 +383,9 @@ struct LiveMeetingSources: View {
         return false
     }
 
-    private var audio: MeetingSourceChoice.ComputerAudio { model.sourceChoice(for: current.app).computerAudio }
+    /// As started, not as the ready card says now.
+    private var choice: MeetingSourceChoice { model.captureChoice }
+    private var audio: MeetingSourceChoice.ComputerAudio { choice.computerAudio }
 
     var body: some View {
         VStack(alignment: .leading, spacing: DSSpacing.sm) {
@@ -407,7 +413,7 @@ struct LiveMeetingSources: View {
 
     private var sources: some View {
         HStack(alignment: .top, spacing: DSSpacing.xl) {
-            fact("Microphone", model.microphoneName, id: "microphone")
+            fact("Microphone", choice.microphone ? model.microphoneName : "Off", id: "microphone")
             fact("Computer audio", computerAudio, id: "computer")
             LiveVideoControl(model: model)
         }
@@ -415,15 +421,15 @@ struct LiveMeetingSources: View {
 
     private var computerAudio: String {
         // A transcribe-only meeting has the live transcript alone, which hears everything.
-        guard records else { return "All apps" }
+        guard records else { return audio == .off ? "Off" : "All apps" }
         return MeetingSourceText.computerAudioName(audio, app: current.app, targetBundleID: model.captureTargetBundleID)
     }
 
     private var note: String {
         let heard =
             records
-            ? MeetingSourceText.computerAudioNote(audio, app: current.app, targetBundleID: model.captureTargetBundleID)
-            : "Everything the Mac plays is transcribed. Nothing is recorded."
+            ? MeetingSourceText.note(choice, app: current.app, targetBundleID: model.captureTargetBundleID)
+            : MeetingSourceText.transcribeOnlyNote(choice)
         guard records else { return heard }
         let sources = heard + " Audio sources are chosen before the meeting starts; video can change at any time."
         guard model.videoState.isOn else { return sources }

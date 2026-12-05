@@ -193,10 +193,28 @@ public struct MeetingLevels: Sendable, Equatable {
 public struct MeetingSourceChoice: Codable, Sendable, Equatable {
     /// Only the choices proven to work today. Several apps wait for per-app audio (plan Stage 2).
     public enum ComputerAudio: String, Codable, Sendable, CaseIterable {
-        case meetingApp, allApps
+        case meetingApp, allApps, off
     }
     public var computerAudio: ComputerAudio
-    public init(computerAudio: ComputerAudio = .meetingApp) { self.computerAudio = computerAudio }
+    public var microphone: Bool
+    /// The spoken language of this app's meetings; `nil` follows Settings.
+    public var captionLanguage: LanguageMode?
+    public init(computerAudio: ComputerAudio = .meetingApp, microphone: Bool = true, captionLanguage: LanguageMode? = nil) {
+        self.computerAudio = computerAudio
+        self.microphone = microphone
+        self.captionLanguage = captionLanguage
+    }
+    /// A capture needs at least one audio part.
+    public var isValid: Bool { microphone || computerAudio != .off }
+
+    private enum CodingKeys: String, CodingKey { case computerAudio, microphone, captionLanguage }
+    /// A value saved before a field existed keeps what it did say.
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        computerAudio = try values.decodeIfPresent(ComputerAudio.self, forKey: .computerAudio) ?? .meetingApp
+        microphone = try values.decodeIfPresent(Bool.self, forKey: .microphone) ?? true
+        captionLanguage = try values.decodeIfPresent(LanguageMode.self, forKey: .captionLanguage)
+    }
 }
 
 /// Starts and stops a meeting capture: dual-track audio (mic = "You", remote diarized), live transcript, optional

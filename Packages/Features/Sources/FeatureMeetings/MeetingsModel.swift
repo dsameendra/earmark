@@ -149,6 +149,11 @@ public final class MeetingsModel {
 
     public private(set) var sources: [MeetingApp: MeetingSourceChoice] = [:]
     public private(set) var microphones: [AudioDevice] = []
+    /// Languages a meeting's captions can be set to.
+    public private(set) var languageChoices: [TranscriptionLanguageChoice] = [.auto, .english]
+    /// What the running capture was started with.
+    public private(set) var captureChoice = MeetingSourceChoice()
+    @ObservationIgnored private let models: any ModelManaging
     /// The Meetings microphone override; empty follows Settings > Audio.
     public private(set) var microphoneUID = ""
     /// The device Settings > Audio chose for everything; used while there is no Meetings override.
@@ -264,6 +269,7 @@ public final class MeetingsModel {
         self.services = services
         extras = services.liveExtras
         jobs = services.jobQueue
+        models = services.models
         consent = MeetingConsentModel(store: services.settings)
         permissionGate = PermissionGateModel(kinds: [.microphone, .systemAudioRecording], service: services.permissions)
         self.clock = clock
@@ -410,6 +416,14 @@ public final class MeetingsModel {
         videoQuality =
             await settings.value(for: SettingsKey.meetingVideoQuality, as: MeetingVideoQuality.self) ?? .suggested()
         if let extras { overlayEnabled = await extras.isOverlayEnabled() }
+        let catalog = await models.catalog()
+        let current = sources.values.compactMap(\.captionLanguage)
+        var offered = TranscriptionLanguageChoice.options(catalog: catalog, including: .default)
+        // A stored choice stays listed when its model is gone.
+        for mode in current where !offered.contains(where: { $0.mode == mode }) {
+            offered.append(TranscriptionLanguageChoice(mode: mode))
+        }
+        languageChoices = offered
         recordingFreeBytes = await capture?.recordingFreeBytes()
     }
 
@@ -457,9 +471,24 @@ public final class MeetingsModel {
     }
 
     public func chooseComputerAudio(_ audio: MeetingSourceChoice.ComputerAudio, for app: MeetingApp) {
-        let choice = MeetingSourceChoice(computerAudio: audio)
+        change(app) { $0.computerAudio = audio }
+    }
+
+    public func chooseMicrophoneOn(_ on: Bool, for app: MeetingApp) {
+        change(app) { $0.microphone = on }
+    }
+
+    /// `nil` follows Settings. The Settings language itself is never written from here.
+    public func chooseCaptionLanguage(_ mode: LanguageMode?, for app: MeetingApp) {
+        change(app) { $0.captionLanguage = mode }
+    }
+
+    private func change(_ app: MeetingApp, _ edit: (inout MeetingSourceChoice) -> Void) {
+        var choice = sourceChoice(for: app)
+        edit(&choice)
         sources[app] = choice
-        save { settings in await settings.set(choice, for: SettingsKey.meetingSources(app.rawValue)) }
+        let saved = choice
+        save { settings in await settings.set(saved, for: SettingsKey.meetingSources(app.rawValue)) }
     }
 
     /// Window video is the app policy's own switch (the one in Settings > Meetings).
@@ -793,7 +822,7 @@ public final class MeetingsModel {
             if next == .stopping { await commitDrafts() }
             if case .capturing = next { await refreshRunningMeeting() }
             if wasCapturing != isCapturing { await load() }
-            if case .capturing = next, headphoneHint == nil {
+            if case .capturing = next, headphoneHint == nil, captureChoice.microphone, captureChoice.computerAudio != .off {
                 headphoneHint = await HeadphoneHint.take(devices: audioDevices, settings: settings)
             }
         }
@@ -864,6 +893,7 @@ public final class MeetingsModel {
             meetingTitle = ""
             titleDraft = ""
             captureTargetBundleID = nil
+            captureChoice = MeetingSourceChoice()
             liveDraftID = nil
             videoState = .off
             transcriptionPaused = false
@@ -1137,6 +1167,17 @@ public final class MeetingsModel {
         startingApp = app
         if let capture {
             await pendingSave?.value
+            // Read from the store: an automatic start can come before this page ever loaded its choices.
+            let key = SettingsKey.meetingSources(app.rawValue)
+            let choice = await settings.value(for: key, as: MeetingSourceChoice.self) ?? MeetingSourceChoice()
+            guard choice.isValid else {
+                sources[app] = choice
+                detections[app]?.isDismissed = false
+                actionError = "\(app.title): \(MeetingSourceText.chooseAudio)."
+                apply(captureState: .idle)
+                return
+            }
+            captureChoice = choice
             let planned = plannedTitle(for: app).trimmingCharacters(in: .whitespacesAndNewlines)
             await capture.setTitle(planned.isEmpty ? nil : planned)
             meetingTitle = planned

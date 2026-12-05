@@ -32,7 +32,8 @@ enum MeetingRuntimeFactory {
     /// - Parameter live: the orchestrator the session transcribes through (the same one the Live screen uses).
     static func make(
         database: AppDatabase, settings: any SettingsStore, permissions: any PermissionsServicing, jobs: any JobQueue,
-        live: LiveSessionOrchestrator, liveAudio: LiveAudioProvider, prompts: (any MeetingPromptPresenting)?
+        live: LiveSessionOrchestrator, liveAudio: LiveAudioProvider, prompts: (any MeetingPromptPresenting)?,
+        models: any ModelManaging
     ) -> MeetingRuntime {
         let policies = MeetingPolicyStore(store: settings)
         let targets = MeetingCaptureTargets()
@@ -58,7 +59,7 @@ enum MeetingRuntimeFactory {
             })
         let capture = MeetingCaptureAdapter(
             controller: controller, policies: policies, meetings: database.meetings, live: live, prompts: prompts, targets: targets,
-            permissions: permissions, settings: settings, recordingsRoot: root)
+            permissions: permissions, settings: settings, recordingsRoot: root, models: models)
         return MeetingRuntime(detector: detector, controller: controller, capture: capture, recordingsRoot: root)
     }
 
@@ -165,11 +166,18 @@ struct SystemMeetingSources: MeetingAudioSourceProviding {
             configuration: configuration, permissions: permissions)
     }
 
+    func captionLanguage(for app: MeetingApp) -> LanguageMode? { targets.choice(for: app).captionLanguage }
+
     func capturedAudio(for app: MeetingApp) -> CapturedAudioInfo? {
-        guard !targets.wantsAllApps(app) else { return CapturedAudioInfo(microphone: true, computerAudio: .allApps) }
-        let id = Self.bundleID(for: app, chosen: targets.target(for: app))
-        let name = MeetingSourceText.meetingAppName(app, targetBundleID: id)
-        return CapturedAudioInfo(microphone: true, computerAudio: .chosen([CapturedApp(bundleID: id, name: name)]))
+        let choice = targets.choice(for: app)
+        switch choice.computerAudio {
+        case .off: return CapturedAudioInfo(microphone: choice.microphone, computerAudio: nil)
+        case .allApps: return CapturedAudioInfo(microphone: choice.microphone, computerAudio: .allApps)
+        case .meetingApp:
+            let id = Self.bundleID(for: app, chosen: targets.target(for: app))
+            let name = MeetingSourceText.meetingAppName(app, targetBundleID: id)
+            return CapturedAudioInfo(microphone: choice.microphone, computerAudio: .chosen([CapturedApp(bundleID: id, name: name)]))
+        }
     }
 
     func videoTargetBundleID(for app: MeetingApp) -> String? {
@@ -180,7 +188,7 @@ struct SystemMeetingSources: MeetingAudioSourceProviding {
     func remoteSource(for app: MeetingApp) -> any AudioSource {
         // All computer audio only when the user chose it: a missing app is never widened to it.
         let target: SystemAudioTarget =
-            targets.wantsAllApps(app) ? .system : .app(bundleID: Self.bundleID(for: app, chosen: targets.target(for: app)))
+            targets.choice(for: app).computerAudio == .allApps ? .system : .app(bundleID: Self.bundleID(for: app, chosen: targets.target(for: app)))
         return SystemAudioSource(
             target: target, configuration: configuration, permissions: permissions, onAudio: permissions.audioActivityReport())
     }
@@ -214,13 +222,9 @@ final class MeetingCaptureTargets: Sendable {
     private let values = OSAllocatedUnfairLock<[MeetingApp: String]>(initialState: [:])
     func set(_ bundleID: String?, for app: MeetingApp) { values.withLock { $0[app] = bundleID } }
     func target(for app: MeetingApp) -> String? { values.withLock { $0[app] } }
-    private let allApps = OSAllocatedUnfairLock<Set<MeetingApp>>(initialState: [])
-    func setAllApps(_ wanted: Bool, for app: MeetingApp) {
-        allApps.withLock { set in
-            if wanted { set.insert(app) } else { set.remove(app) }
-        }
-    }
-    func wantsAllApps(_ app: MeetingApp) -> Bool { allApps.withLock { $0.contains(app) } }
+    private let choices = OSAllocatedUnfairLock<[MeetingApp: MeetingSourceChoice]>(initialState: [:])
+    func set(_ choice: MeetingSourceChoice, for app: MeetingApp) { choices.withLock { $0[app] = choice } }
+    func choice(for app: MeetingApp) -> MeetingSourceChoice { choices.withLock { $0[app] } ?? MeetingSourceChoice() }
 }
 
 // MARK: - Capture adapter for the Meetings UI
@@ -243,6 +247,8 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
     private let permissions: any PermissionsServicing
     private let settings: any SettingsStore
     private let recordingsRoot: @Sendable () async -> URL
+    private let models: any ModelManaging
+    private let microphoneOff = OSAllocatedUnfairLock(initialState: false)
     private let videoBus = FeatureSupport.Broadcaster<MeetingVideoState>()
     private let video = OSAllocatedUnfairLock(initialState: MeetingVideoState.off)
     private let current = OSAllocatedUnfairLock<MeetingCaptureState>(initialState: .idle)
@@ -252,8 +258,9 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
         controller: MeetingSessionController, policies: MeetingPolicyStore, meetings: any MeetingRepository,
         live: LiveSessionOrchestrator, prompts: (any MeetingPromptPresenting)?, targets: MeetingCaptureTargets,
         permissions: any PermissionsServicing, settings: any SettingsStore,
-        recordingsRoot: @escaping @Sendable () async -> URL
+        recordingsRoot: @escaping @Sendable () async -> URL, models: any ModelManaging
     ) {
+        self.models = models
         self.recordingsRoot = recordingsRoot
         self.settings = settings
         self.permissions = permissions
@@ -285,10 +292,16 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
 
     func start(app: MeetingApp, mode: MeetingCaptureMode, targetBundleID: String?) async throws {
         targets.set(targetBundleID, for: app)
-        let choice = await settings.value(for: SettingsKey.meetingSources(app.rawValue), as: MeetingSourceChoice.self)
-        targets.setAllApps(choice?.computerAudio == .allApps, for: app)
+        var choice =
+            await settings.value(for: SettingsKey.meetingSources(app.rawValue), as: MeetingSourceChoice.self)
+            ?? MeetingSourceChoice()
+        let refused = await unsupportedLanguage(choice.captionLanguage)
+        if refused != nil { choice.captionLanguage = nil }
+        targets.set(choice, for: app)
+        microphoneOff.withLock { $0 = !choice.microphone }
         lastFailure.withLock { $0 = nil }
         clearNotices()
+        if let refused { notice("language", refused) }
         publish(.starting)
         publishVideo(.off)
         let video = mode.recordsAudio ? await policies.policy(for: app).recordVideo : false
@@ -298,6 +311,21 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
             publish(.failed(reason))
             throw AppError.other(reason)
         }
+    }
+
+    /// Why this meeting's language cannot be used: a model pinned in Settings does not cover it.
+    private func unsupportedLanguage(_ mode: LanguageMode?) async -> String? {
+        guard let mode else { return nil }
+        let catalog = await models.catalog()
+        for useCase in [UseCase.live, .file] {
+            guard let pinned = await PreferredModel.explicitID(for: useCase, settings: settings),
+                let descriptor = catalog.first(where: { $0.id == pinned }),
+                !TranscriptionLanguageChoice.model(descriptor, covers: mode)
+            else { continue }
+            let name = TranscriptionLanguageChoice(mode: mode).title
+            return "\(descriptor.displayName), chosen in Settings, does not cover \(name). The Settings language is used."
+        }
+        return nil
     }
 
     func stop() async -> TranscriptID? {
@@ -399,7 +427,12 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
             report(reason)
         case .remoteAudioUnavailable(let reason):
             log.error("remote audio unavailable: \(reason, privacy: .public)")
-            notice("remote", "The meeting's audio could not be captured, so only your microphone is being used.")
+            let alone = microphoneOff.withLock { $0 }
+            let text =
+                alone
+                ? "The meeting's audio could not be captured, and the microphone is off, so no audio is arriving."
+                : "The meeting's audio could not be captured, so only your microphone is being used."
+            notice("remote", text)
         case .liveTranscriptUnavailable(let message):
             notice("captions", message)
         case .remoteAudioSilent:
@@ -479,7 +512,8 @@ struct MeetingFinalization: Sendable {
 
     var handler: JobHandler {
         { context in
-            let (engine, config) = try await prepare()
+            let chosen = context.job.input.flatMap { try? RecordingManifest.read(from: $0) }?.languageMode
+            let (engine, config) = try await prepare(language: chosen)
             let finalizer = MeetingFinalizer(
                 dependencies: FinalizerDependencies(
                     engine: engine, diarizer: diarizer, embeddings: embeddings, matcher: DiarizationVoiceMatcher(),
@@ -547,9 +581,16 @@ struct MeetingFinalization: Sendable {
         }
     }
 
-    private func prepare() async throws -> (any TranscriptionEngine, FinalizationConfig) {
-        let mode = await settings.value(for: SettingsKey.languageMode, as: LanguageMode.self) ?? .default
-        let explicit = await PreferredModel.explicitID(for: .file, settings: settings)
+    private func prepare(language chosen: LanguageMode?) async throws -> (any TranscriptionEngine, FinalizationConfig) {
+        let global = await settings.value(for: SettingsKey.languageMode, as: LanguageMode.self) ?? .default
+        let mode = chosen ?? global
+        var explicit = await PreferredModel.explicitID(for: .file, settings: settings)
+        // A model pinned after the meeting was recorded must not make its transcript fail.
+        if chosen != nil, let pinned = explicit, let descriptor = await models.catalog().first(where: { $0.id == pinned }),
+            !TranscriptionLanguageChoice.model(descriptor, covers: mode)
+        {
+            explicit = nil
+        }
         let request = RoutingRequest(
             languageMode: mode, useCase: .file, tier: hardware.profile.tier, installedModels: await models.installedModels(),
             explicitModel: explicit)

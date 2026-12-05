@@ -39,8 +39,11 @@ public final class MeetingConsentModel {
 public struct RecordingConsentNotice: View {
     private let onAcknowledge: () -> Void
     private let onCancel: (() -> Void)?
+    /// What else the user should know about this particular recording (video).
+    private let detail: String?
 
-    public init(onAcknowledge: @escaping () -> Void, onCancel: (() -> Void)? = nil) {
+    public init(onAcknowledge: @escaping () -> Void, onCancel: (() -> Void)? = nil, detail: String? = nil) {
+        self.detail = detail
         self.onAcknowledge = onAcknowledge
         self.onCancel = onCancel
     }
@@ -49,6 +52,7 @@ public struct RecordingConsentNotice: View {
         VStack(alignment: .leading, spacing: DSSpacing.sm) {
             Text(MeetingConsentModel.headline).font(DSTypography.headline)
             Text(MeetingConsentModel.message).font(DSTypography.body).foregroundStyle(DSColor.secondaryText)
+            if let detail { Text(detail).font(DSTypography.body).foregroundStyle(DSColor.secondaryText) }
             HStack {
                 Spacer()
                 if let onCancel {

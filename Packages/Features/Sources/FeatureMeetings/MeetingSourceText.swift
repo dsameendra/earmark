@@ -1,0 +1,49 @@
+import AppCore
+import FeatureSupport
+
+/// The words for what a meeting capture listens to and records. One place, so the ready card, the running screen and the
+/// tests say the same thing, and never more than what the capture really does.
+public enum MeetingSourceText {
+    private static let browserNames = [
+        "com.google.Chrome": "Google Chrome", "com.apple.Safari": "Safari", "org.mozilla.firefox": "Firefox",
+        "com.microsoft.edgemac": "Microsoft Edge", "com.brave.Browser": "Brave", "company.thebrowser.Browser": "Arc",
+    ]
+
+    /// "Zoom", "Google Chrome", or what Earmark will look for when it does not know the browser yet.
+    public static func meetingAppName(_ app: MeetingApp, targetBundleID: String?) -> String {
+        guard app == .meet || app == .browser else { return app.title }
+        guard let targetBundleID else { return "Meeting browser" }
+        return browserNames[targetBundleID] ?? "Meeting browser"
+    }
+
+    public static func computerAudioName(
+        _ audio: MeetingSourceChoice.ComputerAudio, app: MeetingApp, targetBundleID: String?
+    ) -> String {
+        switch audio {
+        case .meetingApp: meetingAppName(app, targetBundleID: targetBundleID)
+        case .allApps: "All apps"
+        }
+    }
+
+    /// The live transcript still listens to all computer audio, whatever the recording captures.
+    public static func computerAudioNote(
+        _ audio: MeetingSourceChoice.ComputerAudio, app: MeetingApp, targetBundleID: String?
+    ) -> String {
+        switch audio {
+        case .allApps: return "Everything the Mac plays is recorded and transcribed."
+        case .meetingApp:
+            let name = meetingAppName(app, targetBundleID: targetBundleID)
+            var note = "The recording captures \(name). The live transcript hears all computer audio."
+            if app == .meet || app == .browser { note += " A browser means all its tabs." }
+            return note
+        }
+    }
+
+    public static let videoOnNote = "Video of the meeting window is recorded with Transcribe and record, about 700 MB an hour."
+    public static let videoConsentNote = "Video of the meeting window is recorded too."
+
+    public static func captureState(recording: Bool, video: Bool) -> String {
+        guard recording else { return "Transcribing only" }
+        return video ? "Recording audio and video" : "Recording audio"
+    }
+}

@@ -113,6 +113,45 @@ public final class MeetingsModel {
     /// Set once the user pressed Detect meetings and nothing was found (cleared by the next scan that finds something).
     public private(set) var detectFoundNothing = false
     public let consent: MeetingConsentModel
+    // MARK: Sources, names and the running meeting screen
+
+    public private(set) var sources: [MeetingApp: MeetingSourceChoice] = [:]
+    public private(set) var microphones: [AudioDevice] = []
+    /// The Meetings microphone override; empty follows Settings > Audio.
+    public private(set) var microphoneUID = ""
+    /// The device Settings > Audio chose for everything; used while there is no Meetings override.
+    public private(set) var globalMicrophoneUID = ""
+    /// Names typed before a meeting starts, by app.
+    public private(set) var plannedTitles: [MeetingApp: String] = [:]
+    /// The running meeting's name, as the user gave it. Empty means Earmark names it.
+    public private(set) var meetingTitle = ""
+    /// The transcript the running meeting is writing, if it has one.
+    public private(set) var liveDraftID: TranscriptID?
+    public private(set) var isRecordingVideo = false
+    /// The in-app transcript on the meeting screen.
+    public private(set) var showsTranscriptPanel = true
+    /// The floating caption overlay; `nil` where it is unavailable.
+    public private(set) var overlayEnabled: Bool?
+    /// Meetings being processed after they ended, by the transcript their job runs on (0...1).
+    public private(set) var processing: [TranscriptID: Double] = [:]
+    private var isMeetingScreenDismissed = false
+
+    /// The running meeting screen stands in for the Meetings home until the user goes back.
+    public var showsMeetingScreen: Bool {
+        guard !isMeetingScreenDismissed else { return false }
+        return isCapturing || (captureState == .stopping && liveDraftID != nil)
+    }
+
+    /// The browser chosen for the running capture, for the source labels.
+    public private(set) var captureTargetBundleID: String?
+
+    /// What the running meeting screen needs to open its notes page.
+    @ObservationIgnored let services: AppServices
+    @ObservationIgnored private let extras: (any LiveSessionExtras)?
+    @ObservationIgnored private let jobs: any JobQueue
+    @ObservationIgnored private var pendingSave: Task<Void, Never>?
+    @ObservationIgnored private var pendingRename: Task<Void, Never>?
+
     /// Asks the shell to bring the Meetings section forward (set by the shell).
     @ObservationIgnored public var navigate: (@MainActor () -> Void)?
 
@@ -171,6 +210,9 @@ public final class MeetingsModel {
         live = services.live
         audioDevices = services.audioDevices
         settings = services.settings
+        self.services = services
+        extras = services.liveExtras
+        jobs = services.jobQueue
         consent = MeetingConsentModel(store: services.settings)
         permissionGate = PermissionGateModel(kinds: [.microphone, .systemAudioRecording], service: services.permissions)
         self.clock = clock
@@ -259,6 +301,10 @@ public final class MeetingsModel {
             group.addTask { await self.watchLines() }
             group.addTask { await self.watchLive() }
             group.addTask { await self.watchScans() }
+            group.addTask { await self.watchJobs() }
+            group.addTask { await self.watchTranscriptPanel() }
+            group.addTask { await self.watchOverlay() }
+            group.addTask { await self.watchChoices() }
         }
     }
 
@@ -271,7 +317,7 @@ public final class MeetingsModel {
                 var transcript: Transcript?
                 if let id = meeting.transcriptID { transcript = try? await transcripts.transcript(id) }
                 var row = MeetingRowInfo(
-                    meeting: meeting, title: transcript?.title ?? meeting.app.occurrenceName,
+                    meeting: meeting, title: transcript?.title ?? meeting.title ?? meeting.app.occurrenceName,
                     speakerCount: transcript.map { $0.speakers.count })
                 row.isInProgress = meeting.id == activeID
                 built.append(row)
@@ -283,12 +329,195 @@ public final class MeetingsModel {
         }
         isLoading = false
         await loadPolicies()
+        await loadSources()
         if !consent.isLoaded { await consent.load() }
     }
 
     public func loadPolicies() async {
         for app in MeetingApp.allCases {
             policies[app] = await settings.value(for: SettingsKey.meetingPolicy(app.rawValue), as: MeetingPolicy.self) ?? MeetingPolicy(app: app)
+        }
+    }
+
+    // MARK: Sources
+
+    public func sourceChoice(for app: MeetingApp) -> MeetingSourceChoice { sources[app] ?? MeetingSourceChoice() }
+
+    public func loadSources() async {
+        await pendingSave?.value
+        for app in MeetingApp.allCases + [.browser] {
+            sources[app] = await settings.value(for: SettingsKey.meetingSources(app.rawValue), as: MeetingSourceChoice.self)
+        }
+        policies[.browser] = await loadPolicy(.browser)
+        microphones = await audioDevices.devices().filter(\.isInput)
+        microphoneUID = await settings.value(for: SettingsKey.meetingsInputDeviceUID, as: String.self) ?? ""
+        globalMicrophoneUID = await settings.value(for: SettingsKey.inputDeviceUID, as: String.self) ?? ""
+        showsTranscriptPanel = await settings.value(for: SettingsKey.meetingShowsTranscript, as: Bool.self) ?? true
+        if let extras { overlayEnabled = await extras.isOverlayEnabled() }
+    }
+
+    /// The microphone capture will use: the Meetings override, else the one in Settings > Audio, else the system default.
+    public var microphoneName: String {
+        deviceName(MicrophonePreference.resolve(override: microphoneUID, global: globalMicrophoneUID))
+    }
+
+    /// The choice that follows Settings > Audio, saying what that is now.
+    public var globalMicrophoneTitle: String {
+        "Use global setting (\(deviceName(MicrophonePreference.resolve(override: nil, global: globalMicrophoneUID))))"
+    }
+
+    private func deviceName(_ uid: String?) -> String {
+        guard let uid else { return "System Default" }
+        return microphones.first { $0.id == uid }?.name ?? "System Default (chosen device disconnected)"
+    }
+
+    /// Settings, the menu bar and a plugged-in device change the same values this screen shows.
+    private func watchChoices() async {
+        var keys = [SettingsKey.meetingsInputDeviceUID, SettingsKey.inputDeviceUID]
+        for app in MeetingApp.allCases + [.browser] {
+            keys.append(SettingsKey.meetingPolicy(app.rawValue))
+            keys.append(SettingsKey.meetingSources(app.rawValue))
+        }
+        let streams = keys.map { settings.changes(for: $0) }
+        let devices = audioDevices.changes()
+        await withTaskGroup(of: Void.self) { group in
+            for stream in streams {
+                group.addTask { for await _ in stream { await self.reloadChoices() } }
+            }
+            group.addTask { for await _ in devices { await self.reloadChoices() } }
+        }
+    }
+
+    private func reloadChoices() async {
+        await pendingSave?.value
+        await loadPolicies()
+        await loadSources()
+    }
+
+    public func chooseMicrophone(_ uid: String) {
+        microphoneUID = uid
+        save { settings in await settings.set(uid, for: SettingsKey.meetingsInputDeviceUID) }
+    }
+
+    public func chooseComputerAudio(_ audio: MeetingSourceChoice.ComputerAudio, for app: MeetingApp) {
+        let choice = MeetingSourceChoice(computerAudio: audio)
+        sources[app] = choice
+        save { settings in await settings.set(choice, for: SettingsKey.meetingSources(app.rawValue)) }
+    }
+
+    /// Window video is the app policy's own switch (the one in Settings > Meetings).
+    public func chooseVideo(_ records: Bool, for app: MeetingApp) {
+        var shown = policy(for: app)
+        shown.recordVideo = records
+        policies[app] = shown
+        save { settings in
+            let key = SettingsKey.meetingPolicy(app.rawValue)
+            var stored = await settings.value(for: key, as: MeetingPolicy.self) ?? MeetingPolicy(app: app)
+            stored.recordVideo = records
+            await settings.set(stored, for: key)
+        }
+    }
+
+    /// Saves in the order chosen, and a capture started next waits for it.
+    private func save(_ work: @escaping @Sendable (any SettingsStore) async -> Void) {
+        let previous = pendingSave
+        let settings = settings
+        pendingSave = Task {
+            await previous?.value
+            await work(settings)
+        }
+    }
+
+    // MARK: Names
+
+    public func plannedTitle(for app: MeetingApp) -> String { plannedTitles[app] ?? "" }
+
+    public func planTitle(_ title: String, for app: MeetingApp) { plannedTitles[app] = title }
+
+    /// Renames the running meeting. Called on Return and when the field loses focus.
+    public func rename(_ title: String) {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isCapturing, name != meetingTitle, let capture else { return }
+        meetingTitle = name
+        let previous = pendingRename
+        pendingRename = Task {
+            await previous?.value
+            await capture.setTitle(name.isEmpty ? nil : name)
+        }
+    }
+
+    // MARK: Running meeting screen
+
+    public func showMeetingScreen() { isMeetingScreenDismissed = false }
+
+    public func leaveMeetingScreen() { isMeetingScreenDismissed = true }
+
+    public func setShowsTranscriptPanel(_ shows: Bool) {
+        showsTranscriptPanel = shows
+        save { settings in await settings.set(shows, for: SettingsKey.meetingShowsTranscript) }
+    }
+
+    /// The floating overlay is independent of the in-app transcript. It never stops transcription or recording.
+    public func setOverlay(_ enabled: Bool) async {
+        guard let extras else { return }
+        overlayEnabled = enabled
+        await extras.setOverlayEnabled(enabled)
+    }
+
+    public func bookmark() async {
+        guard isCapturing else { return }
+        await capture?.bookmarkMoment()
+    }
+
+    /// The menu bar writes the same switch.
+    private func watchTranscriptPanel() async {
+        for await _ in settings.changes(for: SettingsKey.meetingShowsTranscript) {
+            showsTranscriptPanel = await settings.value(for: SettingsKey.meetingShowsTranscript, as: Bool.self) ?? true
+        }
+    }
+
+    private func watchOverlay() async {
+        guard let extras else { return }
+        for await _ in settings.changes(for: SettingsKey.liveOverlayEnabled) { overlayEnabled = await extras.isOverlayEnabled() }
+    }
+
+    private func refreshRunningMeeting() async {
+        guard let capture else { return }
+        liveDraftID = await liveTranscriptID()
+        isRecordingVideo = await capture.recordsVideo()
+        if let extras { overlayEnabled = await extras.isOverlayEnabled() }
+    }
+
+    // MARK: Processing
+
+    public func processingProgress(for row: MeetingRowInfo) -> Double? {
+        row.meeting.transcriptID.flatMap { processing[$0] }
+    }
+
+    private func watchJobs() async {
+        let events = jobs.events()
+        for job in await jobs.jobs() { track(job) }
+        for await event in events {
+            guard case .updated(let job) = event, job.kind == .finalizeMeeting else { continue }
+            let wasProcessing = job.input.map { processingInputs[$0] != nil } ?? false
+            track(job)
+            // Finished: the meeting now points at its final transcript.
+            if wasProcessing, let input = job.input, processingInputs[input] == nil { await load() }
+        }
+    }
+
+    /// The draft each running job started on: the job's own transcript becomes the final one when it ends.
+    @ObservationIgnored private var processingInputs: [URL: TranscriptID] = [:]
+
+    private func track(_ job: Job) {
+        guard job.kind == .finalizeMeeting, let input = job.input else { return }
+        let ongoing = job.state == .pending || job.state == .running || job.state == .paused
+        if ongoing {
+            guard let id = processingInputs[input] ?? job.transcriptID else { return }
+            processingInputs[input] = id
+            processing[id] = job.progress
+        } else if let id = processingInputs.removeValue(forKey: input) {
+            processing[id] = nil
         }
     }
 
@@ -347,6 +576,7 @@ public final class MeetingsModel {
             let wasCapturing = isCapturing
             if case .capturing = next { showsLiveTranscript = await capture.ownsLiveSession() }
             apply(captureState: next)
+            if case .capturing = next { await refreshRunningMeeting() }
             if wasCapturing != isCapturing { await load() }
             if case .capturing = next, headphoneHint == nil {
                 headphoneHint = await HeadphoneHint.take(devices: audioDevices, settings: settings)
@@ -356,7 +586,10 @@ public final class MeetingsModel {
 
     private func watchNotices() async {
         guard let capture else { return }
-        for await current in capture.notices() { captureNotices = current }
+        for await current in capture.notices() {
+            captureNotices = current
+            if isCapturing { isRecordingVideo = await capture.recordsVideo() }
+        }
     }
 
     private func watchLines() async {
@@ -378,6 +611,9 @@ public final class MeetingsModel {
     }
 
     private func apply(captureState next: MeetingCaptureState) {
+        // A new capture opens its screen again, however the last one was left.
+        if case .starting = next { isMeetingScreenDismissed = false }
+        if case .capturing = next, !isCapturing, captureState != .starting { isMeetingScreenDismissed = false }
         captureState = next
         if next != .starting { startingApp = nil }
         if case .capturing(let app, _, _) = next {
@@ -393,6 +629,10 @@ public final class MeetingsModel {
             usesLiveFallback = false
             captureNotices = []
             headphoneHint = nil
+            meetingTitle = ""
+            captureTargetBundleID = nil
+            liveDraftID = nil
+            isRecordingVideo = false
         }
         switch next {
         case .idle, .failed:
@@ -474,6 +714,7 @@ public final class MeetingsModel {
         case .ended(let app, let date):
             if dismissedByUser.remove(app) != nil { quietUntil[app] = date.addingTimeInterval(Self.reDetectionQuietPeriod) }
             detections[app] = nil
+            if !captureState.isActive, pendingRecording?.app != app { plannedTitles[app] = nil }
             if pendingRecording?.app == app { pendingRecording = nil }
             await prompter?.withdraw(app: app)
             switch captureState {
@@ -534,7 +775,10 @@ public final class MeetingsModel {
         switch current.phase {
         case .capturing:
             guard let capture else { return }
-            if await capture.attachLiveTranscript() { showsLiveTranscript = await capture.ownsLiveSession() }
+            if await capture.attachLiveTranscript() {
+                showsLiveTranscript = await capture.ownsLiveSession()
+                await refreshRunningMeeting()
+            }
         case .failed:
             _ = await live.stop()
             captionsRunning = false
@@ -579,6 +823,7 @@ public final class MeetingsModel {
         captureState = .stopping
         let id: TranscriptID?
         if let capture {
+            await pendingRename?.value
             id = await capture.stop()
         } else {
             id = await live.stop()
@@ -608,18 +853,22 @@ public final class MeetingsModel {
     }
 
     public func setBehavior(_ behavior: MeetingBehavior, for app: MeetingApp) async {
-        var policy = await loadPolicy(app)
-        policy.behavior = behavior
-        policies[app] = policy
-        await settings.set(policy, for: SettingsKey.meetingPolicy(app.rawValue))
+        select(behavior, for: app)
+        await pendingSave?.value
+        policies[app] = await loadPolicy(app)
     }
 
-    /// The Detection menu's selection: shown at once, then saved.
+    /// The Detection choice: shown at once, then saved in order with the other choices, keeping the policy's other fields.
     public func select(_ behavior: MeetingBehavior, for app: MeetingApp) {
         var shown = policy(for: app)
         shown.behavior = behavior
         policies[app] = shown
-        Task { await setBehavior(behavior, for: app) }
+        save { settings in
+            let key = SettingsKey.meetingPolicy(app.rawValue)
+            var stored = await settings.value(for: key, as: MeetingPolicy.self) ?? MeetingPolicy(app: app)
+            stored.behavior = behavior
+            await settings.set(stored, for: key)
+        }
     }
 
     /// MTG-AC-17: flips between auto-record and ask-first for the app.
@@ -644,8 +893,14 @@ public final class MeetingsModel {
         apply(captureState: .starting)
         startingApp = app
         if let capture {
+            await pendingSave?.value
+            let planned = plannedTitle(for: app).trimmingCharacters(in: .whitespacesAndNewlines)
+            await capture.setTitle(planned.isEmpty ? nil : planned)
+            meetingTitle = planned
+            captureTargetBundleID = targetBundleID
             do {
                 try await capture.start(app: app, mode: mode, targetBundleID: targetBundleID)
+                plannedTitles[app] = nil
             } catch {
                 actionError = Self.startFailure(error)
                 apply(captureState: .failed(actionError ?? "Capture failed"))

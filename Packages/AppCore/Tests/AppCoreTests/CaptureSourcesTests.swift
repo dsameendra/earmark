@@ -77,3 +77,20 @@ struct CaptureSourcesTests {
         #expect(await listing.apps() == [app])
     }
 }
+
+/// SCR-023.
+@Suite("Meeting title")
+struct MeetingTitleCodingTests {
+    @Test func meetingsStoredWithoutATitleStillDecode() throws {
+        let meeting = Meeting(app: .zoom, startedAt: Date(timeIntervalSinceReferenceDate: 0))
+        let old = try JSONEncoder().encode(meeting)
+        #expect(String(decoding: old, as: UTF8.self).contains("title") == false)
+        #expect(try JSONDecoder().decode(Meeting.self, from: old).title == nil)
+    }
+
+    @Test func titleRoundTrips() throws {
+        let meeting = Meeting(app: .zoom, startedAt: Date(timeIntervalSinceReferenceDate: 0), title: "Release planning")
+        let data = try JSONEncoder().encode(meeting)
+        #expect(try JSONDecoder().decode(Meeting.self, from: data).title == "Release planning")
+    }
+}

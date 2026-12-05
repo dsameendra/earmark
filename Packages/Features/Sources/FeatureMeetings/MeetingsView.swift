@@ -15,7 +15,7 @@ enum MeetingsSymbol {
     static let emptyState = DSSymbol.meetings
 }
 
-/// Meetings: inline detection banner, current-meeting card with live transcript, and the stored meetings list.
+/// Meetings: the home (ready card, detection choices, past meetings) and, while a meeting is captured, its own screen.
 public struct MeetingsView: View {
     private let model: MeetingsModel
     private let onOpenTranscript: (TranscriptID) -> Void
@@ -26,81 +26,18 @@ public struct MeetingsView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            PermissionGateBanner(model: model.permissionGate, feature: "Meeting capture", identifier: "meetings.permissions")
-                .padding(.bottom, model.permissionGate.isBlocked ? DSSpacing.md : 0)
-            VStack(spacing: 0) { inline }
-                .dsAnimation(.settle, value: model.bannerDetections.map(\.id))
-                .dsAnimation(.glide, value: model.pendingRecording != nil)
-                .dsAnimation(.glide, value: model.currentMeeting != nil)
-            content
+        Group {
+            if model.showsMeetingScreen {
+                LiveMeetingView(model: model, onOpenTranscript: onOpenTranscript)
+            } else {
+                MeetingsHomeView(model: model, onOpenTranscript: onOpenTranscript)
+            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(DSSpacing.lg)
-        .dsSolidSurface(.sheet, radius: DSRadius.panel)
-        .dsPanelInset()
+        .dsAnimation(.glide, value: model.showsMeetingScreen)
         .background(DSColor.paper)
         .navigationTitle("Meetings")
         .toolbar { policyToolbar }
         .task { await model.load() }
-    }
-
-    // MARK: Inline surfaces (solid, never glass)
-
-    @ViewBuilder private var inline: some View {
-        let banners = model.bannerDetections
-        let current = model.currentMeeting
-        let hasInline =
-            !banners.isEmpty || current != nil || model.pendingRecording != nil || model.consentReminder != nil || model.actionError != nil
-        if hasInline {
-            VStack(spacing: DSSpacing.md) {
-                ForEach(banners) { DetectionBanner(model: model, detection: $0).dsTransition() }
-                if let pending = model.pendingRecording {
-                    RecordingConsentNotice(
-                        onAcknowledge: { Task { await model.confirmConsent() } }, onCancel: { model.cancelConsent() }
-                    )
-                    .accessibilityHint("Acknowledge to start recording \(pending.app.title)")
-                }
-                if model.consentReminder != nil {
-                    ConsentReminder { model.dismissConsentReminder() }
-                }
-                if let current { CurrentMeetingCard(model: model, current: current, onOpenTranscript: onOpenTranscript) }
-                if let message = model.actionError { ErrorBanner(message: message) { model.dismissError() } }
-            }
-            .padding(DSSpacing.lg)
-        }
-    }
-
-    // MARK: List
-
-    @ViewBuilder private var content: some View {
-        VStack(spacing: 0) {
-            AvailableNowSection(model: model)
-            storedContent
-        }
-    }
-
-    @ViewBuilder private var storedContent: some View {
-        if model.isLoading {
-            VStack(alignment: .leading, spacing: DSSpacing.md) {
-                ForEach(0..<4, id: \.self) { _ in Skeleton(height: 26) }
-                Spacer()
-            }
-            .padding(DSSpacing.xl)
-        } else if let message = model.errorMessage {
-            ErrorState(message: message) { Task { await model.load() } }
-        } else if model.rows.isEmpty {
-            EmptyState(
-                systemImage: MeetingsSymbol.emptyState.systemImageName, title: "No meetings yet",
-                message: "Zoom, Microsoft Teams, Google Meet and Discord meetings that Earmark transcribes or records appear here. You choose what happens.")
-        } else {
-            List(model.rows) { row in
-                MeetingRow(row: row) { if let id = row.meeting.transcriptID { onOpenTranscript(id) } }
-            }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .accessibilityIdentifier("meetings.list")
-        }
     }
 
     @ToolbarContentBuilder private var policyToolbar: some ToolbarContent {
@@ -163,38 +100,7 @@ struct MeetingPolicyMenu: View {
     }
 }
 
-// MARK: - Banner
-
-struct DetectionBanner: View {
-    let model: MeetingsModel
-    let detection: DetectedMeeting
-
-    var body: some View {
-        let app = detection.app
-        HStack(spacing: DSSpacing.md) {
-            DSIcon(app.symbol)
-            VStack(alignment: .leading, spacing: DSSpacing.xxs) {
-                Text("\(app.occurrenceName) detected").font(DSTypography.headline)
-                Text("Started \(detection.startedAt, style: .relative) ago · nothing is recorded until you choose")
-                    .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
-            }
-            Spacer()
-            Button("Dismiss") { Task { await model.dismissDetection(app) } }
-                .accessibilityIdentifier("meetings.banner.\(app.rawValue).dismiss")
-            Button("Transcribe") { Task { await model.startCapture(app, mode: .transcribeOnly) } }
-                .accessibilityIdentifier("meetings.banner.\(app.rawValue).transcribe")
-            Button("Transcribe and record") { Task { await model.startCapture(app, mode: .transcribeAndRecord) } }
-                .dsProminentButton().tint(DSColor.recording)
-                .accessibilityIdentifier("meetings.banner.\(app.rawValue).record")
-        }
-        .padding(DSSpacing.md)
-        .background(DSColor.contentBackground, in: RoundedRectangle(cornerRadius: DSRadius.medium))
-        .overlay(RoundedRectangle(cornerRadius: DSRadius.medium).stroke(DSColor.hairline))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(app.occurrenceName) detected")
-        .accessibilityIdentifier("meetings.banner.\(app.rawValue)")
-    }
-}
+// MARK: - Notices
 
 struct ConsentReminder: View {
     let onDismiss: () -> Void
@@ -232,120 +138,7 @@ struct ErrorBanner: View {
     }
 }
 
-// MARK: - Current meeting
-
-struct CurrentMeetingCard: View {
-    let model: MeetingsModel
-    let current: CurrentMeeting
-    let onOpenTranscript: (TranscriptID) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: DSSpacing.md) {
-            header
-            if let ending = model.ending { endingNotice(ending) }
-            if let hint = model.headphoneHint {
-                Text(hint).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
-                    .accessibilityIdentifier("meetings.current.headphoneHint")
-            }
-            ForEach(model.captureNotices, id: \.self) { notice in
-                CaptureNoticeRow(notice: notice)
-            }
-            if offersCaptionTakeover {
-                Button("Stop captions and transcribe this meeting") { Task { await model.stopCaptionsAndTranscribe() } }
-                    .accessibilityIdentifier("meetings.current.takeOverCaptions")
-            }
-            if case .capturing = current.phase, model.showsLiveTranscript { LiveTranscriptView(lines: model.lines) }
-            if let id = model.finishedTranscriptID, current.phase == .detected {
-                Button("Open last transcript", symbol: MeetingsSymbol.openTranscript) { onOpenTranscript(id) }
-                    .accessibilityIdentifier("meetings.current.openTranscript")
-            }
-        }
-        .padding(DSSpacing.md)
-        .background(DSColor.contentBackground, in: RoundedRectangle(cornerRadius: DSRadius.medium))
-        .overlay(RoundedRectangle(cornerRadius: DSRadius.medium).stroke(DSColor.hairline))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Current meeting")
-        .accessibilityIdentifier("meetings.current")
-    }
-
-    /// The user's own captions hold the live session, so this meeting has no live transcript.
-    private var offersCaptionTakeover: Bool {
-        guard model.captionsRunning else { return false }
-        switch current.phase {
-        case .capturing: return !model.showsLiveTranscript
-        case .failed: return true
-        case .detected, .starting, .stopping: return false
-        }
-    }
-
-    private func endingNotice(_ ending: MeetingsModel.EndingCountdown) -> some View {
-        HStack(spacing: DSSpacing.md) {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                let left = max(0, Int(ending.deadline.timeIntervalSince(context.date).rounded()))
-                Text("Meeting ended, stopping in \(left) s").font(DSTypography.body).monospacedDigit()
-            }
-            Spacer()
-            Button("Keep recording") { model.keepRecordingAfterEnd() }
-                .accessibilityIdentifier("meetings.current.keepRecording")
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("meetings.current.ending")
-    }
-
-    private var header: some View {
-        HStack(spacing: DSSpacing.md) {
-            DSIcon(current.app.symbol)
-            VStack(alignment: .leading, spacing: DSSpacing.xxs) {
-                Text(current.app.occurrenceName).font(DSTypography.headline)
-                status
-            }
-            Spacer()
-            controls
-        }
-    }
-
-    @ViewBuilder private var status: some View {
-        switch current.phase {
-        case .detected: Text("Detected, not capturing").font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
-        case .starting: Text("Starting…").font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
-        case .stopping: Text("Finishing…").font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
-        case .failed(let message): Text(message).font(DSTypography.caption).foregroundStyle(DSColor.danger)
-        case .capturing(let mode, let since):
-            HStack(spacing: DSSpacing.sm) {
-                if mode.recordsAudio { RecordingIndicator(label: "Recording") } else { Text("Transcribing").font(DSTypography.badge) }
-                TimelineView(.periodic(from: since, by: 1)) { context in
-                    Text(Duration.seconds(max(0, context.date.timeIntervalSince(since))), format: .time(pattern: .hourMinuteSecond))
-                        .font(DSTypography.timestamp).foregroundStyle(DSColor.secondaryText)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder private var controls: some View {
-        switch current.phase {
-        case .detected:
-            Button("Transcribe") { Task { await model.startCapture(current.app, mode: .transcribeOnly) } }
-                .accessibilityIdentifier("meetings.current.transcribe")
-            Button("Record") { Task { await model.startCapture(current.app, mode: .transcribeAndRecord) } }
-                .dsProminentButton().tint(DSColor.recording)
-                .accessibilityIdentifier("meetings.current.record")
-        case .capturing:
-            if model.showsLiveTranscript {
-                Button("Notes and chat", systemImage: "note.text") {  // stock-chrome: workspace glyph
-                    Task { if let id = await model.liveTranscriptID() { onOpenTranscript(id) } }
-                }
-                .help("Write notes, add slides or ask about what was said so far, while the meeting runs")
-                .accessibilityIdentifier("meetings.current.workspace")
-            }
-            Button("Stop", systemImage: MeetingsSymbol.stop) { Task { await model.stopCapture() } }
-                .accessibilityIdentifier("meetings.current.stop")
-        case .failed:
-            Button("Dismiss") { model.dismissError() }.accessibilityIdentifier("meetings.current.dismissFailure")
-        case .starting, .stopping:
-            ProgressView().controlSize(.small)
-        }
-    }
-}
+// MARK: - Capture notices
 
 struct CaptureNoticeRow: View {
     let notice: String
@@ -383,7 +176,7 @@ struct LiveTranscriptView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(minHeight: 80, maxHeight: 220)
+            .frame(minHeight: 80, maxHeight: .infinity)
             .onChange(of: lines.last?.id) { if let id = lines.last?.id { proxy.scrollTo(id, anchor: .bottom) } }
         }
         .accessibilityIdentifier("meetings.liveTranscript")
@@ -409,57 +202,6 @@ struct LiveLineRow: View {
     }
 }
 
-// MARK: - Row
-
-struct MeetingRow: View {
-    let row: MeetingRowInfo
-    let onOpen: () -> Void
-    private var canOpen: Bool { row.meeting.transcriptID != nil }
-
-    var body: some View {
-        if canOpen {
-            Button(action: onOpen) { content }
-                .buttonStyle(.dsHover(shape: .rounded(DSRadius.small)))
-                .help("Open transcript")
-                .accessibilityIdentifier("meetings.row.\(row.id).open")
-                .listRowSeparator(.hidden)
-                .listRowBackground(DSColor.contentBackground)
-        } else {
-            content
-                .listRowSeparator(.hidden)
-                .listRowBackground(DSColor.contentBackground)
-                .accessibilityIdentifier("meetings.row.\(row.id)")
-        }
-    }
-
-    private var content: some View {
-        HStack(spacing: DSSpacing.md) {
-            DSIcon(row.isRecorded ? MeetingsSymbol.recorded : nil, orStock: MeetingsSymbol.transcriptOnly).dsSymbolStyle(.monochrome)
-                .foregroundStyle(row.isRecorded ? DSColor.recording : DSColor.secondaryText)
-            VStack(alignment: .leading, spacing: DSSpacing.xxs) {
-                Text(row.title).font(DSTypography.body.weight(.medium)).lineLimit(1)
-                HStack(spacing: DSSpacing.xs) {
-                    Text(row.meeting.startedAt, format: .dateTime.weekday().month().day().hour().minute())
-                    if let count = row.speakerCount, count > 0 { Text("· \(count) speakers") }
-                    Text("· \(row.capturesDescription)")
-                }
-                .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
-            }
-            Spacer()
-            if let duration = row.duration, duration > 0 {
-                Text(Duration.seconds(duration), format: .time(pattern: .hourMinuteSecond))
-                    .font(DSTypography.timestamp).foregroundStyle(DSColor.secondaryText)
-            }
-            StatusPill(LocalizedStringKey(row.meeting.app.badgeTitle))
-            if canOpen {
-                DSIcon(MeetingsSymbol.openTranscript).foregroundStyle(DSColor.tertiaryText).accessibilityHidden(true)
-            }
-        }
-        .padding(.vertical, DSSpacing.md)
-        .contentShape(Rectangle())
-    }
-}
-
 #Preview("Meetings - empty") { MeetingsView(model: MeetingsModel(services: .preview())).frame(width: 760, height: 460) }
 
 #Preview("Meetings - list") {
@@ -467,43 +209,7 @@ struct MeetingRow: View {
         width: 760, height: 460)
 }
 
-
-// MARK: - Available now
-
-/// Live calls Earmark can see right now, each with its own Transcribe actions. Stays empty (no section) until there is
-/// something to show or the user pressed Detect meetings.
-struct AvailableNowSection: View {
-    let model: MeetingsModel
-
-    var body: some View {
-        let items = model.availableNow
-        if !items.isEmpty || (model.detectFoundNothing && model.available.isEmpty) {
-            VStack(alignment: .leading, spacing: DSSpacing.sm) {
-                HStack {
-                    Text("Available now").font(DSTypography.headline).accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    if model.detectFoundNothing {
-                        Button("Dismiss") { model.dismissDetectResult() }.accessibilityIdentifier("meetings.available.dismiss")
-                    }
-                }
-                if items.isEmpty {
-                    NothingFound(model: model)
-                } else {
-                    ForEach(items) { item in AvailableRow(model: model, item: item) }
-                    if items.contains(where: { $0.app == .meet || $0.app == .browser }) {
-                        Text("A browser call captures all audio from that browser, including other tabs. Your microphone is recorded separately.")
-                            .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
-                            .accessibilityIdentifier("meetings.available.browserNote")
-                    }
-                    if model.needsAccessibilityForMeet { AccessibilityHint() }
-                }
-            }
-            .padding(DSSpacing.lg)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("meetings.available")
-        }
-    }
-}
+// MARK: - Other live calls
 
 struct AvailableRow: View {
     let model: MeetingsModel

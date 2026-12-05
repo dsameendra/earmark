@@ -409,7 +409,7 @@ Status on `feature/1.2.4`, 2026-12-05. "Done" means code and unit tests; nothing
 | Lane times jump forward by what a restart lost; live engines and the diarizer follow the jump (not tried on hardware; a stall with no restart is still compressed, which needs spike E11) | B-09, B-19, B-20 |
 | Two live lanes, the recorder and a meeting's captions count from one host time; a slow computer-audio start keeps the microphone; a recorded meeting's draft starts when the recording does (not tried on hardware) | B-15, B-18 |
 
-Not done in Stage 1: items waiting for hardware (B-06, B-07, B-10, B-11, the rest of B-05, B-53 with spike S7, the B-43 screenshot); B-76 (theoretical, needs a transactional save). B-82 belongs to Stage 5. SCR-022 is applied only as marked in its file; SCR-023 is not applied.
+Not done in Stage 1: items waiting for hardware (B-06, B-07, B-10, B-11, the rest of B-05, B-53 with spike S7, the B-43 screenshot); B-76 (theoretical, needs a transactional save). B-82 belongs to Stage 5. SCR-022 is applied only as marked in its file; SCR-023 was applied in Stage 3.
 
 Package unit tests for AppCore, AudioCapture, Transcription, Diarization, QwenASR, LiveCaptions, Meetings, Dictation and Features pass locally (Xcode 27), and the app builds. Exception: the Features suites `SeekLatencyTests` and `EditorRenderTests` are skipped while the screen is locked; rerun them at the Mac. Not yet compiled with Xcode 26: that needs the branch pushed.
 
@@ -433,6 +433,37 @@ On `feature/1.2.4-audio`, 2026-12-05. **Gate G0 has not run**, so Stage 2 is not
 Register items: B-02, B-03 and B-21 have code and unit tests; B-02 and B-03 are not proven on audio. B-01, B-16, B-22, B-23, B-24, B-25, B-26 and B-28 are open.
 
 Package tests for AppCore, AudioCapture, LiveCaptions, Meetings, Persistence and Features pass locally and the app builds (Xcode 27; `SeekLatencyTests` and `EditorRenderTests` skipped). Not compiled with Xcode 26; no UI test run.
+
+### Stage 3: Meetings redesign
+
+On `feature/1.2.4-meetings`, 2026-12-05. Entry: the owner chose M3 and popover A. Nothing here has been seen in the running app, used on a real meeting or checked with VoiceOver.
+
+**M3 adaptation of the states** (the empty, detected, banner and dark boards were drawn on the M1 layout; no new HTML was drawn):
+
+| State | In M3 |
+|---|---|
+| Detected, banner, listed call | The hero card is the most urgent call: a capture, then a banner, then a detected call, then a listed call. Other calls are rows under it |
+| Empty | Hero says "No meeting running"; "No meetings yet" where the grid would be |
+| Starting, stopping, failed | In the hero card |
+| Capturing | The meeting's own screen replaces the home. Back returns to the home, where the hero offers "Back to meeting", "Transcript view" and Stop |
+| Consent, errors | Above the hero (and on the meeting screen) |
+| Permission, loading, error | Banner above the page; skeletons and error where the grid is |
+| Processing | A progress bar on the meeting's card |
+| Narrow window | Detection choices move under the hero, in two columns |
+| Dark | Tokens only; no separate layout |
+
+| Task | State |
+|---|---|
+| 3.1 Home | Done: hero, per-app detection choices, other calls, grid. Cards show a symbol for what was kept, not a video thumbnail or waveform |
+| 3.2 Running meeting and ready card | Partly. Microphone (device only), Computer audio (meeting app or All apps, popover) and Video (Off or Meeting window, the same switch as Settings) chosen before the start and remembered per app; notes in the centre, Transcript inspector, bookmark, countdown, notices, Stop. **Not done:** changing sources while running (G0, Stage 4), turning microphone or computer audio off, caption language on the ready card, size estimate against free space, level meters, "Records: …" with Change on candidates |
+| 3.3 Captions | In-app transcript and floating overlay shown or hidden independently, on the meeting screen and menu bar. **Not done:** Pause transcription |
+| 3.4 Naming and routing | SCR-023 applied; name on the ready card and the meeting screen; transcript view has Back to meeting and Stop. **Not done:** naming a Live captions session on the Live screen |
+| 3.5 Test support | `-EarmarkTestMeetingState` and `-EarmarkTestMeetings`; three UI tests written and compiled, **not run** |
+| 3.6 Verify and release | AppCore, Meetings, LiveCaptions, Persistence and Features tests pass (`SeekLatencyTests` and `EditorRenderTests` skipped); the app and UI test bundle build (Xcode 27). Title is tested across checkpoint, transcribe-only stop, finalization, re-run and recovery. Gate G3 is open |
+
+Until the fan-out is wired (N7) the computer audio choice changes the recording only: the live transcript still hears all computer audio, and the interface says so. B-56 has code: the Video control is on the page, including for browser calls.
+
+Layouts were checked with offscreen renders of the views (home wide, narrow, dark and empty; meeting screen; return bar), not window screenshots. Not seen: the popover, menus, the toolbar, hover and focus, the transcript view with the return bar, the menu bar switches, Reduce Motion, Reduce Transparency and Increase Contrast. Not compiled with Xcode 26.
 
 ## Appendix: bug register
 

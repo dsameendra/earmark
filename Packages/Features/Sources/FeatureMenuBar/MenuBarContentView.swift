@@ -209,7 +209,28 @@ public struct MenuBarContentView: View {
                 }
             }
             .buttonStyle(.bordered).labelStyle(.titleAndIcon).controlSize(.regular)
+            if model.isMeetingActive { meetingCaptions }
         }
+    }
+
+    /// Showing or hiding captions never stops the transcript or the recording.
+    private var meetingCaptions: some View {
+        VStack(alignment: .leading, spacing: DSSpacing.xs) {
+            Toggle(
+                "Floating overlay",
+                isOn: Binding(get: { model.meetingOverlayEnabled ?? false }, set: { value in Task { await model.setMeetingOverlay(value) } })
+            )
+            .disabled(model.meetingOverlayEnabled == nil)
+            .accessibilityIdentifier("menuBar.meeting.overlay")
+            Toggle(
+                "Transcript on the meeting screen",
+                isOn: Binding(
+                    get: { model.showsMeetingTranscript }, set: { value in Task { await model.setShowsMeetingTranscript(value) } })
+            )
+            .accessibilityIdentifier("menuBar.meeting.transcript")
+        }
+        .toggleStyle(.switch).controlSize(.small)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var inputOptions: some View {

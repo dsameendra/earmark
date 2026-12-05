@@ -42,6 +42,85 @@ final class EarmarkUITests: XCTestCase {
         add(attachment)
     }
 
+    /// The ready card: source controls, a name, and each app's detection choice on the page.
+    func testReadyCardOffersSourcesAndDetectionChoices() {
+        let app = launch(appearance: "light", arguments: ["-EarmarkTestMeetingState", "detected", "-EarmarkTestMeetings", "YES"])
+        defer { app.terminate() }
+        app.typeKey("3", modifierFlags: .command)
+        XCTAssertTrue(app.buttons["meetings.banner.zoom.record"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["meetings.banner.zoom.transcribe"].exists)
+        XCTAssertTrue(element(app, "meetings.sources.microphone").exists)
+        XCTAssertTrue(element(app, "meetings.sources.video").exists)
+        XCTAssertTrue(element(app, "meetings.ready.title").exists)
+        XCTAssertTrue(element(app, "meetings.detection.zoom").exists)
+        XCTAssertTrue(element(app, "meetings.list").exists)
+        capture(app, "meetings-ready")
+        element(app, "meetings.sources.computer").click()
+        XCTAssertTrue(app.buttons["meetings.sources.computer.allApps"].waitForExistence(timeout: 5))
+        captureScreen("meetings-source-popover")
+        app.buttons["meetings.sources.computer.allApps"].click()
+        XCTAssertEqual(element(app, "meetings.sources.computer").value as? String, "All apps")
+    }
+
+    /// Start, rename, hide the transcript, go to the transcript view and back, stop.
+    func testRunningMeetingScreenAndTheWayBack() {
+        let app = launch(appearance: "dark", arguments: ["-EarmarkTestMeetingState", "recording"])
+        defer { app.terminate() }
+        app.typeKey("3", modifierFlags: .command)
+        let title = element(app, "meetings.current.title")
+        XCTAssertTrue(title.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["meetings.current.stop"].exists)
+        XCTAssertTrue(element(app, "notes.page").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(app, "meetings.liveTranscript").exists)
+        title.click()
+        app.typeText("Release planning\r")
+        capture(app, "meetings-running")
+        element(app, "meetings.current.showTranscript").click()
+        XCTAssertTrue(element(app, "meetings.current.inspector").waitForNonExistence(timeout: 5))
+        element(app, "meetings.current.showTranscript").click()
+        app.buttons["meetings.current.workspace"].click()
+        XCTAssertTrue(app.buttons["meetings.return.back"].waitForExistence(timeout: 8))
+        capture(app, "meetings-transcript-view")
+        app.buttons["meetings.return.back"].click()
+        XCTAssertTrue(app.buttons["meetings.current.stop"].waitForExistence(timeout: 5))
+        app.buttons["meetings.current.home"].click()
+        XCTAssertTrue(app.buttons["meetings.current.back"].waitForExistence(timeout: 5))
+        capture(app, "meetings-home-while-recording")
+        app.buttons["meetings.current.back"].click()
+        app.buttons["meetings.current.stop"].click()
+        XCTAssertTrue(element(app, "meetings.hero.idle").waitForExistence(timeout: 8))
+    }
+
+    /// The countdown after a call ends, a video failure, and processing after a meeting.
+    func testMeetingEndingVideoFailureAndProcessingStates() {
+        let ending = launch(appearance: "light", arguments: ["-EarmarkTestMeetingState", "ending"])
+        ending.typeKey("3", modifierFlags: .command)
+        XCTAssertTrue(ending.buttons["meetings.current.keepRecording"].waitForExistence(timeout: 10))
+        capture(ending, "meetings-ending")
+        ending.buttons["meetings.current.keepRecording"].click()
+        XCTAssertTrue(ending.buttons["meetings.current.keepRecording"].waitForNonExistence(timeout: 5))
+        ending.terminate()
+
+        let failed = launch(appearance: "light", arguments: ["-EarmarkTestMeetingState", "videoFailed"])
+        failed.typeKey("3", modifierFlags: .command)
+        XCTAssertTrue(element(failed, "meetings.current.notice").waitForExistence(timeout: 8))
+        capture(failed, "meetings-video-failed")
+        failed.terminate()
+
+        let processing = launch(appearance: "dark", arguments: ["-EarmarkTestMeetings", "YES"])
+        defer { processing.terminate() }
+        processing.typeKey("3", modifierFlags: .command)
+        XCTAssertTrue(element(processing, "meetings.list").waitForExistence(timeout: 8))
+        XCTAssertTrue(
+            processing.descendants(matching: .any).matching(NSPredicate(format: "identifier ENDSWITH %@", ".processing")).firstMatch
+                .waitForExistence(timeout: 5) || processing.staticTexts["Processing…"].exists)
+        capture(processing, "meetings-processing")
+    }
+
+    private func element(_ app: XCUIApplication, _ identifier: String) -> XCUIElement {
+        app.descendants(matching: .any)[identifier].firstMatch
+    }
+
     func testLightScreensAndEditorExport() throws { try screens(appearance: "light") }
     func testDarkScreensAndEditorExport() throws { try screens(appearance: "dark") }
 

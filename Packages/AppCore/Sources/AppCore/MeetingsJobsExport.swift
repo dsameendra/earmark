@@ -73,10 +73,12 @@ public struct Meeting: Codable, Sendable, Hashable, Identifiable {
     public var deletedAt: Date?
     /// SCR-022: the audio sources asked of the capture; nil for meetings made before 1.2.4.
     public var capturedAudio: CapturedAudioInfo?
+    /// SCR-023: the name the user gave this meeting; nil means Earmark names it.
+    public var title: String?
     public init(
         id: MeetingID = MeetingID(), app: MeetingApp, startedAt: Date, endedAt: Date? = nil,
         transcriptID: TranscriptID? = nil, recording: Recording? = nil, deletedAt: Date? = nil,
-        capturedAudio: CapturedAudioInfo? = nil
+        capturedAudio: CapturedAudioInfo? = nil, title: String? = nil
     ) {
         self.id = id
         self.app = app
@@ -86,6 +88,7 @@ public struct Meeting: Codable, Sendable, Hashable, Identifiable {
         self.recording = recording
         self.deletedAt = deletedAt
         self.capturedAudio = capturedAudio
+        self.title = title
     }
 }
 

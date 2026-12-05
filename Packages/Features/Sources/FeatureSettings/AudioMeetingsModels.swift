@@ -280,6 +280,25 @@ public final class MeetingsSettingsModel {
         await store.set(policy, for: SettingsKey.meetingPolicy(app.rawValue))
     }
 
+    /// The Meetings screen edits the same policies. Without this, the next edit here would write the old values back.
+    public func observe() async {
+        let streams = MeetingApp.allCases.map { ($0, store.changes(for: SettingsKey.meetingPolicy($0.rawValue))) }
+        await withTaskGroup(of: Void.self) { group in
+            for (app, stream) in streams {
+                group.addTask { for await _ in stream { await self.reload(app) } }
+            }
+        }
+    }
+
+    private func reload(_ app: MeetingApp) async {
+        let pending = lastSave
+        await pending?.value
+        let stored = await store.value(for: SettingsKey.meetingPolicy(app.rawValue), as: MeetingPolicy.self)
+        // A change made here while reading wins; its own save reports again.
+        guard pending == lastSave, let stored, stored != policies[app] else { return }
+        policies[app] = stored
+    }
+
     /// Applies a change immediately and saves it in the background. SwiftUI bindings need the value to change in the same
     /// call (the async `update` returned before the model changed, so the control snapped back and never refreshed).
     public func apply(_ app: MeetingApp, _ change: (inout MeetingPolicy) -> Void) {

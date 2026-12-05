@@ -55,7 +55,7 @@ enum MeetingRuntimeFactory {
             })
         let capture = MeetingCaptureAdapter(
             controller: controller, policies: policies, meetings: database.meetings, live: live, prompts: prompts, targets: targets,
-            permissions: permissions)
+            permissions: permissions, settings: settings)
         return MeetingRuntime(detector: detector, controller: controller, capture: capture, recordingsRoot: root)
     }
 
@@ -162,9 +162,11 @@ struct SystemMeetingSources: MeetingAudioSourceProviding {
     }
 
     func remoteSource(for app: MeetingApp) -> any AudioSource {
-        SystemAudioSource(
-            target: .app(bundleID: Self.bundleID(for: app, chosen: targets.target(for: app))), configuration: configuration,
-            permissions: permissions, onAudio: permissions.audioActivityReport())
+        // All computer audio only when the user chose it: a missing app is never widened to it.
+        let target: SystemAudioTarget =
+            targets.wantsAllApps(app) ? .system : .app(bundleID: Self.bundleID(for: app, chosen: targets.target(for: app)))
+        return SystemAudioSource(
+            target: target, configuration: configuration, permissions: permissions, onAudio: permissions.audioActivityReport())
     }
 
     /// What to capture for `app`: the source the user picked, else the running app matching the product (Zoom, new or classic
@@ -196,6 +198,13 @@ final class MeetingCaptureTargets: Sendable {
     private let values = OSAllocatedUnfairLock<[MeetingApp: String]>(initialState: [:])
     func set(_ bundleID: String?, for app: MeetingApp) { values.withLock { $0[app] = bundleID } }
     func target(for app: MeetingApp) -> String? { values.withLock { $0[app] } }
+    private let allApps = OSAllocatedUnfairLock<Set<MeetingApp>>(initialState: [])
+    func setAllApps(_ wanted: Bool, for app: MeetingApp) {
+        allApps.withLock { set in
+            if wanted { set.insert(app) } else { set.remove(app) }
+        }
+    }
+    func wantsAllApps(_ app: MeetingApp) -> Bool { allApps.withLock { $0.contains(app) } }
 }
 
 // MARK: - Capture adapter for the Meetings UI
@@ -216,14 +225,17 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
     /// Current problems by kind, in the order they appeared.
     private let noticeState = OSAllocatedUnfairLock<[(kind: String, text: String)]>(initialState: [])
     private let permissions: any PermissionsServicing
+    private let settings: any SettingsStore
+    private let videoRunning = OSAllocatedUnfairLock(initialState: false)
     private let current = OSAllocatedUnfairLock<MeetingCaptureState>(initialState: .idle)
     private let log = AppLog.logger("meetings.capture")
 
     init(
         controller: MeetingSessionController, policies: MeetingPolicyStore, meetings: any MeetingRepository,
         live: LiveSessionOrchestrator, prompts: (any MeetingPromptPresenting)?, targets: MeetingCaptureTargets,
-        permissions: any PermissionsServicing
+        permissions: any PermissionsServicing, settings: any SettingsStore
     ) {
+        self.settings = settings
         self.permissions = permissions
         self.targets = targets
         self.controller = controller
@@ -253,6 +265,8 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
 
     func start(app: MeetingApp, mode: MeetingCaptureMode, targetBundleID: String?) async throws {
         targets.set(targetBundleID, for: app)
+        let choice = await settings.value(for: SettingsKey.meetingSources(app.rawValue), as: MeetingSourceChoice.self)
+        targets.setAllApps(choice?.computerAudio == .allApps, for: app)
         lastFailure.withLock { $0 = nil }
         clearNotices()
         publish(.starting)
@@ -300,6 +314,10 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
         return attached
     }
 
+    func setTitle(_ title: String?) async { await controller.rename(title) }
+    func recordsVideo() async -> Bool { videoRunning.withLock { $0 } }
+    func bookmarkMoment() async { await controller.addBookmark() }
+
     /// `HotkeyAction.bookmarkMoment` (MTG-AC-14): a bookmark at the current time of the running capture.
     func addBookmark(note: String = "") async { await controller.addBookmark(note: note) }
 
@@ -313,9 +331,11 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
     private func handle(_ event: MeetingSessionEvent) async {
         switch event {
         case .sessionStarted(let info):
+            videoRunning.withLock { $0 = info.recordsVideo }
             publish(
                 .capturing(info.app, mode: info.recording ? .transcribeAndRecord : .transcribeOnly, since: info.startedAt))
         case .sessionEnded:
+            videoRunning.withLock { $0 = false }
             clearNotices()
             publish(.idle)
         case .consentNoticeRequired:
@@ -346,6 +366,7 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
         case .microphoneChanged:
             notice("device", MeetingNotice.microphoneChanged)
         case .recorder(.videoFailed(let reason)):
+            videoRunning.withLock { $0 = false }
             log.error("video failed: \(reason, privacy: .public)")
             if reason == MeetingRecorder.noWindowReason {
                 notice("video", "No meeting window was found, so video is not being recorded. Audio continues.")
@@ -353,6 +374,7 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
                 notice("video", "Video is not being recorded. Audio continues.")
             }
         case .recorder(.stoppedLowDisk):
+            videoRunning.withLock { $0 = false }
             notice("disk", "Recording stopped: the disk is almost full. What was recorded is kept.")
         case .recorder(.writeFailed(let reason)):
             report("Recording stopped, the file could not be written: \(reason)")

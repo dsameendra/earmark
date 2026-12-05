@@ -441,9 +441,11 @@ public actor MeetingFinalizer {
             revisionOf: input.live?.transcriptID.flatMap { $0 == finalID ? nil : $0 }, createdAt: meeting.startedAt, modifiedAt: Date())
         // Title, pins, folder, tags and deletion set on the live draft (or on an earlier pass) stay with the meeting.
         var organised = try await deps.transcripts.transcript(finalID)
+        let isRerun = organised != nil
         if organised == nil, let draft = input.live?.transcriptID { organised = try await deps.transcripts.transcript(draft) }
         if let organised {
-            transcript.title = Self.title(for: meeting, keeping: organised.title)
+            transcript.title =
+                isRerun ? Self.title(for: meeting, keepingFinished: organised.title) : Self.title(for: meeting, keeping: organised.title)
             transcript.folderID = organised.folderID
             transcript.pinOrder = organised.pinOrder
             transcript.tags = organised.tags
@@ -700,15 +702,30 @@ public actor MeetingFinalizer {
         }
     }
 
-    /// `existing` when the user chose it, else the default meeting title. The live pass's own "Live captions …" name
-    /// does not count as a choice.
+    /// SCR-023 order: the name the user gave the meeting, else `existing` (a draft title) when the user chose it, else
+    /// the generated name. The live pass's own "Live captions …" name does not count as a choice.
     public static func title(for meeting: Meeting, keeping existing: String) -> String {
-        let name = existing.trimmingCharacters(in: .whitespacesAndNewlines)
-        let isDefault = name.isEmpty || name == "Live captions" || name.hasPrefix("Live captions ")
-        return isDefault ? title(for: meeting) : name
+        if let given = meeting.title, !given.isEmpty { return given }
+        return chosenName(existing, for: meeting) ?? generatedTitle(for: meeting)
     }
 
     public static func title(for meeting: Meeting) -> String {
+        if let given = meeting.title, !given.isEmpty { return given }
+        return generatedTitle(for: meeting)
+    }
+
+    /// A re-run: the finished transcript's own name wins when it was changed after the meeting.
+    static func title(for meeting: Meeting, keepingFinished existing: String) -> String {
+        chosenName(existing, for: meeting) ?? title(for: meeting)
+    }
+
+    private static func chosenName(_ existing: String, for meeting: Meeting) -> String? {
+        let name = existing.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isDefault = name.isEmpty || name == "Live captions" || name.hasPrefix("Live captions ")
+        return isDefault || name == generatedTitle(for: meeting) ? nil : name
+    }
+
+    static func generatedTitle(for meeting: Meeting) -> String {
         let formatter = DateFormatter()
         formatter.dateStyle = .medium
         formatter.timeStyle = .short

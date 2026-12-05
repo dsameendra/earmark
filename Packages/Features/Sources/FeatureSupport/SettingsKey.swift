@@ -64,6 +64,10 @@ public enum SettingsKey {
     public static let autoRecord = "meetings.autoRecord"
     /// `MeetingPolicy` for one app, e.g. `meetings.policy.zoom`.
     public static func meetingPolicy(_ appRawValue: String) -> String { "meetings.policy.\(appRawValue)" }
+    /// `MeetingSourceChoice` (JSON) per meeting app. Absent means the meeting app's own audio.
+    public static func meetingSources(_ appRawValue: String) -> String { "meetings.sources.\(appRawValue)" }
+    /// `Bool`; the live transcript panel on the running meeting screen is shown (default `true`).
+    public static let meetingShowsTranscript = "meetings.showTranscript"
     /// `Bool`; show the one-time recording consent notice (default `true`).
     public static let meetingConsentNotice = "meetings.consentNotice"
     /// `String`; folder for meeting recordings (empty means the library default).

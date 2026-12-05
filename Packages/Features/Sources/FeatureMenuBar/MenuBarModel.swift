@@ -43,6 +43,9 @@ public final class MenuBarModel {
     public var status: MenuBarStatus { MenuBarStatus.resolve(inputs) }
     /// The running captions are a meeting's transcript, so only "Stop meeting" is offered.
     public private(set) var meetingOwnsLive = false
+    /// The two caption switches offered while a meeting runs; the overlay is `nil` where it is unavailable.
+    public private(set) var meetingOverlayEnabled: Bool?
+    public private(set) var showsMeetingTranscript = true
     /// The running session writes a transcript, so there is a page to open for notes and chat.
     public private(set) var hasLiveTranscript = false
     /// The one-time headphone suggestion for captions started here.
@@ -117,8 +120,32 @@ public final class MenuBarModel {
         followCaptureAndPreferences()
     }
 
+    private func reloadCaptionSwitches() async {
+        showsMeetingTranscript = await services.settings.value(for: SettingsKey.meetingShowsTranscript, as: Bool.self) ?? true
+        if let extras = services.liveExtras { meetingOverlayEnabled = await extras.isOverlayEnabled() }
+    }
+
+    public func setMeetingOverlay(_ enabled: Bool) async {
+        guard let extras = services.liveExtras else { return }
+        meetingOverlayEnabled = enabled
+        await extras.setOverlayEnabled(enabled)
+    }
+
+    public func setShowsMeetingTranscript(_ shows: Bool) async {
+        showsMeetingTranscript = shows
+        await services.settings.set(shows, for: SettingsKey.meetingShowsTranscript)
+    }
+
     private func followCaptureAndPreferences() {
         let services = services
+        for key in [SettingsKey.meetingShowsTranscript, SettingsKey.liveOverlayEnabled] {
+            let changes = services.settings.changes(for: key)
+            tasks.append(
+                Task { [weak self] in
+                    await self?.reloadCaptionSwitches()
+                    for await _ in changes { await self?.reloadCaptionSwitches() }
+                })
+        }
         if let capture = services.meetingCapture {
             tasks.append(
                 Task { [weak self] in

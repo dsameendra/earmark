@@ -203,9 +203,10 @@ struct RecorderTests {
             relativeDirectory: nil
         ).write(to: dir)
         let repo = InMemoryMeetings()
-        try await repo.save(Meeting(id: id, app: .teams, startedAt: start, transcriptID: TranscriptID()))
+        try await repo.save(Meeting(id: id, app: .teams, startedAt: start, transcriptID: TranscriptID(), title: "Release planning"))
         let recovered = await RecordingRecovery.recover(in: root, meetings: repo)
         #expect(recovered.first?.meeting.transcriptID != nil)  // existing record preserved
+        #expect(recovered.first?.meeting.title == "Release planning")
         #expect(recovered.first?.meeting.endedAt == start.addingTimeInterval(1))
         #expect(await RecordingRecovery.recover(in: root, meetings: repo).isEmpty)
     }

@@ -421,6 +421,38 @@ struct FinalizerTests {
         #expect(second.transcriptID == first.transcriptID)
         #expect(await rig.transcripts.headers.count == 1)
     }
+
+    @Test("the meeting's own name wins over the draft's, and a rename made after the meeting survives a re-run")
+    func namedMeeting() async throws {
+        let rig = Rig()
+        let liveID = TranscriptID()
+        try await rig.transcripts.save(Transcript(id: liveID, title: "Draft name", source: .meeting))
+        var input = rig.input
+        input.meeting.title = "Release planning"
+        input.live = LiveContext(transcriptID: liveID)
+        let finalizer = rig.finalizer()
+        let first = try await finalizer.finalize(input)
+        var header = try #require(await rig.transcripts.transcript(first.transcriptID))
+        #expect(header.title == "Release planning")
+        #expect(first.meeting.title == "Release planning")
+        header.title = "Renamed afterwards"
+        try await rig.transcripts.save(header)
+        var again = input
+        again.meeting = first.meeting
+        _ = try await finalizer.finalize(again)
+        #expect(try await rig.transcripts.transcript(first.transcriptID)?.title == "Renamed afterwards")
+    }
+
+    @Test("without a meeting name, a draft title the user changed is kept")
+    func renamedDraft() async throws {
+        let rig = Rig()
+        let liveID = TranscriptID()
+        try await rig.transcripts.save(Transcript(id: liveID, title: "Draft name", source: .meeting))
+        var input = rig.input
+        input.live = LiveContext(transcriptID: liveID)
+        let result = try await rig.finalizer().finalize(input)
+        #expect(try await rig.transcripts.transcript(result.transcriptID)?.title == "Draft name")
+    }
 }
 
 @Suite("Finalization helpers")

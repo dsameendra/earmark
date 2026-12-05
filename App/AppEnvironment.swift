@@ -488,7 +488,9 @@ final class AppEnvironment {
                     start: Double(index * 12), end: Double(index * 12 + 10), text: text, speakerID: speakers[index % 2].id,
                     languageCode: index == 3 ? "fr" : .english)
             }
-            services.transcripts = InMemoryTranscripts(items: [transcript, sample[1]], segments: [transcript.id: segments])
+            let meetingTranscripts = MockMeetings.apply(to: &services)
+            services.transcripts = InMemoryTranscripts(
+                items: [transcript, sample[1]] + meetingTranscripts, segments: [transcript.id: segments])
             services.workspace = MockWorkspace.make(for: transcript.id)
             services.models = MockModelManager(descriptors: [model])
             if let scenario = UITestConfiguration.value("-EarmarkTestMeetingScan") {

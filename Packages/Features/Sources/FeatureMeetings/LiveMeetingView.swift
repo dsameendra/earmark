@@ -515,7 +515,6 @@ struct MeetingInspector: View {
             DSSegmentedControl(
                 selection: Binding(get: { model.inspectorTab }, set: { model.inspectorTab = $0 }),
                 options: MeetingInspectorTab.allCases.map { .init($0.title, value: $0) }, identifier: "meetings.inspector.tabs")
-                .frame(height: 30)
             content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .padding(DSSpacing.sm)

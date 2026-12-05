@@ -8,7 +8,7 @@ import Foundation
 enum SystemProcesses {
     private typealias ResponsibleFunction = @convention(c) (pid_t) -> pid_t
 
-    /// `responsibility_get_pid_responsible_for_pid` is private (ADR-010 pending), so it is looked up at run time and
+    /// `responsibility_get_pid_responsible_for_pid` is private (ADR-010), so it is looked up at run time and
     /// never linked; without it only web content of other apps goes unattributed.
     private static let responsibleFunction: ResponsibleFunction? = {
         let anyImage = UnsafeMutableRawPointer(bitPattern: -2)  // RTLD_DEFAULT

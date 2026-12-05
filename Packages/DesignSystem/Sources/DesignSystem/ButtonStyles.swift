@@ -24,6 +24,25 @@ private struct DSProminentButtonModifier: ViewModifier {
     }
 }
 
+/// A solid button that keeps its fill in a window that is not active, for panels shown over other apps, where the system's
+/// prominent button draws without one.
+public struct DSSolidButtonStyle: ButtonStyle {
+    private let fill: Color
+    @Environment(\.isEnabled) private var isEnabled
+
+    public init(fill: Color) { self.fill = fill }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(DSTypography.body.weight(.medium))
+            .foregroundStyle(DSColor.onAccent)
+            .padding(.horizontal, DSSpacing.md).padding(.vertical, DSSpacing.xs)
+            .background(Capsule().fill(fill))
+            .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.5)
+            .contentShape(Capsule())
+    }
+}
+
 /// Inline text link in the app accent (the system `.link` style ignores the tint and draws system blue).
 public struct DSLinkButtonStyle: ButtonStyle {
     public init() {}

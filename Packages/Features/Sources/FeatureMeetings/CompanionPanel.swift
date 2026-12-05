@@ -165,7 +165,7 @@ struct CompanionView: View {
                 .labelStyle(.iconOnly).help("Bookmark this moment")
                 .accessibilityIdentifier("companion.bookmark")
             Button("Stop", systemImage: MeetingsSymbol.stop) { Task { await model.stopCapture() } }
-                .buttonStyle(.borderedProminent).tint(DSColor.recording)  // no glass inside the glass panel
+                .buttonStyle(DSSolidButtonStyle(fill: DSColor.recording))  // no glass inside the glass panel
                 .accessibilityIdentifier("companion.stop")
         }
     }

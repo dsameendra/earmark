@@ -43,6 +43,8 @@ public enum MeetingSessionEvent: Sendable, Equatable {
     case remoteAudioSilent
     /// Sound arrived again after ``remoteAudioSilent``.
     case remoteAudioResumed
+    /// The recorder's microphone went away or came back.
+    case microphoneChanged
     case recordingFailed(reason: String)
     /// The recording runs without a live transcript (the user's own captions already have the session).
     case liveTranscriptUnavailable(message: String)
@@ -68,6 +70,8 @@ public actor MeetingSessionController {
         /// Follows the computer-audio source's health. Cancelled before the sources are stopped, so our own stop is not
         /// reported as a failure.
         var remoteWatcher: Task<Void, Never>?
+        /// The same for the microphone.
+        var micWatcher: Task<Void, Never>?
         /// When capture actually began; bookmark times and the recording timeline are measured from here, not from the
         /// detector's (earlier) meeting start.
         var timelineStart: Date
@@ -99,6 +103,7 @@ public actor MeetingSessionController {
     private var active: Active?
     /// Set synchronously when `startSession` begins, because it suspends many times before `active` exists.
     private var starting = false
+    private var attaching = false
     /// The app whose session is being started, and whether the detector reported its meeting over meanwhile. Without
     /// this an `.ended` that lands while the (slow, suspending) start is in flight is dropped and the recording runs on.
     private var startingApp: MeetingApp?
@@ -136,6 +141,8 @@ public actor MeetingSessionController {
     public nonisolated func events() -> AsyncStream<MeetingSessionEvent> { broadcaster.stream() }
     public var currentSession: MeetingSessionInfo? { active?.info }
     /// True while the running live caption session is the one this meeting started.
+    public var currentMeetingID: MeetingID? { active?.info.meetingID }
+
     public func ownsLiveSession() async -> Bool {
         guard let state = active, state.startedLive, let live else { return false }
         let running = await live.activeTranscriptID()
@@ -225,11 +232,7 @@ public actor MeetingSessionController {
             }
         } else if transcribe, let live {
             do {
-                let captions = await captionSettings()
-                try await live.start(
-                    LiveSessionConfig(
-                        source: .micAndSystem(deviceUID: await sources.preferredMicDeviceUID(), lanes: true),
-                        languageMode: captions.language, diarize: true, translateTo: captions.translateTo, saveAsTranscript: true))
+                try await live.start(await liveConfig())
                 // Remember which live session is this meeting's, so stopping the meeting never touches another one.
                 state.startedLive = true
                 await noteLiveStart(&state)
@@ -260,6 +263,45 @@ public actor MeetingSessionController {
     private func noteLiveStart(_ state: inout Active) async {
         guard let began = state.recordingStartedAt else { return }
         await state.recorder?.setLiveStartOffset(max(0, clock.now().timeIntervalSince(began)))
+    }
+
+    private func liveConfig() async -> LiveSessionConfig {
+        let captions = await captionSettings()
+        return LiveSessionConfig(
+            source: .micAndSystem(deviceUID: await sources.preferredMicDeviceUID(), lanes: true),
+            languageMode: captions.language, diarize: true, translateTo: captions.translateTo, saveAsTranscript: true)
+    }
+
+    /// "Stop captions and transcribe this meeting": the recording that started without a live transcript gets one. The
+    /// captions holding the session are stopped because the user asked for exactly that.
+    public func attachLiveTranscript() async -> Bool {
+        guard !attaching, var state = active, state.recorder != nil, !state.startedLive, let live else { return false }
+        attaching = true
+        defer { attaching = false }
+        let meetingID = state.info.meetingID
+        if await Self.isBusy(live) { _ = await live.stop() }
+        guard active?.info.meetingID == meetingID else { return false }
+        do { try await live.start(await liveConfig()) } catch {
+            broadcaster.send(.liveTranscriptUnavailable(message: "Live transcription failed to start: \(error)"))
+            return false
+        }
+        // The meeting may have been stopped while the engine was loading.
+        guard active?.info.meetingID == meetingID else {
+            _ = await live.stop()
+            return false
+        }
+        state.startedLive = true
+        await noteLiveStart(&state)
+        state.liveTranscriptID = await live.activeTranscriptID()
+        await adoptLiveTranscript(&state)
+        guard var current = active, current.info.meetingID == meetingID else { return false }
+        current.startedLive = true
+        current.liveTranscriptID = state.liveTranscriptID
+        current.meeting.transcriptID = state.liveTranscriptID
+        current.info.transcribing = true
+        active = current
+        broadcaster.send(.sessionStarted(current.info))
+        return true
     }
 
     static let captionsBusyRecording =
@@ -342,6 +384,18 @@ public actor MeetingSessionController {
             return
         }
         state.mic = mic
+        let micHealth = mic.health
+        let micNotify = broadcaster
+        state.micWatcher = Task {
+            for await health in micHealth {
+                if Task.isCancelled { break }
+                if case .deviceChanged = health {
+                    micNotify.send(.microphoneChanged)
+                } else if health == .stopped {
+                    micNotify.send(.recordingFailed(reason: "The microphone stopped and could not be restarted."))
+                }
+            }
+        }
         state.recorder = recorder
         state.recordingStartedAt = micStartedAt
         state.directory = directory
@@ -352,6 +406,7 @@ public actor MeetingSessionController {
     public func stopSession() async -> JobID? {
         guard var state = active else { return nil }
         active = nil
+        state.micWatcher?.cancel()
         state.remoteWatcher?.cancel()
         await state.mic?.stop()
         await state.remote?.stop()

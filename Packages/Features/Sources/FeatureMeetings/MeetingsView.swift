@@ -248,10 +248,11 @@ struct CurrentMeetingCard: View {
                     .accessibilityIdentifier("meetings.current.headphoneHint")
             }
             ForEach(model.captureNotices, id: \.self) { notice in
-                Label(notice, systemImage: "exclamationmark.triangle")  // stock-chrome: warning glyph
-                    .font(DSTypography.caption)
-                    .foregroundStyle(DSColor.danger)
-                    .accessibilityIdentifier("meetings.current.notice")
+                CaptureNoticeRow(notice: notice)
+            }
+            if offersCaptionTakeover {
+                Button("Stop captions and transcribe this meeting") { Task { await model.stopCaptionsAndTranscribe() } }
+                    .accessibilityIdentifier("meetings.current.takeOverCaptions")
             }
             if case .capturing = current.phase, model.showsLiveTranscript { LiveTranscriptView(lines: model.lines) }
             if let id = model.finishedTranscriptID, current.phase == .detected {
@@ -265,6 +266,16 @@ struct CurrentMeetingCard: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Current meeting")
         .accessibilityIdentifier("meetings.current")
+    }
+
+    /// The user's own captions hold the live session, so this meeting has no live transcript.
+    private var offersCaptionTakeover: Bool {
+        guard model.captionsRunning else { return false }
+        switch current.phase {
+        case .capturing: return !model.showsLiveTranscript
+        case .failed: return true
+        case .detected, .starting, .stopping: return false
+        }
     }
 
     private func endingNotice(_ ending: MeetingsModel.EndingCountdown) -> some View {
@@ -332,6 +343,24 @@ struct CurrentMeetingCard: View {
             Button("Dismiss") { model.dismissError() }.accessibilityIdentifier("meetings.current.dismissFailure")
         case .starting, .stopping:
             ProgressView().controlSize(.small)
+        }
+    }
+}
+
+struct CaptureNoticeRow: View {
+    let notice: String
+
+    var body: some View {
+        if notice == MeetingNotice.microphoneChanged {
+            Label(notice, systemImage: "mic")  // stock-chrome: microphone glyph
+                .font(DSTypography.caption)
+                .foregroundStyle(DSColor.secondaryText)
+                .accessibilityIdentifier("meetings.current.notice")
+        } else {
+            Label(notice, systemImage: "exclamationmark.triangle")  // stock-chrome: warning glyph
+                .font(DSTypography.caption)
+                .foregroundStyle(DSColor.danger)
+                .accessibilityIdentifier("meetings.current.notice")
         }
     }
 }

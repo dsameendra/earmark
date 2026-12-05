@@ -207,6 +207,22 @@ struct ControllerTests {
         #expect(try await rig.meetings.meetings().first?.transcriptID == nil)
     }
 
+    @Test("the user can hand the live session to a recording that started without it")
+    func attachLiveTranscript() async throws {
+        let rig = Rig()
+        rig.live.setActive(TranscriptID())
+        rig.live.reportedState.withLock { $0 = .running }
+        await rig.controller.startSession(app: .zoom, transcribe: true, record: true)
+        #expect(await rig.controller.ownsLiveSession() == false)
+        rig.live.reportedState.withLock { $0 = .idle }
+        #expect(await rig.controller.attachLiveTranscript())
+        #expect(await rig.controller.ownsLiveSession())
+        #expect(rig.recorder.liveStart.withLock { $0 } != nil)
+        #expect(await rig.controller.currentSession?.transcribing == true)
+        await rig.controller.stopSession()
+        #expect(try await rig.meetings.meetings().first?.transcriptID == rig.live.transcriptID)
+    }
+
     @Test("captions already running: a transcribe-only meeting does not start, and is not turned into a recording")
     func captionsAlreadyRunningTranscribeOnly() async {
         let rig = Rig()

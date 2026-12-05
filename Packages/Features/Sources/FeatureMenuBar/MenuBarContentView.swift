@@ -100,6 +100,11 @@ public struct MenuBarContentView: View {
         VStack(alignment: .leading, spacing: DSSpacing.md) {
             statusCard.dsEntrance()
             captureActions
+            if let hint = model.headphoneHint {
+                Text(hint).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("menuBar.headphoneHint")
+            }
             inputOptions
             if let message = model.errorMessage {
                 HStack(alignment: .top, spacing: DSSpacing.sm) {
@@ -262,7 +267,7 @@ public struct MenuBarContentView: View {
 
     private var navigation: some View {
         VStack(spacing: DSSpacing.xxs) {
-            if model.status == .meetingRecording || model.status == .meetingTranscribing || model.status == .liveCaptions {
+            if model.offersLiveWorkspace {
                 navigationRow("Notes and chat for this session", symbol: .meetings, identifier: "menuBar.liveWorkspace", action: actions.openLiveWorkspace)
             }
             navigationRow("Open Earmark", symbol: .home, identifier: "menuBar.open", action: actions.openMainWindow)

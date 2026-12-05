@@ -207,6 +207,14 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
         Task { [weak self] in
             for await event in events { await self?.handle(event) }
         }
+        // A transcribe-only meeting has no recorder: its device changes come from the live session it owns.
+        let liveEvents = live.events()
+        Task { [weak self] in
+            for await event in liveEvents {
+                guard case .deviceFallback = event, let self, await self.controller.ownsLiveSession() else { continue }
+                self.notice("device", MeetingNotice.microphoneChanged)
+            }
+        }
     }
 
     // MARK: MeetingCapturing
@@ -256,6 +264,13 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
         noticeBus.send([])
     }
     func ownsLiveSession() async -> Bool { await controller.ownsLiveSession() }
+    func activeMeetingID() async -> MeetingID? { await controller.currentMeetingID }
+
+    func attachLiveTranscript() async -> Bool {
+        let attached = await controller.attachLiveTranscript()
+        if attached { notice("captions", nil) }
+        return attached
+    }
 
     /// `HotkeyAction.bookmarkMoment` (MTG-AC-14): a bookmark at the current time of the running capture.
     func addBookmark(note: String = "") async { await controller.addBookmark(note: note) }
@@ -297,6 +312,8 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
             }
         case .remoteAudioResumed:
             notice("silent", nil)
+        case .microphoneChanged:
+            notice("device", MeetingNotice.microphoneChanged)
         case .recorder(.videoFailed(let reason)):
             log.error("video failed: \(reason, privacy: .public)")
             notice("video", "Video is not being recorded. Audio continues.")

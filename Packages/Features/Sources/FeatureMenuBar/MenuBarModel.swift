@@ -43,6 +43,16 @@ public final class MenuBarModel {
     public var status: MenuBarStatus { MenuBarStatus.resolve(inputs) }
     /// The running captions are a meeting's transcript, so only "Stop meeting" is offered.
     public private(set) var meetingOwnsLive = false
+    /// The running session writes a transcript, so there is a page to open for notes and chat.
+    public private(set) var hasLiveTranscript = false
+    /// The one-time headphone suggestion for captions started here.
+    public private(set) var headphoneHint: String?
+
+    /// "Notes and chat" is offered only when it opens this session's own transcript.
+    public var offersLiveWorkspace: Bool {
+        guard hasLiveTranscript else { return false }
+        return !isMeetingActive || meetingOwnsLive
+    }
 
     /// Why Start is unavailable, or `nil` when it can start (edge case: no input device).
     public var startDisabledReason: String? { startDisabledReason(for: .mic) }
@@ -68,7 +78,11 @@ public final class MenuBarModel {
             Task { [weak self] in
                 await self?.loadPreferences()
                 await self?.reloadModelSummary()
-                for await state in services.live.state() { self?.inputs.liveState = state }
+                for await state in services.live.state() {
+                    self?.inputs.liveState = state
+                    let transcript = await services.live.activeTranscriptID()
+                    self?.liveStateSettled(state, hasTranscript: transcript != nil)
+                }
             },
             Task { [weak self] in
                 for await lines in services.live.lines() { self?.captionPreview = Array(lines.suffix(3)) }
@@ -141,6 +155,11 @@ public final class MenuBarModel {
                     }
                 })
         }
+    }
+
+    private func liveStateSettled(_ state: LiveSessionState, hasTranscript: Bool) {
+        hasLiveTranscript = hasTranscript
+        if state == .idle { headphoneHint = nil }
     }
 
     /// Stops following services.
@@ -245,6 +264,9 @@ public final class MenuBarModel {
             try await services.live.start(config)
             errorMessage = nil
             permissionBlocked = false
+            if choice == .micAndSystem {
+                headphoneHint = await HeadphoneHint.take(devices: services.audioDevices, settings: services.settings)
+            }
         } catch {
             errorMessage = CaptureErrorText.message(
                 for: error, microphone: choice.usesMicrophone, computerAudio: choice != .mic)

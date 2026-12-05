@@ -1,6 +1,6 @@
 import AppCore
 import FeatureLive
-import FeatureMeetings
+@testable import FeatureMeetings
 import FeatureSettings
 import FeatureSupport
 import Foundation
@@ -764,3 +764,28 @@ private final class UsersOwnCaptions: LiveSessionControlling {
         #expect(await model.liveTranscriptID() != nil)
     }
 }
+
+@MainActor
+@Suite("Meeting capture choices and rows")
+struct MeetingCaptureChoiceTests {
+    @Test("a browser chosen for one capture is not reused for the next")
+    func targetIsNotKept() async {
+        let (model, capture, _, _) = make()
+        let candidate = LiveMeetingCandidate(
+            id: "meet", app: .meet, label: "Google Meet in Safari", detail: "", targetBundleID: "com.apple.Safari")
+        await model.consent.load()
+        await model.startCapture(candidate, mode: .transcribeAndRecord)
+        #expect(model.pendingRecording?.targetBundleID == "com.apple.Safari")
+        model.cancelConsent()
+        await model.startCapture(.zoom, mode: .transcribeOnly)
+        #expect(capture?.targets == [nil])
+    }
+
+    @Test("the meeting being captured is not listed as a finished one")
+    func inProgressRow() {
+        var row = MeetingRowInfo(meeting: Meeting(app: .zoom, startedAt: Date()), title: "Zoom", speakerCount: nil)
+        row.isInProgress = true
+        #expect(row.capturesDescription == "In progress")
+    }
+}
+

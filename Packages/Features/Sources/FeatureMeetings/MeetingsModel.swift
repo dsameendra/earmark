@@ -18,6 +18,8 @@ public struct MeetingRowInfo: Identifiable, Equatable, Sendable {
     public var meeting: Meeting
     public var title: String
     public var speakerCount: Int?
+    /// This meeting is being captured now.
+    public var isInProgress = false
     public var id: MeetingID { meeting.id }
 
     public var duration: TimeInterval? {
@@ -27,6 +29,7 @@ public struct MeetingRowInfo: Identifiable, Equatable, Sendable {
 
     /// "Mic + system audio, video", "Mic only" or "Transcript only".
     public var capturesDescription: String {
+        if isInProgress { return "In progress" }
         guard let recording = meeting.recording else { return "Transcript only" }
         let roles = Set(recording.tracks.map(\.role))
         var parts: [String] = []
@@ -64,9 +67,12 @@ public struct CurrentMeeting: Equatable, Sendable {
 public struct PendingRecording: Equatable, Sendable {
     public var app: MeetingApp
     public var mode: MeetingCaptureMode
-    public init(app: MeetingApp, mode: MeetingCaptureMode) {
+    /// The browser chosen for this capture, kept while the consent notice is shown.
+    public var targetBundleID: String?
+    public init(app: MeetingApp, mode: MeetingCaptureMode, targetBundleID: String? = nil) {
         self.app = app
         self.mode = mode
+        self.targetBundleID = targetBundleID
     }
 }
 
@@ -85,6 +91,8 @@ public final class MeetingsModel {
     /// False when the running capture has no live transcript of its own (the user's captions were already running), so
     /// their lines and transcript are never shown as the meeting's.
     public private(set) var showsLiveTranscript = true
+    /// A live caption session is running, whoever started it.
+    public private(set) var captionsRunning = false
     /// The one-time headphone suggestion, shown on the card of the capture it first applied to.
     public private(set) var headphoneHint: String?
     /// Problems with the running capture, shown on its card until it ends.
@@ -204,8 +212,13 @@ public final class MeetingsModel {
     }
 
     @ObservationIgnored private var lastApp: MeetingApp?
-    @ObservationIgnored private var pendingTarget: String?
     private var pendingApp: MeetingApp? { lastApp }
+
+    /// Capturing in either mode.
+    public var isCapturing: Bool {
+        if case .capturing = captureState { return true }
+        return false
+    }
 
     public var isRecording: Bool {
         if case .capturing(_, let mode, _) = captureState { return mode.recordsAudio }
@@ -248,14 +261,16 @@ public final class MeetingsModel {
     public func load() async {
         do {
             let meetings = try await repository.meetings().sorted { $0.startedAt > $1.startedAt }
+            let activeID = await capture?.activeMeetingID()
             var built: [MeetingRowInfo] = []
             for meeting in meetings {
                 var transcript: Transcript?
                 if let id = meeting.transcriptID { transcript = try? await transcripts.transcript(id) }
-                built.append(
-                    MeetingRowInfo(
-                        meeting: meeting, title: transcript?.title ?? meeting.app.occurrenceName,
-                        speakerCount: transcript.map { $0.speakers.count }))
+                var row = MeetingRowInfo(
+                    meeting: meeting, title: transcript?.title ?? meeting.app.occurrenceName,
+                    speakerCount: transcript.map { $0.speakers.count })
+                row.isInProgress = meeting.id == activeID
+                built.append(row)
             }
             rows = built
             errorMessage = nil
@@ -319,16 +334,16 @@ public final class MeetingsModel {
     /// Starts capture of a listed call. An explicit choice from the list is the consent to be asked, so the per-app behaviour
     /// ("Do nothing", an earlier Ignore) does not apply; recording still goes through the consent notice.
     public func startCapture(_ candidate: LiveMeetingCandidate, mode: MeetingCaptureMode) async {
-        pendingTarget = candidate.targetBundleID
-        // `begin` clears the target when it starts; it survives the consent notice in between.
-        await startCapture(candidate.app, mode: mode)
+        await startCapture(candidate.app, mode: mode, targetBundleID: candidate.targetBundleID)
     }
 
     private func watchCapture() async {
         guard let capture else { return }
         for await next in capture.state() {
+            let wasCapturing = isCapturing
             if case .capturing = next { showsLiveTranscript = await capture.ownsLiveSession() }
             apply(captureState: next)
+            if wasCapturing != isCapturing { await load() }
             if case .capturing = next, headphoneHint == nil {
                 headphoneHint = await HeadphoneHint.take(devices: audioDevices, settings: settings)
             }
@@ -348,6 +363,7 @@ public final class MeetingsModel {
     private func watchLive() async {
         for await state in live.state() {
             liveState = state
+            captionsRunning = state == .running || state == .starting
             guard usesLiveFallback else { continue }
             switch state {
             case .idle: apply(captureState: .idle)
@@ -483,7 +499,9 @@ public final class MeetingsModel {
 
     /// Starts capture. Recording needs the consent notice first; automatic recording starts anyway and shows a one-time
     /// reminder instead (MTG-AC-05, MTG-AC-11). Transcribe-only never involves consent.
-    public func startCapture(_ app: MeetingApp, mode: MeetingCaptureMode, automatic: Bool = false) async {
+    public func startCapture(
+        _ app: MeetingApp, mode: MeetingCaptureMode, automatic: Bool = false, targetBundleID: String? = nil
+    ) async {
         guard !captureState.isActive else { return }
         actionError = nil
         if mode.recordsAudio {
@@ -494,25 +512,40 @@ public final class MeetingsModel {
                     await prompter?.remindConsent(app: app)
                     await consent.acknowledge()
                 } else {
-                    pendingRecording = PendingRecording(app: app, mode: mode)
+                    pendingRecording = PendingRecording(app: app, mode: mode, targetBundleID: targetBundleID)
                     navigate?()
                     return
                 }
             }
         }
-        await begin(app, mode: mode)
+        await begin(app, mode: mode, targetBundleID: targetBundleID)
+    }
+
+    /// "Stop captions and transcribe this meeting": ends the user's own captions, then gives the meeting its transcript.
+    public func stopCaptionsAndTranscribe() async {
+        guard let current = currentMeeting else { return }
+        switch current.phase {
+        case .capturing:
+            guard let capture else { return }
+            if await capture.attachLiveTranscript() { showsLiveTranscript = await capture.ownsLiveSession() }
+        case .failed:
+            _ = await live.stop()
+            captionsRunning = false
+            await startCapture(current.app, mode: .transcribeOnly)
+        case .detected, .starting, .stopping:
+            break
+        }
     }
 
     public func confirmConsent() async {
         await consent.acknowledge()
         guard let pending = pendingRecording else { return }
         pendingRecording = nil
-        await begin(pending.app, mode: pending.mode)
+        await begin(pending.app, mode: pending.mode, targetBundleID: pending.targetBundleID)
     }
 
     public func cancelConsent() {
         pendingRecording = nil
-        pendingTarget = nil
     }
 
     public func dismissConsentReminder() { consentReminder = nil }
@@ -593,15 +626,14 @@ public final class MeetingsModel {
         CaptureErrorText.message(for: error, microphone: true, computerAudio: true) ?? "Capture was cancelled."
     }
 
-    private func begin(_ app: MeetingApp, mode: MeetingCaptureMode) async {
+    private func begin(_ app: MeetingApp, mode: MeetingCaptureMode, targetBundleID: String?) async {
         detections[app]?.isDismissed = true
         lastApp = app
         await prompter?.withdraw(app: app)
         apply(captureState: .starting)
-        defer { pendingTarget = nil }
         if let capture {
             do {
-                try await capture.start(app: app, mode: mode, targetBundleID: pendingTarget)
+                try await capture.start(app: app, mode: mode, targetBundleID: targetBundleID)
             } catch {
                 actionError = Self.startFailure(error)
                 apply(captureState: .failed(actionError ?? "Capture failed"))

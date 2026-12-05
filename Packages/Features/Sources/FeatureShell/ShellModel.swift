@@ -38,6 +38,7 @@ public final class ShellModel {
 
     @ObservationIgnored public let services: AppServices
     @ObservationIgnored private let persistence: SectionPersistence
+    @ObservationIgnored private var liveFollower: Task<Void, Never>?
 
     public init(services: AppServices) {
         self.services = services
@@ -70,10 +71,13 @@ public final class ShellModel {
     }
 
     /// Recording is always visible (handoff 5): a live session or a meeting recording is running.
-    public var isRecordingActive: Bool { live.isRunning || meetings.isRecording }
+    public var isRecordingActive: Bool { live.isRunning || meetings.isCapturing }
 
     /// The section the recording indicator row opens.
-    public var recordingSection: AppSection { meetings.isRecording ? .meetings : .live }
+    public var recordingSection: AppSection { meetings.isCapturing ? .meetings : .live }
+
+    /// What the indicator says: a meeting that only transcribes saves no audio.
+    public var recordingLabel: String { meetings.isCapturing && !meetings.isRecording ? "Transcribing" : "Recording" }
 
     /// Opens a pinned sidebar entry: the folder in the Library, or the transcript.
     public func openPinned(_ item: PinnedItem) {
@@ -90,7 +94,14 @@ public final class ShellModel {
     }
 
     /// Starts app-lifetime followers (meeting detection, prompts and auto-capture). Call once at launch; idempotent.
-    public func startBackgroundWork() { meetings.start() }
+    public func startBackgroundWork() {
+        meetings.start()
+        // The indicator follows the live session wherever the user is, not only while the Live screen is shown.
+        if liveFollower == nil {
+            let live = live
+            liveFollower = Task { await live.watchState() }
+        }
+    }
 
     /// Restores the last-used section (Home on first launch).
     public func restore() async { selection = await persistence.load() }

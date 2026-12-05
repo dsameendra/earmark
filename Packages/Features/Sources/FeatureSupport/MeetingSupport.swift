@@ -90,15 +90,26 @@ public protocol MeetingCapturing: Sendable {
     /// Whether the running live caption session is the meeting's own transcript. Live and the menu bar then stop the
     /// whole meeting, never just its transcription.
     func ownsLiveSession() async -> Bool
+    /// The meeting being captured now, so its row is not shown as a finished one.
+    func activeMeetingID() async -> MeetingID?
+    /// Gives a recording that has no live transcript one, stopping the captions that held the live session.
+    func attachLiveTranscript() async -> Bool
 }
 
 extension MeetingCapturing {
     public func notices() -> AsyncStream<[String]> { AsyncStream { $0.finish() } }
     public func ownsLiveSession() async -> Bool { false }
+    public func activeMeetingID() async -> MeetingID? { nil }
+    public func attachLiveTranscript() async -> Bool { false }
 
     public func start(app: MeetingApp, mode: MeetingCaptureMode, targetBundleID: String?) async throws {
         try await start(app: app, mode: mode)
     }
+}
+
+/// Notices that report a change rather than a fault, so they are not shown as warnings.
+public enum MeetingNotice {
+    public static let microphoneChanged = "The microphone changed. Capture continues with the current input device."
 }
 
 // MARK: - Detect meetings

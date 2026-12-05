@@ -29,8 +29,10 @@ struct MeetingSourceControls: View {
     private var microphone: some View {
         DSMenuField(value: model.microphoneName) {
             Picker("Microphone", selection: Binding(get: { model.microphoneUID }, set: { model.chooseMicrophone($0) })) {
-                Text("System Default").tag("")
-                ForEach(model.microphones) { Text($0.name).tag($0.id) }
+                Text(model.globalMicrophoneTitle).tag("").accessibilityIdentifier("meetings.sources.microphone.global")
+                ForEach(model.microphones) { device in
+                    Text(device.name).tag(device.id).accessibilityIdentifier("meetings.sources.microphone.\(device.id)")
+                }
             }
             .pickerStyle(.inline).labelsHidden()
         }
@@ -43,8 +45,8 @@ struct MeetingSourceControls: View {
         let on = model.policy(for: app).recordVideo
         return DSMenuField(value: on ? "Meeting window" : "Off") {
             Picker("Video", selection: Binding(get: { model.policy(for: app).recordVideo }, set: { model.chooseVideo($0, for: app) })) {
-                Text("Off").tag(false)
-                Text("Meeting window").tag(true)
+                Text("Off").tag(false).accessibilityIdentifier("meetings.sources.video.off")
+                Text("Meeting window").tag(true).accessibilityIdentifier("meetings.sources.video.meetingWindow")
             }
             .pickerStyle(.inline).labelsHidden()
         }

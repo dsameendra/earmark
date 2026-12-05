@@ -459,7 +459,7 @@ On `feature/1.2.4-meetings`, 2026-12-05. Entry: the owner chose M3 and popover A
 | 3.3 Captions | In-app transcript and floating overlay shown or hidden independently, on the meeting screen and menu bar. **Not done:** Pause transcription |
 | 3.4 Naming and routing | SCR-023 applied; name on the ready card and the meeting screen; transcript view has Back to meeting and Stop. **Not done:** naming a Live captions session on the Live screen |
 | 3.5 Test support | `-EarmarkTestMeetingState` and `-EarmarkTestMeetings`; three UI tests written and compiled, **not run** |
-| 3.6 Verify and release | Package tests and the app build only (Xcode 27). Gate G3 is open |
+| 3.6 Verify and release | AppCore, Meetings, LiveCaptions, Persistence and Features tests pass (`SeekLatencyTests` and `EditorRenderTests` skipped); the app and UI test bundle build (Xcode 27). Title is tested across checkpoint, transcribe-only stop, finalization, re-run and recovery. Gate G3 is open |
 
 Until the fan-out is wired (N7) the computer audio choice changes the recording only: the live transcript still hears all computer audio, and the interface says so. B-56 has code: the Video control is on the page, including for browser calls.
 

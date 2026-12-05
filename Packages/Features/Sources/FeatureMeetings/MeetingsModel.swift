@@ -119,6 +119,8 @@ public final class MeetingsModel {
     public private(set) var microphones: [AudioDevice] = []
     /// The Meetings microphone override; empty follows Settings > Audio.
     public private(set) var microphoneUID = ""
+    /// The device Settings > Audio chose for everything; used while there is no Meetings override.
+    public private(set) var globalMicrophoneUID = ""
     /// Names typed before a meeting starts, by app.
     public private(set) var plannedTitles: [MeetingApp: String] = [:]
     /// The running meeting's name, as the user gave it. Empty means Earmark names it.
@@ -302,6 +304,7 @@ public final class MeetingsModel {
             group.addTask { await self.watchJobs() }
             group.addTask { await self.watchTranscriptPanel() }
             group.addTask { await self.watchOverlay() }
+            group.addTask { await self.watchChoices() }
         }
     }
 
@@ -344,19 +347,51 @@ public final class MeetingsModel {
         await pendingSave?.value
         for app in MeetingApp.allCases + [.browser] {
             sources[app] = await settings.value(for: SettingsKey.meetingSources(app.rawValue), as: MeetingSourceChoice.self)
-            if policies[app] == nil { policies[app] = await loadPolicy(app) }
         }
         policies[.browser] = await loadPolicy(.browser)
         microphones = await audioDevices.devices().filter(\.isInput)
         microphoneUID = await settings.value(for: SettingsKey.meetingsInputDeviceUID, as: String.self) ?? ""
+        globalMicrophoneUID = await settings.value(for: SettingsKey.inputDeviceUID, as: String.self) ?? ""
         showsTranscriptPanel = await settings.value(for: SettingsKey.meetingShowsTranscript, as: Bool.self) ?? true
         if let extras { overlayEnabled = await extras.isOverlayEnabled() }
     }
 
-    /// "System Default", the chosen device, or a note that it is not connected.
+    /// The microphone capture will use: the Meetings override, else the one in Settings > Audio, else the system default.
     public var microphoneName: String {
-        guard !microphoneUID.isEmpty else { return "System Default" }
-        return microphones.first { $0.id == microphoneUID }?.name ?? "Disconnected device"
+        deviceName(MicrophonePreference.resolve(override: microphoneUID, global: globalMicrophoneUID))
+    }
+
+    /// The choice that follows Settings > Audio, saying what that is now.
+    public var globalMicrophoneTitle: String {
+        "Use global setting (\(deviceName(MicrophonePreference.resolve(override: nil, global: globalMicrophoneUID))))"
+    }
+
+    private func deviceName(_ uid: String?) -> String {
+        guard let uid else { return "System Default" }
+        return microphones.first { $0.id == uid }?.name ?? "System Default (chosen device disconnected)"
+    }
+
+    /// Settings, the menu bar and a plugged-in device change the same values this screen shows.
+    private func watchChoices() async {
+        var keys = [SettingsKey.meetingsInputDeviceUID, SettingsKey.inputDeviceUID]
+        for app in MeetingApp.allCases + [.browser] {
+            keys.append(SettingsKey.meetingPolicy(app.rawValue))
+            keys.append(SettingsKey.meetingSources(app.rawValue))
+        }
+        let streams = keys.map { settings.changes(for: $0) }
+        let devices = audioDevices.changes()
+        await withTaskGroup(of: Void.self) { group in
+            for stream in streams {
+                group.addTask { for await _ in stream { await self.reloadChoices() } }
+            }
+            group.addTask { for await _ in devices { await self.reloadChoices() } }
+        }
+    }
+
+    private func reloadChoices() async {
+        await pendingSave?.value
+        await loadPolicies()
+        await loadSources()
     }
 
     public func chooseMicrophone(_ uid: String) {
@@ -818,18 +853,22 @@ public final class MeetingsModel {
     }
 
     public func setBehavior(_ behavior: MeetingBehavior, for app: MeetingApp) async {
-        var policy = await loadPolicy(app)
-        policy.behavior = behavior
-        policies[app] = policy
-        await settings.set(policy, for: SettingsKey.meetingPolicy(app.rawValue))
+        select(behavior, for: app)
+        await pendingSave?.value
+        policies[app] = await loadPolicy(app)
     }
 
-    /// The Detection menu's selection: shown at once, then saved.
+    /// The Detection choice: shown at once, then saved in order with the other choices, keeping the policy's other fields.
     public func select(_ behavior: MeetingBehavior, for app: MeetingApp) {
         var shown = policy(for: app)
         shown.behavior = behavior
         policies[app] = shown
-        Task { await setBehavior(behavior, for: app) }
+        save { settings in
+            let key = SettingsKey.meetingPolicy(app.rawValue)
+            var stored = await settings.value(for: key, as: MeetingPolicy.self) ?? MeetingPolicy(app: app)
+            stored.behavior = behavior
+            await settings.set(stored, for: key)
+        }
     }
 
     /// MTG-AC-17: flips between auto-record and ask-first for the app.

@@ -251,6 +251,18 @@ struct LiveSessionOrchestratorTests {
         #expect(try await rig.repo.transcript(header.id)?.createdAt == moved)
     }
 
+    @Test("A checkpoint keeps a name given while the session runs")
+    func checkpointKeepsStoredTitle() async throws {
+        let rig = makeRig(script: [.events([.final(segment("first", 0, 1))])])
+        try await rig.orchestrator.start(LiveSessionConfig(source: .mic(deviceUID: nil), saveAsTranscript: true))
+        var header = try #require(rig.repo.allTranscripts.first)
+        header.title = "Release planning"
+        try await rig.repo.save(header)
+        rig.source.send(chunk(0))
+        _ = await rig.orchestrator.stop()
+        #expect(try await rig.repo.transcript(header.id)?.title == "Release planning")
+    }
+
     @Test("A failing checkpoint reports an event but never ends the session; data flushes once the repo recovers")
     func checkpointFailureIsNonFatal() async throws {
         let rig = makeRig(script: [.events([.final(segment("kept", 0, 1))])])

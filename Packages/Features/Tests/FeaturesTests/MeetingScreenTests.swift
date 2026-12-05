@@ -1,5 +1,6 @@
 import AppCore
 @testable import FeatureMeetings
+import FeatureSettings
 import FeatureSupport
 import Foundation
 import Testing
@@ -55,6 +56,25 @@ struct MeetingScreenTests {
         let policy = await settings.value(for: SettingsKey.meetingPolicy("browser"), as: MeetingPolicy.self)
         #expect(policy?.recordVideo == true)
         #expect(model.sourceChoice(for: .teams).computerAudio == .meetingApp)
+    }
+
+    @Test("a choice made here is not undone by Settings, and the microphone named is the one used")
+    func sharedChoices() async {
+        let settings = InMemorySettingsStore()
+        let meetings = model(ScreenCapture(), settings: settings)
+        let pane = MeetingsSettingsModel(store: settings)
+        await pane.load()
+        let following = Task { await pane.observe() }
+        defer { following.cancel() }
+        try? await Task.sleep(for: .milliseconds(50))
+        await meetings.load()
+        meetings.chooseVideo(true, for: .zoom)
+        await settle { pane.policy(for: .zoom).recordVideo }
+        await pane.setBehavior(.autoTranscribe, for: .zoom)
+        #expect(await settings.value(for: SettingsKey.meetingPolicy("zoom"), as: MeetingPolicy.self)?.recordVideo == true)
+        await settings.set("gone-headset", for: SettingsKey.inputDeviceUID)
+        await meetings.loadSources()
+        #expect(meetings.microphoneName == "System Default (chosen device disconnected)")
     }
 
     @Test("a planned name goes to the capture, the screen opens, and Back keeps the meeting running")

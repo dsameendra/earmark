@@ -1,6 +1,6 @@
 # SCR-023: a meeting has its own title
 
-Status: Applied in 1.2.4 Stage 3 (the plan, approved by the owner on 2026-12-05). A rename made on the finished transcript wins over `Meeting.title` when finalization runs again, so a re-run never overwrites it.
+Status: Applied in 1.2.4 Stage 3 (the plan, approved by the owner on 2026-12-05).
 Reason: the owner wants to name or rename a meeting while it runs ([plan](../releases/1.2.4/plan.md)). Today `Meeting` has no title, so there is nowhere to keep a name before a transcript exists (detected, starting, or live transcription failed), and a recorded meeting's title is generated again at finalization.
 
 ## Change
@@ -16,7 +16,7 @@ public struct Meeting: Codable, Sendable, Hashable, Identifiable {
 }
 ```
 
-The title shown and saved is, in order: `Meeting.title`; a draft transcript title the user changed; the generated name. Renaming a running meeting writes both `Meeting.title` and the draft transcript.
+The title shown and saved is, in order: `Meeting.title`; a draft transcript title the user changed; the generated name. Renaming a running meeting writes both `Meeting.title` and the draft transcript. When finalization runs again, a title changed on the finished transcript wins over `Meeting.title`.
 
 ## Not needing a contract change
 

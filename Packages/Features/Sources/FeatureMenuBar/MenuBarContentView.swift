@@ -217,7 +217,7 @@ public struct MenuBarContentView: View {
     private var meetingCaptions: some View {
         VStack(alignment: .leading, spacing: DSSpacing.xs) {
             Toggle(
-                "Floating captions",
+                "Floating overlay",
                 isOn: Binding(get: { model.meetingOverlayEnabled ?? false }, set: { value in Task { await model.setMeetingOverlay(value) } })
             )
             .disabled(model.meetingOverlayEnabled == nil)

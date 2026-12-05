@@ -248,7 +248,10 @@ struct MeetingsSettingsView: View {
             if let diagnostics, diagnostics.isAvailable { MeetingDiagnosticsSection(model: diagnostics) }
         }
         .formStyle(.grouped)
-        .task { await model.load() }
+        .task {
+            await model.load()
+            await model.observe()
+        }
     }
 }
 

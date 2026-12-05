@@ -433,7 +433,10 @@ struct DetectionChoice: View {
         SourceField(title: app.title) {
             DSMenuField(value: title) {
                 Picker(app.title, selection: Binding(get: { model.policy(for: app).behavior }, set: { model.select($0, for: app) })) {
-                    ForEach(MeetingBehavior.allCases, id: \.self) { Text($0.title).tag($0) }
+                    ForEach(MeetingBehavior.allCases, id: \.self) { behavior in
+                        Text(behavior.title).tag(behavior)
+                            .accessibilityIdentifier("meetings.detection.\(app.rawValue).\(behavior.rawValue)")
+                    }
                 }
                 .pickerStyle(.inline).labelsHidden()
             }

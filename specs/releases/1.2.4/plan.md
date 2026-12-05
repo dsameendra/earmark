@@ -376,6 +376,23 @@ Dictation changes; a lane or track per app; per-app volume or mute; single brows
 18. **Transcript view while the meeting runs:** no Speakers, Translate, Export or Summarise until it ends (proposed).
 19. **Tab name:** "Slides" in the meeting screen; the transcript view keeps "Files" (proposed).
 
+## Release defaults
+
+One switch point, `CaptureFeatures` ([SCR-025](../../changes/SCR-025-capture-feature-flags.md)), read from the hidden defaults key `capture.features`. Default builds ship with the "Default" column. **No spike below has run.** Not flagged, because they hold whatever the spikes say: reading the aggregate's own sample rate, listening to the process list instead of polling, rebuilding tap and aggregate when the chosen apps' processes change (this is E1's and E3's "if it fails"), waiting for an app that is not open, and the capture states of 3.3.
+
+| Flag | What it switches | Deciding spike | Default | If the spike fails |
+|---|---|---|---|---|
+| `severalApps` | An interface may offer more than one app. Read by no code yet: there is no picker | E7, E14 (G0) | on | off: one app at a time |
+| `liveRetargeting` | Change a running tap's process list in place, rebuild if that fails | E1 | on | off: always rebuild |
+| `meetingTranscriptUsesMeetingApp` | One capture per source for recorder and captions; the transcript hears the meeting's choice (N7) | E7, E14 (G0) | on | off: two captures, transcript hears all computer audio |
+| `allExcept` | "All apps except chosen" | E2 | on | off: cut |
+| `faceTimeEntry` | "FaceTime and Phone" entry. Read by no code yet | E7 | **off** | stays off |
+| `systemContentPicker` | Video chosen with the system picker. Read by no code yet | S1 | on | off: one grant-based flow |
+| `b06TapBuffersOnly` | Read only the tap's buffers when the layout is unambiguous | E5 (and E4) | on | off: average every buffer |
+| `b07AggregateRate` | Rebuild when the aggregate's rate or stream layout changes | E6 | on | off: rebuild on output switch only |
+| `b10NoAutoStart` | Aggregate auto-start off | E11 | on | off: wait for the first sound |
+| `b11StartIOForPermission` | The permission request starts IO | E8 | on | off: create and destroy a tap |
+
 ## Progress
 
 Status on `feature/1.2.4`, 2026-12-05. "Done" means code and unit tests; nothing here has been checked on a real meeting or on screen yet.

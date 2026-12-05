@@ -285,7 +285,8 @@ final class AppEnvironment {
             overlayPlacement: live.overlay, voiceProfiles: database.voiceProfiles,
             microphonePreview: { uid in MicrophoneSource(deviceUID: uid, permissions: permissions, deviceProvider: audioDevices) })
         settingsDependencies.mediaPurger = MediaPurger(
-            transcripts: database.transcripts, media: database.media, meetings: database.meetings, roots: services.mediaRoots)
+            transcripts: database.transcripts, media: database.media, meetings: database.meetings, roots: services.mediaRoots,
+            attachments: services.workspace.attachmentPurge)
         settingsDependencies.reviewedHuggingFaceModels = { try ReviewedHuggingFaceModels.resolve($0) }
         settingsDependencies.intelligence = services.workspace.intelligence
         settingsDependencies.clearAllChats = { try? await database.chat.clearAll() }
@@ -306,10 +307,12 @@ final class AppEnvironment {
             guard await settings.value(for: SettingsKey.intelligenceSummaryLanguage, as: String.self) == "app" else { return nil }
             return Locale(identifier: "en").localizedString(forLanguageCode: Locale.current.language.languageCode?.identifier ?? "en")
         }
-        return WorkspaceServices(
+        var workspace = WorkspaceServices(
             folders: database.folders, notes: database.notes, attachments: attachments, chat: database.chat,
             intelligence: IntelligenceService(transcripts: database.transcripts, attachments: attachments, outputLanguage: language),
             files: AttachmentFiles(root: root, repository: attachments))
+        workspace.attachmentPurge = AttachmentPurge(root: root, paths: { (try? await attachments.relativePaths(purging: $0)) ?? [] })
+        return workspace
     }
 
     /// Live captions: the orchestrator over the `AudioCapture` sources, the router-chosen engine, LS-EEND streaming

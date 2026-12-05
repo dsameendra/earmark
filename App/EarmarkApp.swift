@@ -4,6 +4,7 @@ import FeatureEditor
 import FeatureMenuBar
 import FeatureSettings
 import FeatureShell
+import FeatureSupport
 import SwiftUI
 
 /// Keeps the app alive as a menu bar item after the main window closes (NAV-AC-16, MENU-AC-01).
@@ -16,11 +17,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Waits for `terminationWork`, but never longer than `terminationTimeout`: a stuck recorder must not block quitting.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let work = Self.terminationWork else { return .terminateNow }
+        let work = Self.terminationWork
+        guard work != nil || !PendingWrites.shared.isEmpty else { return .terminateNow }
         Self.terminationWork = nil
         let reply = TerminationReply(application: sender)
         Task { @MainActor in
-            await work()
+            await PendingWrites.shared.flushAll()
+            await work?()
             reply.send()
         }
         Task { @MainActor in

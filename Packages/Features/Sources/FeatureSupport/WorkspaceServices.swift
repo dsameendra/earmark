@@ -29,6 +29,8 @@ public struct WorkspaceServices: Sendable {
     /// Copies and reads attached files; `nil` hides "Add files".
     public var files: (any AttachmentFileManaging)?
     public let events: WorkspaceEvents
+    /// Deletes attached files when a transcript is permanently deleted; `nil` where there are no files on disk.
+    public var attachmentPurge: AttachmentPurge?
 
     public init(
         folders: any FolderRepository, notes: any NotesRepository, attachments: any AttachmentRepository, chat: any ChatRepository,

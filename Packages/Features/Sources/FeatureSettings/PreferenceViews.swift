@@ -641,7 +641,7 @@ struct StorageSettingsView: View {
                     }
                     if model.isMoving { ProgressView().controlSize(.small) }
                 }
-                Text("Copied media and meeting recordings move with the library. The transcript database stays in Application Support.")
+                Text("Copied media, attached files and meeting recordings move with the library. The transcript database stays in Application Support.")
                     .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
                 if let message = model.errorMessage {
                     Label(message, systemImage: "exclamationmark.triangle").font(DSTypography.caption).foregroundStyle(DSColor.danger)

@@ -628,10 +628,18 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
         var languages = Set(ctx.finals.compactMap(\.languageCode))
         if let fixed = ctx.fixedLanguage { languages.insert(fixed) }
         let usedSpeakers = ctx.speakers.keys.sorted().compactMap { ctx.speakers[$0] }
-        let header = Transcript(
+        var header = Transcript(
             id: id, title: ctx.transcriptTitle, source: .liveCaptions, duration: ctx.clock.now, languages: languages,
             speakers: usedSpeakers, createdAt: ctx.createdAt, modifiedAt: options.now())
         do {
+            // The user may pin, file, rename or delete the transcript while it is still being written.
+            if let stored = try await transcripts.transcript(id) {
+                header.title = stored.title
+                header.tags = stored.tags
+                header.folderID = stored.folderID
+                header.pinOrder = stored.pinOrder
+                header.deletedAt = stored.deletedAt
+            }
             if !batch.isEmpty { try await transcripts.upsertSegments(batch, for: id) }
             try await transcripts.save(header)
             for s in batch where ctx.finalIndex[s.id].map({ ctx.finals[$0] }) == s { ctx.dirty.remove(s.id) }

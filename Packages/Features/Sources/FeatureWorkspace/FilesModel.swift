@@ -72,7 +72,9 @@ public final class FilesModel {
         do {
             for try await event in intelligence.summarize(attachment: attachment) {
                 if case .finished(let markdown) = event {
-                    var changed = attachment
+                    // Read again: the file may have been removed or changed while the summary was written.
+                    let current = try await services.workspace.attachments.attachments(for: transcriptID)
+                    guard var changed = current.first(where: { $0.id == attachment.id }) else { continue }
                     changed.summary = markdown
                     changed.summarizedAt = Date()
                     try await services.workspace.attachments.save(changed)

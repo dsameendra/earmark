@@ -46,7 +46,11 @@ struct Summarizer: Sendable {
             filesMaterial = files
         } else {
             let parts = split(files, tokens: Int(Double(budget) * 0.6))
-            filesMaterial = try await digestAll(parts, style: style, label: "Reading file part", base: 0.7, span: 0.15, skipped: &skipped, progress: progress)
+            do {
+                filesMaterial = try await digestAll(parts, style: style, label: "Reading file part", base: 0.7, span: 0.15, skipped: &skipped, progress: progress)
+            } catch IntelligenceError.failed {
+                filesMaterial = ""  // unreadable files must not cost the transcript its summary; their parts are reported
+            }
         }
         progress(0.9, "Writing the summary")
         let draft = try await compose(style: style, material: transcriptMaterial, notes: cappedNotes, files: filesMaterial, language: outputLanguage)
@@ -56,7 +60,8 @@ struct Summarizer: Sendable {
     // MARK: Map and merge
 
     /// Digests each part, then merges. When the merged digests are still too long they are digested again, level by level.
-    private func digestAll(
+    /// Throws when nothing could be read: a summary written from no material would be invented.
+    func digestAll(
         _ parts: [String], style: SummaryStyle, label: String, base: Double, span: Double, skipped: inout [Int],
         progress: @Sendable (Double, String) -> Void
     ) async throws -> String {
@@ -71,6 +76,7 @@ struct Summarizer: Sendable {
             }
         }
         var rendered = ChunkDigest.merged(digests).rendered
+        guard !rendered.isEmpty else { throw IntelligenceError.failed("None of the text could be read to summarise it.") }
         debugLog("\(label): \(parts.count) parts, \(digests.count) digests, merged ~\(TokenEstimate.tokens(rendered)) tokens, budget \(budget)")
         var level = 0
         // Hierarchical merge: digest the digests until they fit.
@@ -83,7 +89,11 @@ struct Summarizer: Sendable {
                 if let d = try? await digestSplittingIfTooLong(group, style: style, depth: 0) { next.append(d) }
             }
             let merged = ChunkDigest.merged(next).rendered
-            if merged.count >= rendered.count { rendered = String(merged.prefix(max(1, budget * 2))); break }
+            // A level that produced nothing, or did not shrink, ends the merge: keep what there is, cut to size.
+            if merged.isEmpty || merged.count >= rendered.count {
+                rendered = String((merged.isEmpty ? rendered : merged).prefix(max(1, budget * 2)))
+                break
+            }
             rendered = merged
             level += 1
             debugLog("merge level \(level): ~\(TokenEstimate.tokens(rendered)) tokens")

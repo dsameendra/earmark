@@ -43,6 +43,18 @@ struct RetrievalTests {
         #expect(top.first?.source.label == "c0")
     }
 
+    @Test func manyMatchesLeftOutOfTheReRankDoNotOutrankTheReRankedOnes() {
+        struct Flat: SentenceEmbedding {
+            func vector(for text: String) -> [Double]? { [1, 0] }
+        }
+        // One strong match among more weak ones than are re-ranked.
+        let weak = (0..<80).map { "budget item \($0)" }
+        let unrelated = (0..<300).map { "weather report \($0) sunshine and showers" }
+        let ranked = Retriever.rank(
+            question: "budget deadline", chunks: chunks(weak + ["budget deadline"] + unrelated), limit: 5, embedding: Flat())
+        #expect(ranked.first?.text == "budget deadline")
+    }
+
     @Test func cosineOfIdenticalVectorsIsOneAndOrthogonalIsZero() {
         #expect(abs(Retriever.cosineSimilarity([1, 2, 3], [1, 2, 3]) - 1) < 1e-9)
         #expect(Retriever.cosineSimilarity([1, 0], [0, 1]) == 0)

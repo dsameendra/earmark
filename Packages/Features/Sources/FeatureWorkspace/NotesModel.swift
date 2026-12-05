@@ -15,6 +15,7 @@ public final class NotesModel {
     public var markdown: String = "" {
         didSet {
             guard markdown != oldValue, isLoaded, !isApplying else { return }
+            markDirty()
             scheduleSave()
         }
     }
@@ -30,6 +31,7 @@ public final class NotesModel {
     public var includeNotes = true
     public var includeFiles = true
     public private(set) var errorMessage: String?
+    public func dismissError() { errorMessage = nil }
 
     public let transcriptID: TranscriptID
     @ObservationIgnored private let services: AppServices
@@ -37,10 +39,16 @@ public final class NotesModel {
     @ObservationIgnored private var summaryTask: Task<Void, Never>?
     @ObservationIgnored private var isApplying = false
     @ObservationIgnored private var summaryStyle: SummaryStyle?
+    /// The page differs from what is stored. Only then is it written, so a page that was merely read is never saved over.
+    @ObservationIgnored private var isDirty = false
+    @ObservationIgnored private var writing: Task<Void, Never>?
+    @ObservationIgnored private var writesInFlight = 0
+    @ObservationIgnored private let pending: PendingWrites
 
-    public init(transcriptID: TranscriptID, services: AppServices) {
+    public init(transcriptID: TranscriptID, services: AppServices, pending: PendingWrites = .shared) {
         self.transcriptID = transcriptID
         self.services = services
+        self.pending = pending
     }
 
     public var isSummarizing: Bool {
@@ -51,7 +59,14 @@ public final class NotesModel {
     // MARK: Loading and saving
 
     public func load() async {
-        let stored = try? await services.workspace.notes.notes(for: transcriptID)
+        let stored: TranscriptNotes?
+        do {
+            stored = try await services.workspace.notes.notes(for: transcriptID)
+        } catch {
+            // Not loaded: the page stays read-only, so an empty editor can never be saved over notes that are there.
+            errorMessage = "The notes could not be read. \(String(describing: error))"
+            return
+        }
         apply(stored?.markdown ?? "")
         summarizedAt = stored?.summarizedAt
         summaryStyle = stored?.summaryStyle
@@ -76,6 +91,22 @@ public final class NotesModel {
         isApplying = false
     }
 
+    /// Picks up a page written elsewhere (a summary that finished after this page was reopened), unless there are edits here.
+    public func reloadIfClean() async {
+        guard isLoaded, !isDirty, writesInFlight == 0 else { return }
+        guard let stored = try? await services.workspace.notes.notes(for: transcriptID) else { return }
+        guard !isDirty, writesInFlight == 0, stored.markdown != markdown else { return }
+        apply(stored.markdown)
+        summarizedAt = stored.summarizedAt
+        summaryStyle = stored.summaryStyle
+        versions = (try? await services.workspace.notes.versions(for: transcriptID)) ?? []
+    }
+
+    private func markDirty() {
+        isDirty = true
+        pending.add(self) { await self.flush() }
+    }
+
     private func scheduleSave() {
         showsSummaryNotice = false
         saveTask?.cancel()
@@ -94,15 +125,34 @@ public final class NotesModel {
         await save()
     }
 
+    /// Writes the page if it has edits, after any write already on its way, and returns once it is stored.
     private func save() async {
+        let previous = writing
+        guard isDirty else {
+            await previous?.value
+            return
+        }
+        isDirty = false
+        writesInFlight += 1
         let notes = TranscriptNotes(
             transcriptID: transcriptID, markdown: markdown, updatedAt: Date(), summarizedAt: summarizedAt, summaryStyle: summaryStyle)
-        do {
-            try await services.workspace.notes.save(notes)
-            services.workspace.events.send(.notesChanged(transcriptID))
-        } catch {
-            errorMessage = String(describing: error)
+        // Its own task: cancelling the autosave delay must not cancel a write that has started.
+        let task = Task {
+            await previous?.value
+            do {
+                try await services.workspace.notes.save(notes)
+                errorMessage = nil
+                writesInFlight -= 1
+                services.workspace.events.send(.notesChanged(transcriptID))
+            } catch {
+                writesInFlight -= 1
+                isDirty = true
+                errorMessage = "The notes could not be saved. \(String(describing: error))"
+            }
         }
+        writing = task
+        await task.value
+        if !isDirty && writesInFlight == 0 { pending.remove(self) }
     }
 
     // MARK: Summary
@@ -110,7 +160,7 @@ public final class NotesModel {
     /// Replaces the page with a summary of the transcript (and, when switched on, the notes already on the page and attached
     /// files). The page as it was is saved as a version first, so nothing the user wrote is lost.
     public func summarize() {
-        guard !isSummarizing, let intelligence = services.workspace.intelligence else { return }
+        guard isLoaded, !isSummarizing, let intelligence = services.workspace.intelligence else { return }
         summaryTask?.cancel()
         errorMessage = nil
         skippedParts = []
@@ -128,11 +178,14 @@ public final class NotesModel {
                     case .progress(let fraction, let detail): summaryState = .running(fraction: fraction, detail: detail)
                     case .skipped(let part): skippedParts.append(part)
                     case .finished(let result):
-                        let version = NotesVersion(transcriptID: transcriptID, markdown: before, reason: .beforeSummary)
+                        // Keep what is stored now: the page may have been reopened and edited while the summary was written.
+                        let stored = try await services.workspace.notes.notes(for: transcriptID)
+                        let version = NotesVersion(transcriptID: transcriptID, markdown: stored?.markdown ?? before, reason: .beforeSummary)
                         try await services.workspace.notes.save(version)
                         summarizedAt = Date()
                         summaryStyle = chosen
                         apply(result)
+                        markDirty()
                         await save()
                         versions = (try? await services.workspace.notes.versions(for: transcriptID)) ?? []
                         showsSummaryNotice = true
@@ -173,6 +226,7 @@ public final class NotesModel {
         let current = NotesVersion(transcriptID: transcriptID, markdown: markdown, reason: .beforeRestore)
         try? await services.workspace.notes.save(current)
         apply(version.markdown)
+        markDirty()
         await save()
         versions = (try? await services.workspace.notes.versions(for: transcriptID)) ?? []
     }

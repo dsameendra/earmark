@@ -43,7 +43,8 @@ public enum DiskMeasure {
 
 /// Moving the library's files to a new base folder (LIB-AC-13 "move/confirm").
 ///
-/// `Library/` (media copied in) and `Meetings/` (recordings) move together so relative media paths keep resolving. The
+/// `Library/` (media copied in), `Attachments/` (slides and files) and `Meetings/` (recordings) move together so relative paths
+/// keep resolving. The
 /// transcript database is not moved. ``plan(from:to:movesMeetings:)`` validates and measures without touching anything, so the
 /// UI can ask for confirmation; ``move(_:)`` then performs it and undoes a partial move if anything fails.
 public enum StorageRelocation {
@@ -75,8 +76,8 @@ public enum StorageRelocation {
     }
 
     private static func folderNames(movesMeetings: Bool) -> [String] {
-        movesMeetings
-            ? [LibraryLocation.libraryFolderName, LibraryLocation.meetingsFolderName] : [LibraryLocation.libraryFolderName]
+        [LibraryLocation.libraryFolderName, LibraryLocation.attachmentsFolderName]
+            + (movesMeetings ? [LibraryLocation.meetingsFolderName] : [])
     }
 
     private static func isNonEmptyFolder(_ url: URL) -> Bool {

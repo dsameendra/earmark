@@ -24,6 +24,9 @@ public enum DocumentTextExtractor {
 
     public static func pdfPages(at url: URL) async throws -> [ExtractedPage] {
         guard let document = PDFDocument(url: url) else { throw AppError.other("This PDF could not be opened.") }
+        guard !document.isLocked else {
+            throw AppError.other("This PDF is password protected. Remove the password (open it in Preview and export a copy), then add it again.")
+        }
         var pages: [ExtractedPage] = []
         for index in 0..<document.pageCount {
             try Task.checkCancellation()

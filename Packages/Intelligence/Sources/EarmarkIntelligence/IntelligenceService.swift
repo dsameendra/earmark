@@ -64,14 +64,12 @@ public struct IntelligenceService: IntelligenceServicing {
                     var material = text
                     if TokenEstimate.tokens(text) > summarizer.budget {
                         // Long file: digest parts first, then summarise the digests.
-                        var digests: [ChunkDigest] = []
+                        var skipped: [Int] = []
                         let parts = summarizer.split(text, tokens: Int(Double(summarizer.budget) * 0.6))
-                        for (index, part) in parts.enumerated() {
-                            try Task.checkCancellation()
-                            continuation.yield(.progress(fraction: Double(index) / Double(parts.count), detail: "Reading part \(index + 1) of \(parts.count)"))
-                            if let digest = try? await model.digest(text: part, style: .general) { digests.append(digest) }
-                        }
-                        material = ChunkDigest.merged(digests).rendered
+                        material = try await summarizer.digestAll(
+                            parts, style: .general, label: "Reading part", base: 0, span: 0.85, skipped: &skipped
+                        ) { fraction, detail in continuation.yield(.progress(fraction: fraction, detail: detail)) }
+                        for part in skipped { continuation.yield(.skipped(part: part)) }
                     }
                     continuation.yield(.progress(fraction: 0.9, detail: "Writing the summary"))
                     let summary = try await model.summarizeDocument(text: material, perPage: attachment.role == .slides, outputLanguage: language)

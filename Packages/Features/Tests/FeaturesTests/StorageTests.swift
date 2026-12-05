@@ -98,6 +98,7 @@ import Testing
         defer { box.cleanUp() }
         try box.write(1_000, to: "Library/Media/a/talk.m4a", under: box.base)
         try box.write(2_000, to: "Meetings/m1/mix.m4a", under: box.base)
+        try box.write(500, to: "Attachments/t/a/deck.pdf", under: box.base)
         let store = InMemorySettingsStore()
         let activated = ActivatedBases()
         let storage = model(box, store: store, activated: activated)
@@ -107,6 +108,7 @@ import Testing
         let fm = FileManager.default
         #expect(fm.fileExists(atPath: box.target.appendingPathComponent("Library/Media/a/talk.m4a").path))
         #expect(fm.fileExists(atPath: box.target.appendingPathComponent("Meetings/m1/mix.m4a").path))
+        #expect(fm.fileExists(atPath: box.target.appendingPathComponent("Attachments/t/a/deck.pdf").path))
         #expect(!fm.fileExists(atPath: box.base.appendingPathComponent("Library").path))
         #expect(await store.value(for: SettingsKey.libraryLocation, as: String.self) == storage.libraryLocation.value)
         #expect(storage.libraryLocation.value.hasSuffix("/target") && storage.pendingMove == nil && storage.movedNotice != nil)

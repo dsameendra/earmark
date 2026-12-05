@@ -162,6 +162,9 @@ public final class TranscriptEditorModel {
     @ObservationIgnored private var needsHeaderWrite = false
     @ObservationIgnored private var debounce: Task<Void, Never>?
     @ObservationIgnored private var writeChain: Task<Void, Never> = Task {}
+    /// Pin and folder changes made on this page and not yet written (otherwise the stored values win).
+    @ObservationIgnored private var changedPin = false
+    @ObservationIgnored private var changedFolder = false
     @ObservationIgnored private var ioChain: Task<Void, Never> = Task {}
     @ObservationIgnored private let persistDelay: Duration
 
@@ -229,7 +232,10 @@ public final class TranscriptEditorModel {
     /// Changes the transcript header and schedules it to be saved.
     func updateHeader(_ change: (inout Transcript) -> Void) {
         guard var current = transcript else { return }
+        let before = current
         change(&current)
+        if current.pinOrder != before.pinOrder { changedPin = true }
+        if current.folderID != before.folderID { changedFolder = true }
         transcript = current
         needsHeaderWrite = true
         schedulePersist()
@@ -458,7 +464,7 @@ public final class TranscriptEditorModel {
             if current.mediaAssetID != asset.id {
                 current.mediaAssetID = asset.id
                 transcript = current
-                try await repository.save(current)
+                try await save(current, keepingPin: changedPin, keepingFolder: changedFolder)
             }
         } catch {
             persistenceError = error.localizedDescription
@@ -666,6 +672,23 @@ public final class TranscriptEditorModel {
 
     // MARK: Persistence (EDIT-AC-18)
 
+    /// Saves this page's header without undoing what the sidebar or Library changed since it was read: title, tags,
+    /// deletion, and (unless changed here) pin and folder stay as stored. A transcript purged meanwhile is not recreated.
+    private func save(_ header: Transcript, keepingPin: Bool, keepingFolder: Bool) async throws {
+        guard let stored = try await repository.transcript(header.id) else { return }
+        var merged = header
+        merged.title = stored.title
+        merged.tags = stored.tags
+        merged.deletedAt = stored.deletedAt
+        if !keepingPin { merged.pinOrder = stored.pinOrder }
+        if !keepingFolder { merged.folderID = stored.folderID }
+        try await repository.save(merged)
+        transcript?.title = merged.title
+        transcript?.tags = merged.tags
+        if !changedPin { transcript?.pinOrder = merged.pinOrder }
+        if !changedFolder { transcript?.folderID = merged.folderID }
+    }
+
     private func schedulePersist() {
         debounce?.cancel()
         debounce = Task { [weak self, persistDelay] in
@@ -697,6 +720,8 @@ public final class TranscriptEditorModel {
         dirtyIDs = []
         needsFullWrite = false
         needsHeaderWrite = false
+        let (ownsPin, ownsFolder) = (changedPin, changedFolder)
+        if header != nil { (changedPin, changedFolder) = (false, false) }
         let snapshot = full ? segments : segments.filter { ids.contains($0.id) }
         let repository = repository
         let id = transcriptID
@@ -709,7 +734,7 @@ public final class TranscriptEditorModel {
                 } else if !snapshot.isEmpty {
                     try await repository.upsertSegments(snapshot, for: id)
                 }
-                if let header { try await repository.save(header) }
+                if let header { try await self?.save(header, keepingPin: ownsPin, keepingFolder: ownsFolder) }
             } catch {
                 self?.persistenceError = error.localizedDescription
             }

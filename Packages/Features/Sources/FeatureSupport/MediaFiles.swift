@@ -40,6 +40,38 @@ public enum MediaFiles {
     }
 }
 
+/// The attached slides and files a permanent delete takes with it (SCR-020).
+public struct AttachmentPurge: Sendable {
+    private let root: @Sendable () async -> URL
+    private let paths: @Sendable ([TranscriptID]) async -> [String]
+
+    /// - Parameters:
+    ///   - root: the library's `Attachments` folder.
+    ///   - paths: the stored relative paths of the attachments that go when these transcripts are purged.
+    public init(root: @escaping @Sendable () async -> URL, paths: @escaping @Sendable ([TranscriptID]) async -> [String]) {
+        self.root = root
+        self.paths = paths
+    }
+
+    /// Removes each attachment's own folder (`<transcript>/<attachment>`), then the transcript folder once it is empty. By
+    /// attachment, not by transcript: a meeting's final transcript keeps files stored under its live draft's folder.
+    func removeFiles(purging ids: [TranscriptID]) async {
+        let stored = await paths(ids)
+        guard !stored.isEmpty else { return }
+        let base = await root()
+        let fm = FileManager.default
+        for relative in stored where MediaFiles.isSafe(relative) {
+            let parts = relative.split(separator: "/")
+            guard parts.count >= 2 else { continue }
+            let parent = base.appending(path: String(parts[0]), directoryHint: .isDirectory)
+            try? fm.removeItem(at: parent.appending(path: String(parts[1]), directoryHint: .isDirectory))
+            if let left = try? fm.contentsOfDirectory(atPath: parent.path), left.allSatisfy({ $0 == ".DS_Store" }) {
+                try? fm.removeItem(at: parent)
+            }
+        }
+    }
+}
+
 /// Permanently removes transcripts together with the media files the library owns (LIB-AC-08, LIB-AC-09).
 ///
 /// Files are removed first, then the rows, so a failure leaves a retryable transcript rather than orphaned files. Only
@@ -51,10 +83,13 @@ public struct MediaPurger: Sendable {
     private let meetings: (any MeetingRepository)?
     private let roots: @Sendable () async -> [URL]
 
+    private let attachments: AttachmentPurge?
+
     public init(
         transcripts: any TranscriptRepository, media: (any MediaRepository)?, meetings: (any MeetingRepository)?,
-        roots: @escaping @Sendable () async -> [URL] = { MediaFiles.defaultRoots }
+        roots: @escaping @Sendable () async -> [URL] = { MediaFiles.defaultRoots }, attachments: AttachmentPurge? = nil
     ) {
+        self.attachments = attachments
         self.transcripts = transcripts
         self.media = media
         self.meetings = meetings
@@ -65,6 +100,7 @@ public struct MediaPurger: Sendable {
     public func purge(_ ids: [TranscriptID]) async throws {
         let plan = await makePlan(for: ids)
         await removeFiles(plan)
+        await attachments?.removeFiles(purging: ids)
         try await transcripts.purge(ids)
         for id in plan.assets { try? await media?.softDelete(id) }
         for id in plan.meetings { try? await meetings?.softDelete(id) }
@@ -76,6 +112,7 @@ public struct MediaPurger: Sendable {
         let expired = try await transcripts.list(LibraryQuery(deletedOnly: true)).filter { ($0.deletedAt ?? .distantFuture) < date }
         let plan = await makePlan(for: expired.map(\.id))
         await removeFiles(plan)
+        await attachments?.removeFiles(purging: expired.map(\.id))
         let removed = try await transcripts.purgeDeleted(before: date)
         for id in plan.assets { try? await media?.softDelete(id) }
         for id in plan.meetings { try? await meetings?.softDelete(id) }

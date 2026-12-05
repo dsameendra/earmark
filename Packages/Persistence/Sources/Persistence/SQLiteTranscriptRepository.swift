@@ -146,6 +146,7 @@ public struct SQLiteTranscriptRepository: TranscriptRepository {
                         sql: "DELETE FROM transcript WHERE id IN (\(placeholders(chunk.count)))",
                         arguments: StatementArguments(Array(chunk)))
                 }
+                try Self.purgeOrphanedWorkspace(db)
             }
         }
     }
@@ -155,7 +156,9 @@ public struct SQLiteTranscriptRepository: TranscriptRepository {
             try await writer.write { db in
                 try db.execute(
                     sql: "DELETE FROM transcript WHERE deletedAt IS NOT NULL AND deletedAt < ?", arguments: [date.epoch])
-                return db.changesCount
+                let removed = db.changesCount
+                try Self.purgeOrphanedWorkspace(db)
+                return removed
             }
         }
     }
@@ -195,6 +198,18 @@ public struct SQLiteTranscriptRepository: TranscriptRepository {
     }
 
     // MARK: Internals
+
+    /// The workspace tables (notes, versions, chat, attachments) have no foreign key to `transcript`, so a permanent delete
+    /// removes their rows here, together with any left behind by earlier versions. Triggers keep the search indexes in step.
+    static func purgeOrphanedWorkspace(_ db: GRDB.Database) throws {
+        let orphan = "transcriptID NOT IN (SELECT id FROM transcript)"
+        for table in ["attachmentPage", "slideLink"] {
+            try db.execute(sql: "DELETE FROM \(table) WHERE attachmentID IN (SELECT id FROM attachment WHERE \(orphan))")
+        }
+        for table in ["attachment", "chatMessage", "notesVersion", "transcriptNotes"] {
+            try db.execute(sql: "DELETE FROM \(table) WHERE \(orphan)")
+        }
+    }
 
     private func updateDeletedAt(_ ids: [TranscriptID], to value: Double?, onlyIfLive: Bool) async throws {
         try await wrapAsync {

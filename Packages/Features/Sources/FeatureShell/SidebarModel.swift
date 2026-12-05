@@ -246,9 +246,8 @@ public final class SidebarModel {
             folder.pinOrder = nil
             try? await services.workspace.folders.save(folder)
             services.workspace.events.send(.foldersChanged)
-        case .transcript(var transcript):
-            transcript.pinOrder = nil
-            try? await services.transcripts.save(transcript)
+        case .transcript(let transcript):
+            await setPinOrder(nil, of: transcript.id)
             services.workspace.events.send(.libraryChanged)
         }
         await reloadPinned()
@@ -298,6 +297,13 @@ public final class SidebarModel {
         await renumber(order)
     }
 
+    /// Changes only the pin on the stored transcript: the sidebar's own copy may predate a rename or a speaker edit.
+    private func setPinOrder(_ order: Int?, of id: TranscriptID) async {
+        guard var stored = try? await services.transcripts.transcript(id) else { return }
+        stored.pinOrder = order
+        try? await services.transcripts.save(stored)
+    }
+
     private func renumber(_ order: [PinnedItem]) async {
         for (position, item) in order.enumerated() {
             switch item {
@@ -305,10 +311,9 @@ public final class SidebarModel {
                 guard folder.pinOrder != position else { continue }
                 folder.pinOrder = position
                 try? await services.workspace.folders.save(folder)
-            case .transcript(var transcript):
+            case .transcript(let transcript):
                 guard transcript.pinOrder != position else { continue }
-                transcript.pinOrder = position
-                try? await services.transcripts.save(transcript)
+                await setPinOrder(position, of: transcript.id)
             }
         }
         await reloadPinned()

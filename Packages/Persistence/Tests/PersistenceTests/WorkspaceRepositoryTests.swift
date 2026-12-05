@@ -29,6 +29,35 @@ struct WorkspaceRepositoryTests {
         #expect(t.folderID == nil)
     }
 
+    @Test(arguments: [false, true]) func permanentDeleteRemovesTheWorkspace(expired: Bool) async throws {
+        let db = try makeDB()
+        let gone = makeTranscript("Gone")
+        let kept = makeTranscript("Kept")
+        for t in [gone, kept] {
+            try await db.transcripts.save(t)
+            try await db.notes.save(TranscriptNotes(transcriptID: t.id, markdown: "zeppelin"))
+            try await db.notes.save(NotesVersion(transcriptID: t.id, markdown: "older", reason: .checkpoint))
+            try await db.chat.save(ChatMessage(transcriptID: t.id, role: .user, text: "hello"))
+            let file = Attachment(transcriptID: t.id, role: .slides, kind: .pdf, title: "Deck", relativePath: "\(t.title)/a/d.pdf", pageCount: 1)
+            try await db.attachments.save(file)
+            try await db.attachments.replacePages([AttachmentPage(attachmentID: file.id, index: 0, text: "page")], for: file.id)
+            try await db.attachments.replaceLinks([SlideLink(attachmentID: file.id, page: 0, time: 1)], for: file.id)
+            try await db.attachments.softDelete(file.id)
+        }
+        #expect(try await db.attachments.relativePaths(purging: [gone.id]) == ["Gone/a/d.pdf"])
+        if expired {
+            try await db.transcripts.softDelete([gone.id], at: Date(timeIntervalSince1970: 1))
+            #expect(try await db.transcripts.purgeDeleted(before: Date(timeIntervalSince1970: 2)) == 1)
+        } else {
+            try await db.transcripts.purge([gone.id])
+        }
+        for table in ["transcriptNotes", "notesVersion", "chatMessage", "attachment", "attachmentPage", "slideLink"] {
+            let count = try await db.writer.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM \(table)") }
+            #expect(count == 1, "\(table)")
+        }
+        #expect(try await db.transcripts.list(LibraryQuery(text: "zeppelin")).map(\.id) == [kept.id])
+    }
+
     @Test func pinnedTranscriptsListInPinOrder() async throws {
         let db = try makeDB()
         var a = makeTranscript("A")

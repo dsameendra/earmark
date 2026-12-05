@@ -170,7 +170,7 @@ public final class StorageSettingsModel {
 
     /// Measures library, models, recordings and caches off the main actor.
     public func refreshBreakdown() async {
-        let library = [LibraryLocation.libraryRoot(base: currentBase)] + databaseFiles
+        let library = [LibraryLocation.libraryRoot(base: currentBase), LibraryLocation.attachmentsRoot(base: currentBase)] + databaseFiles
         let recordings = meetingsRoot
         let caches = cachesDirectory
         let modelBytes = modelUsage.totalBytes

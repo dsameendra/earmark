@@ -88,7 +88,8 @@ public final class LibraryModel {
 
     private var purger: MediaPurger {
         MediaPurger(
-            transcripts: services.transcripts, media: services.media, meetings: services.meetings, roots: services.mediaRoots)
+            transcripts: services.transcripts, media: services.media, meetings: services.meetings, roots: services.mediaRoots,
+            attachments: services.workspace.attachmentPurge)
     }
 
     // MARK: Query
@@ -269,6 +270,7 @@ public final class LibraryModel {
             copy.modifiedAt = stamp
             copy.deletedAt = nil
             copy.revisionOf = nil
+            copy.pinOrder = nil
             var fresh = segments
             for index in fresh.indices { fresh[index].id = SegmentID() }
             try await transcripts.save(copy)

@@ -454,3 +454,31 @@ struct RecorderTests {
         mic.finish()
     }
 }
+
+@Suite("Meeting video window choice and start", .timeLimit(.minutes(1)))
+struct VideoWindowTests {
+    private func window(_ bundleID: String, _ title: String, _ width: Double) -> ScreenCaptureVideoRecorder.WindowCandidate {
+        ScreenCaptureVideoRecorder.WindowCandidate(bundleID: bundleID, title: title, width: width, height: 600)
+    }
+
+    private func choose(_ windows: [ScreenCaptureVideoRecorder.WindowCandidate], _ app: MeetingApp, _ target: String?) -> Int? {
+        ScreenCaptureVideoRecorder.chooseWindow(windows, app: app, targetBundleID: target, signatures: MeetingAppSignature.defaults)
+    }
+
+    @Test("a browser call records only the chosen browser")
+    func chosenBrowser() {
+        let windows = [window("com.google.Chrome", "News", 1600), window("com.apple.Safari", "Call", 900)]
+        #expect(choose(windows, .browser, "com.apple.WebKit") == 1)
+        #expect(choose(windows, .browser, "com.google.Chrome") == 0)
+        #expect(choose(windows, .browser, "org.mozilla.firefox") == nil)
+        #expect(choose(windows, .browser, nil) == 0)
+    }
+
+    @Test("a meeting app's largest window wins, and nothing matching is nothing")
+    func largest() {
+        let windows = [window("us.zoom.xos", "Home", 400), window("us.zoom.xos", "Meeting", 1200), window("other.app", "", 2000)]
+        #expect(choose(windows, .zoom, nil) == 1)
+        #expect(choose([windows[2]], .zoom, nil) == nil)
+    }
+}
+

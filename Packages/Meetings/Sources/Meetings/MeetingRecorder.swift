@@ -25,6 +25,8 @@ public struct MeetingRecorderConfig: Sendable {
     public var drainGrace: TimeInterval
     /// Tracks starting at different host times are aligned by padding the later one with silence up to this much.
     public var maxStartAlignmentSeconds: TimeInterval
+    /// How long `stop()` waits for video that is still starting (for example behind the permission prompt).
+    public var videoStartGrace: TimeInterval = 2
 
     public init(
         flushIntervalSeconds: TimeInterval = 2, minimumFreeBytesToStart: Int64 = 1_000_000_000,
@@ -69,6 +71,9 @@ public actor MeetingRecorder: BookmarkingRecorder {
     private var framesSinceFlush = 0
     private var result: Recording?
     private var videoRunning = false
+    private var videoStarting = false
+    /// `stop()` is closing the recording: video that starts now is discarded.
+    private var closing = false
     private var videoFollower: Task<Void, Never>?
     /// Closing the movie after a halt; `stop()` waits for it.
     private var videoClosing: Task<Void, Never>?
@@ -124,19 +129,29 @@ public actor MeetingRecorder: BookmarkingRecorder {
             Task { [weak self] in for await chunk in remote { await self?.ingest(.remote, chunk) } },
         ]
         broadcaster.send(.started(directory: dir))
-        if recording.includeVideo, let video { await startVideo(video, in: dir) }
+        // Not awaited: the window lookup and the first-use permission prompt must not hold up the meeting.
+        if recording.includeVideo, let video {
+            videoStarting = true
+            let target = session.videoTargetBundleID
+            Task { await self.startVideo(video, target: target, in: dir) }
+        }
     }
 
-    private func startVideo(_ video: any MeetingVideoRecording, in dir: URL) async {
+    /// Why there is no video when no window of the meeting app was found.
+    public static let noWindowReason = "no meeting window was found"
+
+    private func startVideo(_ video: any MeetingVideoRecording, target: String?, in dir: URL) async {
+        defer { videoStarting = false }
         do {
-            try await video.start(app: session.app, to: dir.appendingPathComponent(Self.videoFile))
+            try await video.start(app: session.app, targetBundleID: target, to: dir.appendingPathComponent(Self.videoFile))
         } catch {
             // Video (Screen Recording permission, no window) must never stop audio recording.
             log.error("video start failed: \(String(describing: error), privacy: .public)")
-            broadcaster.send(.videoFailed(reason: String(describing: error)))
+            let missing = (error as? VideoRecordingError) == .noMeetingWindow
+            broadcaster.send(.videoFailed(reason: missing ? Self.noWindowReason : String(describing: error)))
             return
         }
-        guard state == .recording, var manifest else {
+        guard state == .recording, !closing, var manifest else {
             try? await video.stop()  // stopped or halted while the video was starting
             try? FileManager.default.removeItem(at: dir.appendingPathComponent(Self.videoFile))  // not in any manifest
             return
@@ -156,6 +171,8 @@ public actor MeetingRecorder: BookmarkingRecorder {
         if let result { return result }
         guard state == .recording || state == .halted, let directory, manifest != nil else { throw RecorderError.notRecording }
         await drainConsumers()
+        await waitForVideoStart()
+        closing = true
         for writer in writers.values { try? writer.close() }
         writers = [:]
         await videoClosing?.value
@@ -172,6 +189,11 @@ public actor MeetingRecorder: BookmarkingRecorder {
         broadcaster.send(.stopped(outcome.recording))
         broadcaster.finish()
         return outcome.recording
+    }
+
+    private func waitForVideoStart() async {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(config.videoStartGrace))
+        while videoStarting, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(20)) }
     }
 
     /// The movie keeps what it has and is still closed by `stop()`; audio carries on.
@@ -435,13 +457,21 @@ public enum RecordingRecovery {
             }.value
             let existing = try? await meetings?.meetings().first { $0.id == manifest.meetingID }
             var meeting = existing ?? Meeting(id: manifest.meetingID, app: manifest.app, startedAt: manifest.startedAt)
-            meeting.endedAt = meeting.endedAt ?? manifest.startedAt.addingTimeInterval(outcome.recording.duration)
-            meeting.recording = outcome.recording
+            var recording = outcome.recording
+            // An interrupted movie can be unplayable. It stays on disk but the meeting does not claim to have video.
+            if let video = outcome.manifest.tracks.first(where: { $0.role == .video }),
+                await !Self.isPlayableVideo(dir.appendingPathComponent(video.relativePath))
+            {
+                recording.tracks.removeAll { $0.role == .video }
+            }
+            meeting.endedAt = meeting.endedAt ?? manifest.startedAt.addingTimeInterval(recording.duration)
+            meeting.recording = recording
             do { try await meetings?.save(meeting) } catch {
                 log.error("recovery could not save the meeting; will retry at next launch: \(String(describing: error), privacy: .public)")
                 continue
             }
             var finished = outcome.manifest
+            if !recording.tracks.contains(where: { $0.role == .video }) { finished.tracks.removeAll { $0.role == .video } }
             if outcome.mixError == nil {
                 finished.state = .finalized
                 try? finished.write(to: dir)
@@ -449,6 +479,15 @@ public enum RecordingRecovery {
             out.append(RecoveredRecording(directory: dir, meeting: meeting, manifest: finished))
         }
         return out
+    }
+
+    /// A video track with a length can be played; a file cut off before its index was written cannot.
+    static func isPlayableVideo(_ url: URL) async -> Bool {
+        let asset = AVURLAsset(url: url)
+        guard let tracks = try? await asset.loadTracks(withMediaType: .video), !tracks.isEmpty,
+            let duration = try? await asset.load(.duration).seconds
+        else { return false }
+        return duration > 0
     }
 
     private static let log = AppLog.logger("meetings.recovery")

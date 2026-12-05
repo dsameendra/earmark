@@ -134,6 +134,11 @@ struct SystemMeetingSources: MeetingAudioSourceProviding {
             permissions: permissions)
     }
 
+    func videoTargetBundleID(for app: MeetingApp) -> String? {
+        guard app == .meet || app == .browser else { return nil }
+        return Self.bundleID(for: app, chosen: targets.target(for: app))
+    }
+
     func remoteSource(for app: MeetingApp) -> any AudioSource {
         SystemAudioSource(
             target: .app(bundleID: Self.bundleID(for: app, chosen: targets.target(for: app))), permissions: permissions,
@@ -316,7 +321,11 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
             notice("device", MeetingNotice.microphoneChanged)
         case .recorder(.videoFailed(let reason)):
             log.error("video failed: \(reason, privacy: .public)")
-            notice("video", "Video is not being recorded. Audio continues.")
+            if reason == MeetingRecorder.noWindowReason {
+                notice("video", "No meeting window was found, so video is not being recorded. Audio continues.")
+            } else {
+                notice("video", "Video is not being recorded. Audio continues.")
+            }
         case .recorder(.stoppedLowDisk):
             notice("disk", "Recording stopped: the disk is almost full. What was recorded is kept.")
         case .recorder(.writeFailed(let reason)):

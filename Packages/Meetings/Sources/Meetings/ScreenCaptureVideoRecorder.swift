@@ -33,28 +33,58 @@ public final class ScreenCaptureVideoRecorder: MeetingVideoRecording, @unchecked
     }
 
     public func start(app: MeetingApp, to url: URL) async throws {
-        // Meet and browser calls live in a browser window: any known browser counts, and a window titled like a Meet call wins.
+        try await start(app: app, targetBundleID: nil, to: url)
+    }
+
+    /// A window as the choice below sees it.
+    struct WindowCandidate: Sendable {
+        var bundleID: String
+        var title: String
+        var width: Double
+        var height: Double
+    }
+
+    /// The window to record: the meeting app's largest; for browser calls only the chosen browser when one is known,
+    /// and a window titled like a Meet call wins.
+    static func chooseWindow(
+        _ windows: [WindowCandidate], app: MeetingApp, targetBundleID: String?, signatures: [MeetingAppSignature]
+    ) -> Int? {
         let isBrowserCall = app == .meet || app == .browser
-        let signature: MeetingAppSignature
+        let matches: (String) -> Bool
         if isBrowserCall {
-            signature = MeetingAppSignature(app: app, bundleIDPrefixes: BrowserSignature.defaults.flatMap(\.bundleIDPrefixes))
-        } else if let found = signatures.first(where: { $0.app == app }) {
-            signature = found
+            var browsers = BrowserSignature.defaults
+            if let targetBundleID {
+                let chosen = browsers.filter { $0.captureBundleID == targetBundleID || $0.matches(targetBundleID) }
+                if !chosen.isEmpty { browsers = chosen }
+            }
+            let signature = MeetingAppSignature(app: app, bundleIDPrefixes: browsers.flatMap(\.bundleIDPrefixes))
+            matches = { signature.matches($0) }
+        } else if let signature = signatures.first(where: { $0.app == app }) {
+            matches = { signature.matches($0) }
         } else {
-            throw VideoRecordingError.noMeetingWindow
+            return nil
         }
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        var windows = content.windows.filter { window in
-            window.isOnScreen && window.frame.width >= 200 && window.frame.height >= 150
-                && (window.owningApplication?.bundleIdentifier).map(signature.matches) == true
-        }
+        var found = windows.indices.filter { windows[$0].width >= 200 && windows[$0].height >= 150 && matches(windows[$0].bundleID) }
         if isBrowserCall {
-            let meetWindows = windows.filter { MeetTitle.isMeetCall($0.title ?? "") }
-            if !meetWindows.isEmpty { windows = meetWindows }
+            let calls = found.filter { MeetTitle.isMeetCall(windows[$0].title) }
+            if !calls.isEmpty { found = calls }
         }
-        guard let window = windows.max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }) else {
+        func area(_ index: Int) -> Double { windows[index].width * windows[index].height }
+        return found.max { area($0) < area($1) }
+    }
+
+    public func start(app: MeetingApp, targetBundleID: String?, to url: URL) async throws {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let onScreen = content.windows.filter(\.isOnScreen)
+        let candidates = onScreen.map { window in
+            WindowCandidate(
+                bundleID: window.owningApplication?.bundleIdentifier ?? "", title: window.title ?? "",
+                width: window.frame.width, height: window.frame.height)
+        }
+        guard let index = Self.chooseWindow(candidates, app: app, targetBundleID: targetBundleID, signatures: signatures) else {
             throw VideoRecordingError.noMeetingWindow
         }
+        let window = onScreen[index]
         let filter = SCContentFilter(desktopIndependentWindow: window)
         // The window frame is in points: record its pixels (Retina), up to a 2560 pixel long edge.
         let scale = Double(filter.pointPixelScale)

@@ -11,11 +11,14 @@ public protocol MeetingAudioSourceProviding: Sendable {
     func preferredMicDeviceUID() async -> String?
     /// The microphone source for a session, honouring the Meetings device choice and voice processing.
     func makeMicSource() async -> any AudioSource
+    /// The browser whose window video should show, for browser calls.
+    func videoTargetBundleID(for app: MeetingApp) -> String?
 }
 
 extension MeetingAudioSourceProviding {
     public func preferredMicDeviceUID() async -> String? { nil }
     public func makeMicSource() async -> any AudioSource { micSource(deviceUID: await preferredMicDeviceUID()) }
+    public func videoTargetBundleID(for app: MeetingApp) -> String? { nil }
 }
 
 public struct MeetingSessionInfo: Sendable, Equatable {
@@ -331,7 +334,9 @@ public actor MeetingSessionController {
         let directory = root.appendingPathComponent(folder, isDirectory: true)
         startingDirectory = directory
         let recorder = makeRecorder(
-            RecordingSession(meetingID: state.info.meetingID, app: app, startedAt: state.info.startedAt, relativeDirectory: folder))
+            RecordingSession(
+                meetingID: state.info.meetingID, app: app, startedAt: state.info.startedAt, relativeDirectory: folder,
+                videoTargetBundleID: sources.videoTargetBundleID(for: app)))
 
         let mic = await sources.makeMicSource()
         let remote = sources.remoteSource(for: app)

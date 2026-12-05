@@ -68,7 +68,13 @@ public struct RecordingSession: Sendable, Equatable {
     /// Folder of the recording relative to the library root (e.g. `Meetings/2026-11-22 Zoom`); prefixed onto the
     /// `Recording` track paths so they resolve from the library root. `nil` keeps paths relative to the recording folder.
     public var relativeDirectory: String?
-    public init(meetingID: MeetingID = MeetingID(), app: MeetingApp, startedAt: Date = Date(), relativeDirectory: String? = nil) {
+    /// The browser chosen for a browser call, so video shows the same one the audio comes from.
+    public var videoTargetBundleID: String?
+    public init(
+        meetingID: MeetingID = MeetingID(), app: MeetingApp, startedAt: Date = Date(), relativeDirectory: String? = nil,
+        videoTargetBundleID: String? = nil
+    ) {
+        self.videoTargetBundleID = videoTargetBundleID
         self.meetingID = meetingID
         self.app = app
         self.startedAt = startedAt
@@ -126,6 +132,8 @@ public protocol MeetingVideoRecording: Sendable {
     /// Starts writing a movie to `url` for the app's meeting window. Throws (e.g. permission denied) without
     /// affecting audio recording.
     func start(app: MeetingApp, to url: URL) async throws
+    /// As above, for a call known to run in one particular browser.
+    func start(app: MeetingApp, targetBundleID: String?, to url: URL) async throws
     func stop() async throws
     /// Host-clock time of the first recorded frame, in seconds; nil before one arrives.
     func firstFrameHostSeconds() async -> Double?
@@ -135,6 +143,7 @@ public protocol MeetingVideoRecording: Sendable {
 }
 
 extension MeetingVideoRecording {
+    public func start(app: MeetingApp, targetBundleID: String?, to url: URL) async throws { try await start(app: app, to: url) }
     public func firstFrameHostSeconds() async -> Double? { nil }
     public var interruptions: AsyncStream<String> { AsyncStream { $0.finish() } }
 }

@@ -813,3 +813,38 @@ struct TranscriptionBacklogTests {
         #expect(await waitUntil { behind.last == false })
     }
 }
+
+extension TranscriptionBacklogTests {
+    @Test("a pump of an ended session, or of a finished engine, cannot leave the backlog behind")
+    func staleReports() async {
+        let load = TranscriptionLoad()
+        // A new subscription starts with the current answer.
+        func isBehind() async -> Bool? { await load.changes.subscribe().first { _ in true } }
+        let ended = load.session
+        load.reset()
+        load.report(lane: 0, waiting: 6, session: ended)
+        #expect(await isBehind() == false)
+        load.report(lane: 1, waiting: 6, session: load.session)
+        #expect(await isBehind() == true)
+        load.close(lane: 1, session: load.session)
+        load.report(lane: 1, waiting: 6, session: load.session)
+        #expect(await isBehind() == false)
+    }
+
+    @Test("a source that is interrupted while behind no longer counts, though the session runs on")
+    func interrupted() async throws {
+        let source = ManualAudioSource()
+        let engine = StalledEngine()
+        let orchestrator = LiveSessionOrchestrator(
+            audio: StubAudio(lanes: [LiveAudioLane(source: source)]), engines: OneEngine(engine: engine),
+            transcripts: InMemoryTranscriptRepository(), postProcessor: StubPostProcessor(), options: testOptions())
+        let behind = Recorder(orchestrator.transcriptionBehind())
+        try await orchestrator.start(LiveSessionConfig(source: .mic(deviceUID: nil)))
+        for index in 0..<30 { source.send(chunk(Double(index) * 0.1)) }
+        #expect(await waitUntil { behind.last == true })
+        source.report(.interrupted)
+        #expect(await waitUntil { behind.last == false })
+        engine.resume()
+        _ = await orchestrator.stop()
+    }
+}

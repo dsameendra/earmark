@@ -90,6 +90,15 @@ private struct DraftLive: LiveSessionControlling {
     func lines() -> AsyncStream<[CaptionLine]> { AsyncStream { _ in } }
 }
 
+private struct UnmovableNotes: NotesRepository {
+    let base = InMemoryNotes()
+    func notes(for transcript: TranscriptID) async throws -> TranscriptNotes? { try await base.notes(for: transcript) }
+    func save(_ notes: TranscriptNotes) async throws { try await base.save(notes) }
+    func versions(for transcript: TranscriptID) async throws -> [NotesVersion] { try await base.versions(for: transcript) }
+    func save(_ version: NotesVersion) async throws { try await base.save(version) }
+    func moveWorkspace(from: TranscriptID, to: TranscriptID) async throws { throw AppError.other("busy") }
+}
+
 @MainActor
 private func settle(_ condition: @MainActor () async -> Bool) async {
     for _ in 0..<300 {
@@ -220,6 +229,46 @@ struct InMeetingWorkspaceTests {
         #expect(opened.withLock { $0 } == final.id)
         #expect(try await services.workspace.notes.notes(for: final.id)?.markdown == "Decided [01:01]")
         await page.stop()
+    }
+
+    @Test("slide times still on the draft move to the recording's clock")
+    func lateSlideLinksAreShifted() async throws {
+        let meetingID = MeetingID()
+        let draft = Transcript(title: "Draft", source: .meeting, meetingID: meetingID)
+        let final = Transcript(title: "Final", source: .meeting, meetingID: meetingID, revisionOf: draft.id)
+        var services = services(ScriptedIntelligence(), [draft, final])
+        services.meetings = InMemoryMeetings(items: [Meeting(id: meetingID, app: .zoom, startedAt: Date(), transcriptID: final.id)])
+        await services.settings.set(3.0, for: SettingsKey.meetingLiveStartOffset(draft.id))
+        let deck = AppCore.Attachment(
+            transcriptID: draft.id, role: .slides, kind: .images, title: "Captured slides", relativePath: "captured", pageCount: 1)
+        let attachments = services.workspace.attachments
+        try await attachments.save(deck)
+        try await attachments.replaceLinks([SlideLink(attachmentID: deck.id, page: 0, time: 20)], for: deck.id)
+        let page = WorkspaceModel(transcriptID: draft.id, services: services)
+        await page.start()
+        // The in-memory notes repository moves nothing for attachments, so only the times are checked.
+        #expect(try await attachments.links(for: deck.id).map(\.time) == [23])
+        await page.stop()
+    }
+
+    @Test("a live draft whose notes cannot be moved can still be opened")
+    func unmovableDraftStays() async throws {
+        let meetingID = MeetingID()
+        let draft = Transcript(title: "Draft", source: .meeting, meetingID: meetingID)
+        let final = Transcript(title: "Final", source: .meeting, meetingID: meetingID, revisionOf: draft.id)
+        var services = services(ScriptedIntelligence(), [draft, final])
+        services.meetings = InMemoryMeetings(items: [Meeting(id: meetingID, app: .zoom, startedAt: Date(), transcriptID: final.id)])
+        services.workspace = WorkspaceServices(
+            folders: InMemoryFolders(), notes: UnmovableNotes(), attachments: InMemoryAttachments(), chat: InMemoryChat())
+        var opened: [TranscriptID] = []
+        // The first redirect says where the notes are; opening the draft from there must not bounce back.
+        for _ in 0..<2 {
+            let page = WorkspaceModel(transcriptID: draft.id, services: services)
+            page.onSuperseded = { opened.append($0) }
+            await page.start()
+            await page.stop()
+        }
+        #expect(opened == [final.id])
     }
 
     @Test("the finished transcript says its notes stayed on the draft, until they are moved or dismissed (B-69)")

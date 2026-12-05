@@ -857,7 +857,11 @@ public final class MeetingsModel {
 
     private func watchVideo() async {
         guard let capture else { return }
-        for await state in capture.videoStates() { videoState = state }
+        for await state in capture.videoStates() {
+            // "No picture yet" is about the video as it was then.
+            if state != videoState { captureSlideMessage = nil }
+            videoState = state
+        }
     }
 
     /// Video of the running meeting only: the app's own setting is not changed.

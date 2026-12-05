@@ -108,8 +108,6 @@ public final class ScreenCaptureVideoRecorder: MeetingVideoRecording, @unchecked
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
         configuration.showsCursor = true
         configuration.capturesAudio = false
-        // One surface is held back for "Capture slide".
-        configuration.queueDepth = 5
         let stream = SCStream(filter: filter, configuration: configuration, delegate: writer)
         try stream.addStreamOutput(writer, type: .screen, sampleHandlerQueue: writer.queue)
         try await stream.startCapture()

@@ -21,6 +21,8 @@ public struct WorkspaceLiveSlidesPage: View {
     @State private var isImporting = false
     @State private var isTargeted = false
     @State private var linked: String?
+    /// The slide `linked` is about: the line goes when another one is shown.
+    @State private var linkedPage: Int?
 
     /// - Parameters:
     ///   - add: takes the files in; `false` refuses them.
@@ -89,7 +91,7 @@ public struct WorkspaceLiveSlidesPage: View {
         .fileImporter(isPresented: $isImporting, allowedContentTypes: [.pdf, .image], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { _ = add(urls) }
         }
-        .onChange(of: workspace.page) { linked = nil }
+        .onChange(of: workspace.page) { if workspace.page != linkedPage { linked = nil } }
         .onAppear { workspace.showSlides() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("meetings.slides")
@@ -99,8 +101,7 @@ public struct WorkspaceLiveSlidesPage: View {
         isCapturing = true
         defer { isCapturing = false }
         if let number = await capture() {
-            // After the page change that follows a capture, which clears the line.
-            await Task.yield()
+            linkedPage = number - 1
             linked = "Captured as slide \(number)"
         }
     }
@@ -109,6 +110,7 @@ public struct WorkspaceLiveSlidesPage: View {
         guard let time = workspace.currentTime() else { return }
         let page = workspace.page
         await workspace.linkCurrentSlide()
+        linkedPage = page
         linked = "Slide \(page + 1) linked at \(NotesModel.timestamp(time).trimmingCharacters(in: CharacterSet(charactersIn: "[]")))"
     }
 }

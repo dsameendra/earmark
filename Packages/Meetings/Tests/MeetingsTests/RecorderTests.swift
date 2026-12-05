@@ -225,6 +225,39 @@ struct RecorderTests {
         #expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent("remote.caf").path) == heard)
     }
 
+    @Test("recovery never deletes a track it cannot read, and finishes it once it can")
+    func recoveryUnreadableTrack() async throws {
+        let root = tempDirectory("root")
+        let dir = root.appendingPathComponent("m1")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for name in ["mic.caf", "remote.caf"] {
+            let writer = try CAFTrackWriter(url: dir.appendingPathComponent(name))
+            try writer.append(tone(seconds: 1).samples)
+            try writer.flush()
+        }
+        try RecordingManifest(
+            version: 1, meetingID: MeetingID(), app: .zoom, startedAt: Date(), state: .recording,
+            tracks: [RecordingTrack(role: .mic, relativePath: "mic.caf"), RecordingTrack(role: .remote, relativePath: "remote.caf")],
+            includesVideo: false, wantsMix: true, keepSeparateTracks: false, duration: 0, bookmarks: [], haltedReason: nil,
+            relativeDirectory: nil
+        ).write(to: dir)
+        let mic = dir.appendingPathComponent("mic.caf")
+        let remote = dir.appendingPathComponent("remote.caf")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: remote.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: remote.path) }
+        let repo = InMemoryMeetings()
+
+        _ = await RecordingRecovery.recover(in: root, meetings: repo)
+
+        #expect(FileManager.default.fileExists(atPath: remote.path))
+        #expect(FileManager.default.fileExists(atPath: mic.path))
+        #expect(try RecordingManifest.read(from: dir).state == .stopped)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: remote.path)
+        _ = await RecordingRecovery.recover(in: root, meetings: repo)
+        #expect(try RecordingManifest.read(from: dir).state == .finalized)
+        #expect(try RecordingManifest.read(from: dir).tracks.map(\.role) == [.mix])
+    }
+
     @Test("recovery keeps an existing meeting record and ignores finalized recordings")
     func recoveryExistingMeeting() async throws {
         let root = tempDirectory("root")

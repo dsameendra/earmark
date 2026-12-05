@@ -205,6 +205,7 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
         }
         let gate = pauseGate
         let load = load
+        let loadSession = load.session
         let clock = ctx.clock
         let diarContinuation = diarOut
         ctx.pumpTasks.append(
@@ -212,12 +213,13 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
                 for await chunk in chunks {
                     clock.advance(to: chunk.startSeconds + chunk.duration)
                     if gate.isPaused {
-                        load.report(lane: index, waiting: 0)
+                        load.report(lane: index, waiting: 0, session: loadSession)
                         continue
                     }
                     switch engineOut.yield(chunk) {
-                    case .enqueued(let room): load.report(lane: index, waiting: Double(capacity - room) * chunk.duration)
-                    case .dropped: load.report(lane: index, waiting: Double(capacity) * chunk.duration)
+                    case .enqueued(let room):
+                        load.report(lane: index, waiting: Double(capacity - room) * chunk.duration, session: loadSession)
+                    case .dropped: load.report(lane: index, waiting: Double(capacity) * chunk.duration, session: loadSession)
                     default: break
                     }
                     diarContinuation?.yield(chunk)
@@ -238,6 +240,7 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
                 } catch {
                     await self.fail(Self.mapEngineError(error, engine: engineID), ctx: ctx)
                 }
+                load.close(lane: index, session: loadSession)
                 await self.laneFinished(ctx)
             })
 
@@ -268,11 +271,14 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
                     case .deviceChanged(let to):
                         self.eventBus.send(.deviceFallback(to: to))
                     case .stopped:
+                        // No more audio will report this lane, so it must not stay behind.
+                        load.report(lane: index, waiting: 0, session: loadSession)
                         // Not stopped by us: the source gave up (a tap that could not be rebuilt).
                         if !ctx.sourcesStopped, ctx.phase == .running {
                             self.eventBus.send(.captureProblem(.other(Self.sourceEndedMessage(source.tag))))
                         }
                     case .interrupted:
+                        load.report(lane: index, waiting: 0, session: loadSession)
                         silent = true  // `.running` then says that sound is back
                         self.eventBus.send(.captureProblem(.other(Self.interruptedMessage)))
                     case .waitingForApp, .quiet, .reconnecting:

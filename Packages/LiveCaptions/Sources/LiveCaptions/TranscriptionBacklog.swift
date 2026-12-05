@@ -25,19 +25,51 @@ struct TranscriptionBacklog: Equatable {
 }
 
 /// The backlog as the capture pumps report it and as the rest of the app follows it.
+///
+/// Reports carry the session they belong to: a pump can still be emptying its stream after its session has ended, and
+/// must not leave the app waiting for a transcript nobody is writing.
 final class TranscriptionLoad: Sendable {
-    private let state = Mutex(TranscriptionBacklog())
+    private struct State {
+        var backlog = TranscriptionBacklog()
+        var session = 0
+        /// Lanes whose engine has finished: nothing waits for them any more.
+        var closed: Set<Int> = []
+    }
+    private let state = Mutex(State())
     let changes = Broadcaster<Bool>(initial: false, buffering: 1)
 
-    func report(lane: Int, waiting: TimeInterval) { update { $0.report(lane: lane, waiting: waiting) } }
-    func reset() { update { $0.reset() } }
+    /// The session reports belong to until the next `reset()`.
+    var session: Int { state.withLock { $0.session } }
 
-    private func update(_ change: (inout TranscriptionBacklog) -> Void) {
-        state.withLock { backlog in
-            let before = backlog.isBehind
-            change(&backlog)
+    func report(lane: Int, waiting: TimeInterval, session: Int) {
+        update {
+            guard session == $0.session, !$0.closed.contains(lane) else { return }
+            $0.backlog.report(lane: lane, waiting: waiting)
+        }
+    }
+
+    func close(lane: Int, session: Int) {
+        update {
+            guard session == $0.session else { return }
+            $0.closed.insert(lane)
+            $0.backlog.report(lane: lane, waiting: 0)
+        }
+    }
+
+    func reset() {
+        update {
+            $0.session += 1
+            $0.closed = []
+            $0.backlog.reset()
+        }
+    }
+
+    private func update(_ change: (inout State) -> Void) {
+        state.withLock { state in
+            let before = state.backlog.isBehind
+            change(&state)
             // Sent under the lock, so two lanes cannot deliver their changes out of order.
-            if backlog.isBehind != before { changes.send(backlog.isBehind) }
+            if state.backlog.isBehind != before { changes.send(state.backlog.isBehind) }
         }
     }
 }

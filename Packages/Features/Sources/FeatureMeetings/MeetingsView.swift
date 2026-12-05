@@ -140,14 +140,17 @@ struct MeetingPolicyMenu: View {
         Menu {
             // An inline picker per app: the menu draws its own checkmark on the selected behaviour.
             ForEach(MeetingApp.allCases, id: \.self) { app in
-                Picker(app.title, selection: Binding(get: { model.policy(for: app).behavior }, set: { model.select($0, for: app) })) {
-                    ForEach(MeetingBehavior.allCases, id: \.self) { behavior in
-                        Text(behavior.title)
-                            .tag(behavior)
-                            .accessibilityIdentifier("meetings.policy.\(app.rawValue).\(behavior.rawValue)")
+                Section(app.title) {
+                    Picker(app.title, selection: Binding(get: { model.policy(for: app).behavior }, set: { model.select($0, for: app) })) {
+                        ForEach(MeetingBehavior.allCases, id: \.self) { behavior in
+                            Text(behavior.title)
+                                .tag(behavior)
+                                .accessibilityIdentifier("meetings.policy.\(app.rawValue).\(behavior.rawValue)")
+                        }
                     }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
                 }
-                .pickerStyle(.inline)
             }
         } label: {
             DSToolbarLabel("Detection", symbol: MeetingsSymbol.policy)

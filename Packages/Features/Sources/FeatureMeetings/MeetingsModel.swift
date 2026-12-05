@@ -321,7 +321,7 @@ public final class MeetingsModel {
 
     private func watchNotices() async {
         guard let capture else { return }
-        for await notice in capture.notices() where !captureNotices.contains(notice) { captureNotices.append(notice) }
+        for await current in capture.notices() { captureNotices = current }
     }
 
     private func watchLines() async {
@@ -502,7 +502,7 @@ public final class MeetingsModel {
 
     public func dismissError() {
         actionError = nil
-        if case .failed = captureState { captureState = .idle }
+        if case .failed = captureState { apply(captureState: .idle) }
     }
 
     /// "Dismiss" and "Ignore this meeting": hides the banner and withdraws the notification until the meeting ends.

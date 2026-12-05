@@ -52,7 +52,8 @@ enum MeetingRuntimeFactory {
                 return (language, translation.isEnabled ? translation.target : nil)
             })
         let capture = MeetingCaptureAdapter(
-            controller: controller, policies: policies, meetings: database.meetings, live: live, prompts: prompts, targets: targets)
+            controller: controller, policies: policies, meetings: database.meetings, live: live, prompts: prompts, targets: targets,
+            permissions: permissions)
         return MeetingRuntime(detector: detector, controller: controller, capture: capture, recordingsRoot: root)
     }
 
@@ -180,14 +181,19 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
     private let prompts: (any MeetingPromptPresenting)?
     private let states = FeatureSupport.Broadcaster<MeetingCaptureState>()
     private let lastFailure = OSAllocatedUnfairLock<String?>(initialState: nil)
-    private let noticeBus = FeatureSupport.Broadcaster<String>()
+    private let noticeBus = FeatureSupport.Broadcaster<[String]>()
+    /// Current problems by kind, in the order they appeared.
+    private let noticeState = OSAllocatedUnfairLock<[(kind: String, text: String)]>(initialState: [])
+    private let permissions: any PermissionsServicing
     private let current = OSAllocatedUnfairLock<MeetingCaptureState>(initialState: .idle)
     private let log = AppLog.logger("meetings.capture")
 
     init(
         controller: MeetingSessionController, policies: MeetingPolicyStore, meetings: any MeetingRepository,
-        live: LiveSessionOrchestrator, prompts: (any MeetingPromptPresenting)?, targets: MeetingCaptureTargets
+        live: LiveSessionOrchestrator, prompts: (any MeetingPromptPresenting)?, targets: MeetingCaptureTargets,
+        permissions: any PermissionsServicing
     ) {
+        self.permissions = permissions
         self.targets = targets
         self.controller = controller
         self.policies = policies
@@ -209,6 +215,7 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
     func start(app: MeetingApp, mode: MeetingCaptureMode, targetBundleID: String?) async throws {
         targets.set(targetBundleID, for: app)
         lastFailure.withLock { $0 = nil }
+        clearNotices()
         publish(.starting)
         let video = mode.recordsAudio ? await policies.policy(for: app).recordVideo : false
         await controller.startSession(app: app, transcribe: true, record: mode.recordsAudio, video: video)
@@ -230,7 +237,21 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
 
     func state() -> AsyncStream<MeetingCaptureState> { states.stream(initial: current.withLock { $0 }) }
     func lines() -> AsyncStream<[CaptionLine]> { live.lines() }
-    func notices() -> AsyncStream<String> { noticeBus.stream() }
+    func notices() -> AsyncStream<[String]> { noticeBus.stream(initial: noticeState.withLock { $0.map(\.text) }) }
+
+    private func notice(_ kind: String, _ text: String?) {
+        let all = noticeState.withLock { list -> [String] in
+            list.removeAll { $0.kind == kind }
+            if let text { list.append((kind, text)) }
+            return list.map(\.text)
+        }
+        noticeBus.send(all)
+    }
+
+    private func clearNotices() {
+        noticeState.withLock { $0 = [] }
+        noticeBus.send([])
+    }
     func ownsLiveSession() async -> Bool { await controller.ownsLiveSession() }
 
     /// `HotkeyAction.bookmarkMoment` (MTG-AC-14): a bookmark at the current time of the running capture.
@@ -248,7 +269,9 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
         case .sessionStarted(let info):
             publish(
                 .capturing(info.app, mode: info.recording ? .transcribeAndRecord : .transcribeOnly, since: info.startedAt))
-        case .sessionEnded: publish(.idle)
+        case .sessionEnded:
+            clearNotices()
+            publish(.idle)
         case .consentNoticeRequired:
             // `MeetingsModel` owns the consent gate (blocking notice for a manual Record, one-time reminder for an automatic
             // one), so the controller's event is only logged here.
@@ -259,14 +282,21 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
             report(reason)
         case .remoteAudioUnavailable(let reason):
             log.error("remote audio unavailable: \(reason, privacy: .public)")
-            noticeBus.send("The meeting's audio could not be captured, so only your microphone is being used.")
+            notice("remote", "The meeting's audio could not be captured, so only your microphone is being used.")
         case .remoteAudioSilent:
-            noticeBus.send("No sound from the meeting yet. Earmark may not have permission to record audio.")
+            // Silence alone proves nothing: mention permission only when the system says it is denied.
+            if await permissions.status(.systemAudioRecording) == .denied {
+                notice("silent", "Earmark does not have permission to record the meeting's audio. Allow it in System Settings.")
+            } else {
+                notice("silent", "No sound from the meeting yet.")
+            }
+        case .remoteAudioResumed:
+            notice("silent", nil)
         case .recorder(.videoFailed(let reason)):
             log.error("video failed: \(reason, privacy: .public)")
-            noticeBus.send("Video is not being recorded. Audio continues.")
+            notice("video", "Video is not being recorded. Audio continues.")
         case .recorder(.stoppedLowDisk):
-            noticeBus.send("Recording stopped: the disk is almost full. What was recorded is kept.")
+            notice("disk", "Recording stopped: the disk is almost full. What was recorded is kept.")
         case .recorder(.writeFailed(let reason)):
             report("Recording stopped, the file could not be written: \(reason)")
         case .recorder(.mixFailed(let reason)):
@@ -279,7 +309,7 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
     private func report(_ reason: String) {
         lastFailure.withLock { $0 = reason }
         log.error("meeting capture problem: \(reason, privacy: .public)")
-        noticeBus.send(reason)
+        notice("failure", reason)
     }
 }
 

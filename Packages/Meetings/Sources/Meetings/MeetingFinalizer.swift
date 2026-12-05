@@ -394,6 +394,13 @@ public actor MeetingFinalizer {
         recording.tracks[index] = combined
         meeting.recording = recording
         do { try await deps.meetings.save(meeting) } catch { return nil }
+        // Recovery reads the manifest: it has to name the movie that exists.
+        if var manifest = try? RecordingManifest.read(from: input.recordingDirectory),
+            let listed = manifest.tracks.firstIndex(where: { $0.role == .video })
+        {
+            manifest.tracks[listed].relativePath = VideoMuxer.outputName
+            try? manifest.write(to: input.recordingDirectory)
+        }
         // Only after the meeting points at the combined movie.
         try? fm.removeItem(at: source)
         return combined

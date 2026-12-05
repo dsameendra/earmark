@@ -130,6 +130,19 @@ enum HAL {
         }.map(\.objectID)
     }
 
+    /// Whether any process the target covers has audio output running. When none has, silence is just quiet.
+    static func isOutputRunning(_ target: SystemAudioTarget) -> Bool {
+        let objects: [AudioObjectID]
+        switch target {
+        case .system:
+            let own = ownProcessObject()
+            objects = audioProcesses().map(\.objectID).filter { $0 != own }
+        case .app(let bundleID):
+            objects = processObjects(bundleID: bundleID)
+        }
+        return objects.contains { (get($0, kAudioProcessPropertyIsRunningOutput, default: UInt32(0)) ?? 0) != 0 }
+    }
+
     static func ownProcessObject() -> AudioObjectID? {
         var pid = getpid()
         var addr = address(kAudioHardwarePropertyTranslatePIDToProcessObject)

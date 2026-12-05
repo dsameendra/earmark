@@ -40,9 +40,13 @@ public final class SystemAudioSource: ErrorReportingAudioSource, Sendable {
         levels = channels.levels
         health = channels.health
         errors = channels.errors
+        // Injected backends are test doubles, so the real audio system is not asked about them.
+        var expected: @Sendable () -> Bool = { false }
+        if backends == nil { expected = { !HAL.isOutputRunning(target) } }
         controller = SystemAudioController(
             tag: tag, configuration: configuration, channels: channels, permissions: permissions,
-            backends: backends ?? [ProcessTapBackend(target: target), ScreenCaptureKitBackend(target: target)])
+            backends: backends ?? [ProcessTapBackend(target: target), ScreenCaptureKitBackend(target: target)],
+            silenceIsExpected: expected)
     }
 
     /// Name of the backend that is capturing (`"processTap"`, `"screenCaptureKit"`), nil before `start()`.
@@ -65,12 +69,12 @@ actor SystemAudioController {
 
     init(
         tag: AudioSourceTag, configuration: CaptureConfiguration, channels: CaptureChannels, permissions: (any PermissionsServicing)?,
-        backends: [any AudioCaptureBackend]
+        backends: [any AudioCaptureBackend], silenceIsExpected: @escaping @Sendable () -> Bool = { false }
     ) {
         self.channels = channels
         self.permissions = permissions
         self.backends = backends
-        session = CaptureSession(tag: tag, config: configuration, channels: channels)
+        session = CaptureSession(tag: tag, config: configuration, channels: channels, silenceIsExpected: silenceIsExpected)
     }
 
     func start() async throws -> AsyncStream<AudioChunk> {

@@ -226,3 +226,19 @@ struct HardwareSmoke {
         #expect(chunks.values.count >= 10)
     }
 }
+
+@Suite struct ExpectedSilenceTests {
+    /// Nothing playing means silence is not a permission problem, so no `.silent` is raised.
+    @Test func quietSourcesRaiseNothing() async throws {
+        let channels = CaptureChannels(chunkBufferCount: 32)
+        let session = CaptureSession(
+            tag: .system, config: testConfiguration(silenceWindow: 0.1), channels: channels, silenceIsExpected: { true })
+        let tap = ScriptedCaptureBackend(sampleRate: 48_000)
+        let health = Recorder(channels.health)
+        try await session.begin(backend: tap, deviceUID: nil)
+        tap.pushConstant(0, seconds: 0.6)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!(await health.wait(timeout: .milliseconds(50)) { $0.contains(.silent) }))
+        await session.stop()
+    }
+}

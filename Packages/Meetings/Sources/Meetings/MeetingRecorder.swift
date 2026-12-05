@@ -195,11 +195,24 @@ public actor MeetingRecorder: BookmarkingRecorder {
             }
             try writer.append(samples)
             framesSinceFlush += samples.count
-            if Double(framesSinceFlush) >= config.flushIntervalSeconds * rate { try flushAll() }
+            if Double(framesSinceFlush) >= config.flushIntervalSeconds * rate {
+                try flushAll()
+                // Saved while recording, so a recovered video still lines up with the audio.
+                if videoRunning, manifest?.videoStartOffset == nil { Task { await self.saveVideoAnchor() } }
+            }
         } catch {
             log.error("track write failed: \(String(describing: error), privacy: .public)")
             halt(reason: "write failed: \(error.localizedDescription)", availableBytes: nil)
         }
+    }
+
+    private func saveVideoAnchor() async {
+        guard let video, let firstFrame = await video.firstFrameHostSeconds(), let audioStart = audioStartHostSeconds(),
+            state == .recording, var manifest, let directory
+        else { return }
+        manifest.videoStartOffset = firstFrame - audioStart
+        self.manifest = manifest
+        try? manifest.write(to: directory)
     }
 
     /// When the track that began first started, on the host clock: time zero of the audio files and of the mix.

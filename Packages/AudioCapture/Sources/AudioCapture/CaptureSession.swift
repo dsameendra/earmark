@@ -74,7 +74,14 @@ actor CaptureSession {
     private var droppedChunks = 0
     private var emittedChunks = 0
 
-    init(tag: AudioSourceTag, config: CaptureConfiguration, channels: CaptureChannels) {
+    /// True when exact silence needs no explanation (nothing the source listens to is playing). Never for a microphone.
+    private let silenceIsExpected: @Sendable () -> Bool
+
+    init(
+        tag: AudioSourceTag, config: CaptureConfiguration, channels: CaptureChannels,
+        silenceIsExpected: @escaping @Sendable () -> Bool = { false }
+    ) {
+        self.silenceIsExpected = silenceIsExpected
         self.tag = tag
         self.config = config
         self.channels = channels
@@ -216,7 +223,9 @@ actor CaptureSession {
             }
         }
         let windowSamples = Int(config.silenceWindowSeconds * nativeRate)
-        if !silentFlagged, zeroRun >= windowSamples {
+        if !silentFlagged, zeroRun >= windowSamples, silenceIsExpected() {
+            zeroRun = 0  // quiet, not suspicious: look again after another full window
+        } else if !silentFlagged, zeroRun >= windowSamples {
             silentFlagged = true
             channels.healthContinuation.yield(.silent)
             channels.errorContinuation.yield(

@@ -41,6 +41,8 @@ public enum MeetingSessionEvent: Sendable, Equatable {
     case remoteAudioUnavailable(reason: String)
     /// Remote capture delivers only zero buffers (silent permission denial).
     case remoteAudioSilent
+    /// Sound arrived again after ``remoteAudioSilent``.
+    case remoteAudioResumed
     case recordingFailed(reason: String)
     case recorder(RecorderEvent)
     /// A bookmark was added at `time` seconds on the recording / live transcript timeline (MTG-AC-14).
@@ -265,7 +267,16 @@ public actor MeetingSessionController {
             let notify = broadcaster
             state.helpers.append(
                 Task {
-                    for await h in health where h == .silent { notify.send(.remoteAudioSilent) }
+                    var silent = false
+                    for await h in health {
+                        if h == .silent {
+                            silent = true
+                            notify.send(.remoteAudioSilent)
+                        } else if h == .running, silent {
+                            silent = false
+                            notify.send(.remoteAudioResumed)
+                        }
+                    }
                 })
         } catch {
             broadcaster.send(.remoteAudioUnavailable(reason: String(describing: error)))

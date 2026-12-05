@@ -1,4 +1,5 @@
 import AppCore
+import CoreGraphics
 import FeatureSupport
 import FeatureWorkspace
 import Foundation
@@ -59,6 +60,8 @@ public struct MeetingRowInfo: Identifiable, Equatable, Sendable {
     }
 
     public var isRecorded: Bool { meeting.recording != nil }
+    /// The saved video's path, relative to the recordings folder.
+    var videoPath: String? { meeting.recording?.tracks.first { $0.role == .video }?.relativePath }
 }
 
 /// What the current-meeting card shows.
@@ -681,6 +684,21 @@ public final class MeetingsModel {
     static func isSlideFile(_ url: URL) -> Bool {
         guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
         return type.conforms(to: .pdf) || type.conforms(to: .image)
+    }
+
+    // MARK: Thumbnails
+
+    @ObservationIgnored private var thumbnails: [String: CGImage] = [:]
+
+    /// A still from the meeting's video, or nil (no video, file gone or unreadable): the card then shows its glyph.
+    func thumbnail(for row: MeetingRowInfo) async -> CGImage? {
+        guard let path = row.videoPath else { return nil }
+        let roots = await services.mediaRoots()
+        guard let url = MediaFiles.resolve(path, roots: roots) else { return nil }
+        if let cached = thumbnails[url.path] { return cached }
+        let image = await MeetingThumbnail.make(url: url)
+        if let image { thumbnails[url.path] = image }
+        return image
     }
 
     // MARK: Processing

@@ -111,10 +111,46 @@ struct ComputerAudioControl: View {
         .accessibilityLabel("Computer audio")
         .accessibilityValue(name)
         .accessibilityIdentifier("meetings.sources.computer")
-        .popover(isPresented: $isPresented, arrowEdge: .bottom) { choices }
+        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+            ComputerAudioChoices(model: model, app: app, targetBundleID: targetBundleID) { isPresented = false }
+        }
     }
+}
 
-    private var choices: some View {
+/// "Records: Google Chrome" on a call that has no source controls of its own, with the way to change it.
+struct RecordsLine: View {
+    let model: MeetingsModel
+    let app: MeetingApp
+    let targetBundleID: String?
+    let identifier: String
+    @State private var isPresented = false
+
+    var body: some View {
+        HStack(spacing: DSSpacing.xs) {
+            Text(MeetingSourceText.records(model.sourceChoice(for: app), app: app, targetBundleID: targetBundleID))
+                .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                .accessibilityIdentifier(identifier)
+            Button("Change") { isPresented.toggle() }
+                .buttonStyle(.link).font(DSTypography.caption)
+                .accessibilityLabel("Change the computer audio for \(app.title)")
+                .accessibilityIdentifier(identifier + ".change")
+                .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+                    ComputerAudioChoices(model: model, app: app, targetBundleID: targetBundleID) { isPresented = false }
+                }
+        }
+    }
+}
+
+/// The popover's content: what the next capture of this app hears.
+struct ComputerAudioChoices: View {
+    let model: MeetingsModel
+    let app: MeetingApp
+    let targetBundleID: String?
+    let dismiss: () -> Void
+
+    private var selected: MeetingSourceChoice.ComputerAudio { model.sourceChoice(for: app).computerAudio }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: DSSpacing.sm) {
             Text("Computer audio").font(DSTypography.headline).accessibilityAddTraits(.isHeader)
             choice(.meetingApp, MeetingSourceText.meetingAppName(app, targetBundleID: targetBundleID))
@@ -133,7 +169,7 @@ struct ComputerAudioControl: View {
     private func choice(_ value: MeetingSourceChoice.ComputerAudio, _ title: String) -> some View {
         Button {
             model.chooseComputerAudio(value, for: app)
-            isPresented = false
+            dismiss()
         } label: {
             HStack(spacing: DSSpacing.sm) {
                 Image(systemName: selected == value ? "largecircle.fill.circle" : "circle")  // stock-chrome: radio indicator

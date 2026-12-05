@@ -224,6 +224,7 @@ struct AvailableRow: View {
             VStack(alignment: .leading, spacing: DSSpacing.xxs) {
                 Text(item.label).font(DSTypography.body.weight(.medium))
                 Text(item.detail).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                RecordsLine(model: model, app: item.app, targetBundleID: item.targetBundleID, identifier: "meetings.records.\(item.id)")
             }
             Spacer()
             Button("Transcribe") { Task { await model.startCapture(item, mode: .transcribeOnly) } }

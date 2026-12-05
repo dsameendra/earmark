@@ -25,6 +25,11 @@ public enum MeetingSourceText {
         }
     }
 
+    /// What a call without its own source controls says it would record.
+    public static func records(_ choice: MeetingSourceChoice, app: MeetingApp, targetBundleID: String?) -> String {
+        "Records: " + computerAudioName(choice.computerAudio, app: app, targetBundleID: targetBundleID)
+    }
+
     /// The live transcript still listens to all computer audio, whatever the recording captures.
     public static func computerAudioNote(
         _ audio: MeetingSourceChoice.ComputerAudio, app: MeetingApp, targetBundleID: String?

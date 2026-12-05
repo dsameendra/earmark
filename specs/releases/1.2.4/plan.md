@@ -387,8 +387,13 @@ Status on `feature/1.2.4`, 2026-12-05. "Done" means code and unit tests; nothing
 | Transcript linked at start; titles kept; language and translation settings used | B-33, B-34, B-60, B-62, B-63 |
 | Video joined to audio and attached; Retina size | B-44, B-46, B-51, B-52 |
 | Capture problems shown on the meeting card | B-35, B-36, B-45 |
+| Quiet sources are no longer reported as a permission problem (partial: Live's wording and the permission status are unchanged) | B-04 |
 | Live and menu bar stop the whole meeting | B-31, B-38 |
 | Live transcript follows, with a listening state | B-71, B-72, B-73 |
+
+All package unit tests pass locally (Xcode 27). Not yet compiled with Xcode 26: that needs the branch pushed.
+
+Next without hardware: B-05, B-08, B-12, B-58, B-48, B-64, B-32, B-42, then the timeline items (B-09, B-15, B-19, B-20).
 
 Waiting for the owner at the Mac: the UI test run (UI automation prompt), real-meeting checks, and the spikes that record audio or prompt for permission.
 

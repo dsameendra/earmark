@@ -1,0 +1,375 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-05T03:55:59Z"
+ },
+ "title": "Earmark 1.2.4: per-app audio and meetings",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": 260,
+   "w": 1440,
+   "h": 900,
+   "title": "A \u00b7 Popover (recommended)"
+  },
+  "PickerB.dc.html": {
+   "x": 1520,
+   "y": 260,
+   "w": 1440,
+   "h": 900,
+   "title": "B \u00b7 Inline source card"
+  },
+  "PickerC.dc.html": {
+   "x": 3040,
+   "y": 260,
+   "w": 1440,
+   "h": 900,
+   "title": "C \u00b7 Sheet"
+  },
+  "LiveIdle.dc.html": {
+   "x": 0,
+   "y": 1540,
+   "w": 1440,
+   "h": 900,
+   "title": "Chosen app, idle"
+  },
+  "LiveRunning.dc.html": {
+   "x": 1520,
+   "y": 1540,
+   "w": 1440,
+   "h": 900,
+   "title": "Receiving: one meter per track"
+  },
+  "StatesWaitingQuiet.dc.html": {
+   "x": 3040,
+   "y": 1540,
+   "w": 1440,
+   "h": 600,
+   "title": "Waiting and Quiet"
+  },
+  "StatesRecovery.dc.html": {
+   "x": 4560,
+   "y": 1540,
+   "w": 1440,
+   "h": 640,
+   "title": "Reconnecting, Permission, App quit"
+  },
+  "MenuBar.dc.html": {
+   "x": 0,
+   "y": 2820,
+   "w": 1200,
+   "h": 800,
+   "title": "Menu bar source picker"
+  },
+  "MeetingBanner.dc.html": {
+   "x": 1280,
+   "y": 2820,
+   "w": 1440,
+   "h": 900,
+   "title": "M1: meeting detected, with Sources"
+  },
+  "MeetingRunning.dc.html": {
+   "x": 2800,
+   "y": 2820,
+   "w": 1440,
+   "h": 900,
+   "title": "Live meeting: source switch, Transcript"
+  },
+  "SettingsMeetings.dc.html": {
+   "x": 4320,
+   "y": 2820,
+   "w": 900,
+   "h": 700,
+   "title": "Settings: per-app audio source"
+  },
+  "TranscriptHeader.dc.html": {
+   "x": 5300,
+   "y": 2820,
+   "w": 1100,
+   "h": 640,
+   "title": "Transcript: what was captured"
+  },
+  "DarkPicker.dc.html": {
+   "x": 0,
+   "y": 4100,
+   "w": 1440,
+   "h": 900,
+   "title": "Dark: picker popover"
+  },
+  "DarkRunning.dc.html": {
+   "x": 1520,
+   "y": 4100,
+   "w": 1440,
+   "h": 900,
+   "title": "Dark: running"
+  },
+  "SeveralApps.dc.html": {
+   "x": 3040,
+   "y": 4100,
+   "w": 700,
+   "h": 700,
+   "title": "Several chosen apps"
+  },
+  "AllExcept.dc.html": {
+   "x": 3820,
+   "y": 4100,
+   "w": 700,
+   "h": 700,
+   "title": "All apps except chosen (owner choice)"
+  },
+  "MeetingsM1.dc.html": {
+   "x": 0,
+   "y": 5380,
+   "w": 1440,
+   "h": 900,
+   "title": "M1 \u00b7 Timeline (recommended): past meetings"
+  },
+  "MeetingsM2.dc.html": {
+   "x": 1520,
+   "y": 5380,
+   "w": 1440,
+   "h": 900,
+   "title": "M2 \u00b7 List with detail pane"
+  },
+  "MeetingsM3.dc.html": {
+   "x": 3040,
+   "y": 5380,
+   "w": 1440,
+   "h": 900,
+   "title": "M3 \u00b7 Ready card and gallery"
+  },
+  "DetectionMenu.dc.html": {
+   "x": 0,
+   "y": 6660,
+   "w": 1440,
+   "h": 900,
+   "title": "Detection menu: current choice per app"
+  },
+  "MeetingsEmpty.dc.html": {
+   "x": 1520,
+   "y": 6660,
+   "w": 1440,
+   "h": 900,
+   "title": "No meetings yet"
+  },
+  "MeetingsStates.dc.html": {
+   "x": 3040,
+   "y": 6660,
+   "w": 1440,
+   "h": 760,
+   "title": "Permission, consent, errors, current meeting"
+  },
+  "CaptureStates.dc.html": {
+   "x": 4560,
+   "y": 6660,
+   "w": 1440,
+   "h": 560,
+   "title": "Starting, Interrupted, state labels"
+  },
+  "MenuBarMeeting.dc.html": {
+   "x": 6080,
+   "y": 6660,
+   "w": 408,
+   "h": 880,
+   "title": "Menu bar: meeting running"
+  },
+  "MeetingChat.dc.html": {
+   "x": 0,
+   "y": 7940,
+   "w": 1440,
+   "h": 900,
+   "title": "Live meeting: rename and Chat"
+  },
+  "MeetingSlides.dc.html": {
+   "x": 1520,
+   "y": 7940,
+   "w": 1440,
+   "h": 900,
+   "title": "Live meeting: Slides"
+  },
+  "VideoSource.dc.html": {
+   "x": 3040,
+   "y": 7940,
+   "w": 1440,
+   "h": 900,
+   "title": "Video chooser and failure"
+  },
+  "TranscriptLive.dc.html": {
+   "x": 4560,
+   "y": 7940,
+   "w": 1440,
+   "h": 900,
+   "title": "Transcript view with running-meeting bar"
+  },
+  "Companion.dc.html": {
+   "x": 0,
+   "y": 9220,
+   "w": 1440,
+   "h": 900,
+   "title": "Optional companion panel and caption overlay"
+  },
+  "FinishedVideo.dc.html": {
+   "x": 1520,
+   "y": 9220,
+   "w": 1440,
+   "h": 900,
+   "title": "Finished transcript with video"
+  },
+  "DarkMeetings.dc.html": {
+   "x": 3040,
+   "y": 9220,
+   "w": 1440,
+   "h": 900,
+   "title": "Dark: M1 home"
+  },
+  "DarkMeetingLive.dc.html": {
+   "x": 4560,
+   "y": 9220,
+   "w": 1440,
+   "h": 900,
+   "title": "Dark: live meeting"
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "PickerB.dc.html",
+  "PickerC.dc.html",
+  "LiveIdle.dc.html",
+  "LiveRunning.dc.html",
+  "StatesWaitingQuiet.dc.html",
+  "StatesRecovery.dc.html",
+  "MenuBar.dc.html",
+  "MeetingBanner.dc.html",
+  "MeetingRunning.dc.html",
+  "SettingsMeetings.dc.html",
+  "TranscriptHeader.dc.html",
+  "DarkPicker.dc.html",
+  "DarkRunning.dc.html",
+  "SeveralApps.dc.html",
+  "AllExcept.dc.html",
+  "MeetingsM1.dc.html",
+  "MeetingsM2.dc.html",
+  "MeetingsM3.dc.html",
+  "DetectionMenu.dc.html",
+  "MeetingsEmpty.dc.html",
+  "MeetingsStates.dc.html",
+  "CaptureStates.dc.html",
+  "MenuBarMeeting.dc.html",
+  "MeetingChat.dc.html",
+  "MeetingSlides.dc.html",
+  "VideoSource.dc.html",
+  "TranscriptLive.dc.html",
+  "Companion.dc.html",
+  "FinishedVideo.dc.html",
+  "DarkMeetings.dc.html",
+  "DarkMeetingLive.dc.html"
+ ],
+ "notes": {
+  "t1": {
+   "x": 0,
+   "y": 20,
+   "text": "Pick one: where the source picker lives",
+   "kind": "title1",
+   "w": 240,
+   "maxW": 4480
+  },
+  "t2": {
+   "x": 0,
+   "y": 1300,
+   "text": "Live screen states (with A)",
+   "kind": "title1",
+   "w": 240,
+   "maxW": 6000
+  },
+  "t3": {
+   "x": 0,
+   "y": 2580,
+   "text": "Menu bar, meetings, settings, transcript",
+   "kind": "title1",
+   "w": 240,
+   "maxW": 6400
+  },
+  "t4": {
+   "x": 0,
+   "y": 3860,
+   "text": "Dark appearance, several apps, All apps except",
+   "kind": "title1",
+   "w": 240,
+   "maxW": 4520
+  },
+  "t5": {
+   "x": 0,
+   "y": 5140,
+   "text": "Meetings home: pick M1, M2 or M3",
+   "kind": "title1",
+   "w": 240,
+   "maxW": 4480
+  },
+  "t6": {
+   "x": 0,
+   "y": 6420,
+   "text": "Recommended home (M1): detection, empty, every state. Detected state is in row 3.",
+   "kind": "title1",
+   "w": 240,
+   "maxW": 6488
+  },
+  "t7": {
+   "x": 0,
+   "y": 7700,
+   "text": "Live meeting. Source switch and Transcript tab are in row 3.",
+   "kind": "title1",
+   "w": 240,
+   "maxW": 6000
+  },
+  "t8": {
+   "x": 0,
+   "y": 8980,
+   "text": "Floating, finished transcript, dark",
+   "kind": "title1",
+   "w": 240,
+   "maxW": 6000
+  },
+  "s1": {
+   "x": 4560,
+   "y": 260,
+   "w": 360,
+   "text": "A, B or C? Recommended: A. One picker view serves the Live toolbar, the meeting banner and a running meeting. B only exists on Live. C blocks the window, which is poor for a switch in the middle of a call. A is the one floating glass layer (sidebar, toolbar, popover = 3)."
+  },
+  "s2": {
+   "x": 6080,
+   "y": 1540,
+   "w": 360,
+   "text": "Motion: subtle, DSMotion only. Popover uses the system transition. State lines and notices crossfade with glide (240 ms); departures use exit (140 ms). Meters follow level with no spring. Reconnecting symbol does not spin under Reduce Motion: every glide or settle becomes a 120 ms fade. No haptics (nothing is dragged). Increase Contrast and Reduce Transparency use the solid twins with strong hairlines."
+  },
+  "s3": {
+   "x": 6480,
+   "y": 2820,
+   "w": 360,
+   "text": "Menu bar: a popover from a menu bar window can dismiss its parent, so the same picker replaces the panel content (needs a spike). Settings override changes MeetingPolicy, so it needs the SCR. Quiet hours and title exclusions stay as today and are not drawn."
+  },
+  "s4": {
+   "x": 4560,
+   "y": 5380,
+   "w": 360,
+   "text": "M1, M2 or M3? Recommended: M1. One column keeps the order the screen already uses (banner, consent, current meeting, error, Available now, list), so no state is hidden and it reflows most simply at the 960 pt minimum (the strip wraps to 2 x 2; not drawn). M2 needs its detail pane to collapse under 1100. M3 is striking but pushes states below the fold. Glass: sidebar, toolbar and one menu."
+  },
+  "s5": {
+   "x": 6080,
+   "y": 7940,
+   "w": 360,
+   "text": "Notes, chat and slides reuse the existing workspace. Stop is the only prominent action. The running-meeting bar takes the player dock place, which has nothing to play while live. The system window picker is Apple UI and is not drawn."
+  },
+  "s6": {
+   "x": 6080,
+   "y": 9220,
+   "w": 360,
+   "text": "Companion is optional. It departs from HIG panel guidance (it stays visible while Earmark is inactive, like the caption panel) and has no text entry. Neither panel can be promised hidden from your own screen share. Motion: DSMotion glide and exit only; Reduce Motion uses 120 ms fades; the recording dot stops pulsing; haptics only when the panel is dragged to snap."
+  }
+ },
+ "designSystems": []
+}

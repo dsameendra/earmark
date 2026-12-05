@@ -18,6 +18,40 @@ public final class WorkspaceEvents: Sendable {
     public func send(_ event: WorkspaceEvent) { bus.send(event) }
 }
 
+/// State that outlives the page showing it. A chat answer keeps being written after its page is left, so every page of one
+/// transcript must find the same conversation here.
+@MainActor
+public final class WorkspaceSessions {
+    private var values: [TranscriptID: AnyObject] = [:]
+    /// The answer being written now, by whichever page asked. The on-device model writes one at a time.
+    public var generation: Task<Void, Never>?
+    public nonisolated init() {}
+    /// How many open pages show each conversation.
+    private var pages: [TranscriptID: Int] = [:]
+
+    /// A page showing `value` opened.
+    public func retain<Value: AnyObject>(_ value: Value, for id: TranscriptID) {
+        pages[id, default: 0] += 1
+        if values[id] == nil { values[id] = value }
+    }
+
+    public func release(_ id: TranscriptID) {
+        let left = (pages[id] ?? 0) - 1
+        pages[id] = left > 0 ? left : nil
+    }
+
+    public func isShown(_ id: TranscriptID) -> Bool { pages[id] != nil }
+
+    public func discard(_ id: TranscriptID) { values[id] = nil }
+
+    public func value<Value: AnyObject>(for id: TranscriptID, make: () -> Value) -> Value {
+        if let existing = values[id] as? Value { return existing }
+        let new = make()
+        values[id] = new
+        return new
+    }
+}
+
 /// Everything the notes, slides, chat and folder features need (SCR-018 to SCR-021).
 public struct WorkspaceServices: Sendable {
     public var folders: any FolderRepository
@@ -29,6 +63,7 @@ public struct WorkspaceServices: Sendable {
     /// Copies and reads attached files; `nil` hides "Add files".
     public var files: (any AttachmentFileManaging)?
     public let events: WorkspaceEvents
+    public let sessions = WorkspaceSessions()
     /// Deletes attached files when a transcript is permanently deleted; `nil` where there are no files on disk.
     public var attachmentPurge: AttachmentPurge?
 

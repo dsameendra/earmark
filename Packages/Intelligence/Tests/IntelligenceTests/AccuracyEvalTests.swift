@@ -120,6 +120,25 @@ struct AccuracyEvalTests {
         #expect(none.localizedCaseInsensitiveContains("not stated"))
     }
 
+    /// The one-click questions of a running meeting (1.2.4): the latest part, the decisions and the actions.
+    @Test func quickActionsReadTheRightPartOfAMeeting() async throws {
+        let (service, id) = await setUp()
+        // The transcript ends at 380 s, so "the last minute" is the maintenance note and the next sync.
+        let latest = try await ask(service, id, "What was said in the last minute?")
+        print("last minute -> \(latest)")
+        #expect(latest.contains("17") || latest.contains("23"))
+        #expect(!latest.localizedCaseInsensitiveContains("Paynex"), "outside the window")
+        let catchUp = try await ask(service, id, "Catch me up")
+        print("catch me up -> \(catchUp)")
+        #expect(!catchUp.localizedCaseInsensitiveContains("not stated"))
+        let decisions = try await ask(service, id, "Decisions so far")
+        print("decisions -> \(decisions)")
+        #expect(decisions.localizedCaseInsensitiveContains("support"))
+        let actions = try await ask(service, id, "Action items so far")
+        print("actions -> \(actions)")
+        #expect(["Tom", "Marcus", "Priya"].filter { actions.contains($0) }.count >= 2)
+    }
+
     private func ask(_ service: IntelligenceService, _ id: TranscriptID, _ question: String) async throws -> String {
         var text = ""
         for try await event in service.answer(ChatRequest(transcriptID: id, question: question, scope: .everything)) {

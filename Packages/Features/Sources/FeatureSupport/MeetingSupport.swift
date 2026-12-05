@@ -73,6 +73,106 @@ public enum MeetingCaptureState: Sendable, Equatable {
     }
 }
 
+/// Window video of the running meeting, always said apart from the audio.
+public enum MeetingVideoState: Sendable, Equatable {
+    case off, starting, recording
+    /// The window is minimised or hidden: no picture until it returns.
+    case paused
+    case windowClosed
+    case failed(String)
+    /// Stopped, or not started, to keep room for the audio.
+    case diskLow
+    /// Nothing is being recorded (transcribe only, or recording halted), so there is no video to turn on.
+    case unavailable
+
+    public var title: String {
+        switch self {
+        case .off, .unavailable: "Off"
+        case .starting: "Starting video"
+        case .recording: "Recording video"
+        case .paused: "Video paused: window minimised"
+        case .windowClosed: "Window closed"
+        case .failed: "Video failed"
+        case .diskLow: "Disk low"
+        }
+    }
+
+    /// Video is on its way or running: the control reads "Meeting window".
+    public var isOn: Bool {
+        switch self {
+        case .starting, .recording, .paused: true
+        case .off, .windowClosed, .failed, .diskLow, .unavailable: false
+        }
+    }
+
+    /// What went wrong, in a sentence. Audio is still recording in every one of these.
+    public var problem: String? {
+        switch self {
+        case .paused: "The meeting window is minimised or hidden. Video continues when it returns; audio is still recording."
+        case .windowClosed: "The meeting window was closed. Audio is still recording."
+        case .failed(let reason): reason + " Audio is still recording."
+        case .diskLow: "The disk is getting full, so video stopped. Audio is still recording."
+        case .off, .starting, .recording, .unavailable: nil
+        }
+    }
+
+    public var canRetry: Bool {
+        switch self {
+        case .windowClosed, .failed, .diskLow: true
+        case .off, .starting, .recording, .paused, .unavailable: false
+        }
+    }
+}
+
+/// How sharp window video is. The sizes are estimates from the bit rate: a mostly still screen usually comes in lower.
+public enum MeetingVideoQuality: String, Codable, Sendable, CaseIterable {
+    case small, standard, sharp
+
+    public var title: String {
+        switch self {
+        case .small: "Small (720p)"
+        case .standard: "Standard (1080p)"
+        case .sharp: "Sharp (up to 1440p)"
+        }
+    }
+    public var maxLongEdge: Int {
+        switch self {
+        case .small: 1280
+        case .standard: 1920
+        case .sharp: 2560
+        }
+    }
+    /// Bits a second.
+    public var bitRate: Int {
+        switch self {
+        case .small: 800_000
+        case .standard: 1_800_000
+        case .sharp: 4_000_000
+        }
+    }
+    public var estimate: String {
+        switch self {
+        case .small: "Estimate: up to about 0.4 GB per hour"
+        case .standard: "Estimate: up to about 0.8 GB per hour"
+        case .sharp: "Estimate: up to about 1.8 GB per hour"
+        }
+    }
+    /// Small on a Mac with 8 GB of memory or less, otherwise Standard.
+    public static func suggested(physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) -> MeetingVideoQuality {
+        physicalMemory <= 8 * 1_073_741_824 ? .small : .standard
+    }
+}
+
+/// How loud each side is right now, 0...1.
+public struct MeetingLevels: Sendable, Equatable {
+    public var microphone: Double
+    public var computer: Double
+    public init(microphone: Double, computer: Double) {
+        self.microphone = microphone
+        self.computer = computer
+    }
+}
+
 /// What a meeting capture listens to, remembered per app. Video is not here: it is the app policy's `recordVideo`, so
 /// Settings and the Meetings screen always show the same value.
 public struct MeetingSourceChoice: Codable, Sendable, Equatable {
@@ -107,8 +207,12 @@ public protocol MeetingCapturing: Sendable {
     func attachLiveTranscript() async -> Bool
     /// Names the running meeting, or the one about to start (SCR-023). `nil` leaves the naming to Earmark.
     func setTitle(_ title: String?) async
-    /// Window video is being recorded right now.
-    func recordsVideo() async -> Bool
+    /// Window video as it changes, starting with the current state.
+    func videoStates() -> AsyncStream<MeetingVideoState>
+    /// Turns window video on or off for this meeting only. On again after a problem tries the window again.
+    func setVideo(_ on: Bool) async
+    /// `nil` when levels are not known (nothing is being recorded).
+    func levels() async -> MeetingLevels?
     /// A bookmark at the current time of the running capture.
     func bookmarkMoment() async
 }
@@ -119,7 +223,9 @@ extension MeetingCapturing {
     public func activeMeetingID() async -> MeetingID? { nil }
     public func attachLiveTranscript() async -> Bool { false }
     public func setTitle(_ title: String?) async {}
-    public func recordsVideo() async -> Bool { false }
+    public func videoStates() -> AsyncStream<MeetingVideoState> { AsyncStream { $0.finish() } }
+    public func setVideo(_ on: Bool) async {}
+    public func levels() async -> MeetingLevels? { nil }
     public func bookmarkMoment() async {}
 
     public func start(app: MeetingApp, mode: MeetingCaptureMode, targetBundleID: String?) async throws {
@@ -238,10 +344,16 @@ public protocol MeetingPromptPresenting: Sendable {
     func withdraw(app: MeetingApp) async
     /// One-time reminder that the user must tell participants (auto-record path, MTG-AC-05).
     func remindConsent(app: MeetingApp) async
+    /// The same, saying so when window video is recorded too.
+    func remindConsent(app: MeetingApp, video: Bool) async
     /// The captured meeting ended; capture stops in `seconds` unless the user answers ``MeetingPromptAction/keepRecording``.
     /// Withdrawn with ``withdraw(app:)``.
     func announceEnding(app: MeetingApp, seconds: Int) async
     func responses() -> AsyncStream<MeetingPromptResponse>
+}
+
+extension MeetingPromptPresenting {
+    public func remindConsent(app: MeetingApp, video: Bool) async { await remindConsent(app: app) }
 }
 
 extension MeetingPromptPresenting {

@@ -1,7 +1,9 @@
 import AppCore
 import FeatureSupport
+import FeatureWorkspace
 import Foundation
 import Observation
+import UniformTypeIdentifiers
 
 /// A meeting the detector reported and that has not ended yet.
 public struct DetectedMeeting: Equatable, Identifiable, Sendable {
@@ -34,16 +36,26 @@ public struct MeetingRowInfo: Identifiable, Equatable, Sendable {
         let roles = Set(recording.tracks.map(\.role))
         var parts: [String] = []
         if roles.contains(.mic) && roles.contains(.remote) {
-            parts.append("Mic + system audio")
+            parts.append("Mic + \(computerAudioName ?? "system audio")")
         } else if roles.contains(.mic) {
             parts.append("Mic only")
         } else if roles.contains(.remote) {
-            parts.append("System audio")
+            parts.append(computerAudioName.map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? "System audio")
         } else if roles.contains(.mix) {
             parts.append("Mixed audio")
         }
         if roles.contains(.video) { parts.append("video") }
         return parts.isEmpty ? "Recording" : parts.joined(separator: ", ")
+    }
+
+    /// What the computer-audio track was asked to hear (SCR-022); nil for older meetings.
+    private var computerAudioName: String? {
+        guard let audio = meeting.capturedAudio?.computerAudio else { return nil }
+        switch audio.mode {
+        case .allApps: return "all system audio"
+        case .chosenApps: return audio.apps.isEmpty ? nil : audio.apps.map(\.name).joined(separator: ", ") + " audio"
+        case .allExcept: return nil
+        }
     }
 
     public var isRecorded: Bool { meeting.recording != nil }
@@ -76,6 +88,19 @@ public struct PendingRecording: Equatable, Sendable {
     }
 }
 
+/// The tabs of the running meeting's inspector.
+public enum MeetingInspectorTab: String, CaseIterable, Identifiable, Sendable {
+    case transcript, chat, slides
+    public var id: String { rawValue }
+    public var title: String {
+        switch self {
+        case .transcript: "Transcript"
+        case .chat: "Chat"
+        case .slides: "Slides"
+        }
+    }
+}
+
 /// Drives the Meetings screen and the app-lifetime meeting automation: detection, prompt policy, notification
 /// responses, the consent gate and capture control. `start()` runs the follow loops once at launch, independent of
 /// which screen is visible; the view only calls `load()`.
@@ -102,6 +127,8 @@ public final class MeetingsModel {
     public private(set) var pendingRecording: PendingRecording?
     /// Set when an automatic recording started before the notice was acknowledged (shown once, non-blocking).
     public private(set) var consentReminder: MeetingApp?
+    /// What else that reminder has to say (video).
+    public private(set) var consentReminderDetail: String?
     public private(set) var finishedTranscriptID: TranscriptID?
     public private(set) var actionError: String?
     /// Calls running right now that can be transcribed (the "Available now" list), kept live by the scanner.
@@ -125,11 +152,25 @@ public final class MeetingsModel {
     public private(set) var plannedTitles: [MeetingApp: String] = [:]
     /// The running meeting's name, as the user gave it. Empty means Earmark names it.
     public private(set) var meetingTitle = ""
+    /// What the running meeting's name field holds. Kept here so a stop from anywhere can still commit it.
+    public var titleDraft = ""
     /// The transcript the running meeting is writing, if it has one.
     public private(set) var liveDraftID: TranscriptID?
-    public private(set) var isRecordingVideo = false
+    public private(set) var videoState = MeetingVideoState.off
+    public var isRecordingVideo: Bool { videoState == .recording }
+    public private(set) var videoQuality = MeetingVideoQuality.suggested()
+    /// Notes, chat and slides of the running meeting's transcript. Held here, not by the page, so they carry on when the
+    /// page is left.
+    public private(set) var workspace: WorkspaceModel?
+    public var inspectorTab = MeetingInspectorTab.transcript
     /// The in-app transcript on the meeting screen.
     public private(set) var showsTranscriptPanel = true
+    /// The floating meeting controls shown while Earmark is not in front. Off until chosen.
+    public private(set) var companionEnabled = false
+    /// Closed on the panel itself: it stays away until the next meeting.
+    public private(set) var isCompanionClosed = false
+    /// What is being typed in the panel's note field; kept when the panel hides.
+    public var quickNoteDraft = ""
     /// The floating caption overlay; `nil` where it is unavailable.
     public private(set) var overlayEnabled: Bool?
     /// Meetings being processed after they ended, by the transcript their job runs on (0...1).
@@ -151,6 +192,9 @@ public final class MeetingsModel {
     @ObservationIgnored private let jobs: any JobQueue
     @ObservationIgnored private var pendingSave: Task<Void, Never>?
     @ObservationIgnored private var pendingRename: Task<Void, Never>?
+    @ObservationIgnored private var pendingNote: Task<Void, Never>?
+    /// When a meeting with a planned name was last reported over.
+    @ObservationIgnored private var plannedEnded: [MeetingApp: Date] = [:]
 
     /// Asks the shell to bring the Meetings section forward (set by the shell).
     @ObservationIgnored public var navigate: (@MainActor () -> Void)?
@@ -305,6 +349,7 @@ public final class MeetingsModel {
             group.addTask { await self.watchTranscriptPanel() }
             group.addTask { await self.watchOverlay() }
             group.addTask { await self.watchChoices() }
+            group.addTask { await self.watchVideo() }
         }
     }
 
@@ -353,6 +398,9 @@ public final class MeetingsModel {
         microphoneUID = await settings.value(for: SettingsKey.meetingsInputDeviceUID, as: String.self) ?? ""
         globalMicrophoneUID = await settings.value(for: SettingsKey.inputDeviceUID, as: String.self) ?? ""
         showsTranscriptPanel = await settings.value(for: SettingsKey.meetingShowsTranscript, as: Bool.self) ?? true
+        companionEnabled = await settings.value(for: SettingsKey.meetingCompanion, as: Bool.self) ?? false
+        videoQuality =
+            await settings.value(for: SettingsKey.meetingVideoQuality, as: MeetingVideoQuality.self) ?? .suggested()
         if let extras { overlayEnabled = await extras.isOverlayEnabled() }
     }
 
@@ -373,7 +421,7 @@ public final class MeetingsModel {
 
     /// Settings, the menu bar and a plugged-in device change the same values this screen shows.
     private func watchChoices() async {
-        var keys = [SettingsKey.meetingsInputDeviceUID, SettingsKey.inputDeviceUID]
+        var keys = [SettingsKey.meetingsInputDeviceUID, SettingsKey.inputDeviceUID, SettingsKey.meetingVideoQuality, SettingsKey.meetingCompanion]
         for app in MeetingApp.allCases + [.browser] {
             keys.append(SettingsKey.meetingPolicy(app.rawValue))
             keys.append(SettingsKey.meetingSources(app.rawValue))
@@ -430,14 +478,27 @@ public final class MeetingsModel {
 
     // MARK: Names
 
-    public func plannedTitle(for app: MeetingApp) -> String { plannedTitles[app] ?? "" }
+    public func plannedTitle(for app: MeetingApp) -> String {
+        isPlanExpired(app, at: clock()) ? "" : plannedTitles[app] ?? ""
+    }
 
-    public func planTitle(_ title: String, for app: MeetingApp) { plannedTitles[app] = title }
+    public func planTitle(_ title: String, for app: MeetingApp) {
+        plannedTitles[app] = title
+        plannedEnded[app] = nil
+    }
 
-    /// Renames the running meeting. Called on Return and when the field loses focus.
+    /// A name outlives the detection flapping (the re-detection quiet period), not the next meeting.
+    private func isPlanExpired(_ app: MeetingApp, at date: Date) -> Bool {
+        guard let ended = plannedEnded[app] else { return false }
+        return date.timeIntervalSince(ended) >= Self.reDetectionQuietPeriod
+    }
+
+    /// Renames the running meeting. Called on Return, when the field loses focus and before a stop.
     public func rename(_ title: String) {
+        guard isCapturing || captureState == .stopping else { return }
+        titleDraft = title
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard isCapturing, name != meetingTitle, let capture else { return }
+        guard name != meetingTitle, let capture else { return }
         meetingTitle = name
         let previous = pendingRename
         pendingRename = Task {
@@ -464,6 +525,55 @@ public final class MeetingsModel {
         await extras.setOverlayEnabled(enabled)
     }
 
+    public func setCompanion(_ enabled: Bool) {
+        companionEnabled = enabled
+        isCompanionClosed = false
+        save { settings in await settings.set(enabled, for: SettingsKey.meetingCompanion) }
+    }
+
+    public func closeCompanion() { isCompanionClosed = true }
+
+    /// Adds the quick note to the meeting's notes with the time it was written. The text stays if it cannot be saved.
+    public func saveQuickNote() async {
+        let typed = quickNoteDraft
+        let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, let workspace, let time = workspace.currentTime() else { return }
+        // Taken at once: a stop that arrives meanwhile can neither lose it nor write it twice.
+        quickNoteDraft = ""
+        let previous = pendingNote
+        let task = Task {
+            await previous?.value
+            if await !write(text, at: time, in: workspace), self.workspace === workspace, quickNoteDraft.isEmpty {
+                quickNoteDraft = typed
+            }
+        }
+        pendingNote = task
+        await task.value
+    }
+
+    private func write(_ text: String, at time: TimeInterval, in workspace: WorkspaceModel) async -> Bool {
+        let notes = workspace.notes
+        await notes.reloadIfClean()
+        guard notes.isLoaded, !notes.isSummarizing else { return false }
+        let line = NotesModel.timestamp(time) + " " + text
+        let before = notes.markdown
+        let separator = before.isEmpty || before.hasSuffix("\n") ? "" : "\n"
+        notes.markdown = before + separator + line
+        await notes.flush()
+        services.workspace.events.send(.notesChanged(workspace.transcriptID))
+        return true
+    }
+
+    /// Everything typed and not yet sent, saved while the meeting can still take it.
+    private func commitDrafts() async {
+        rename(titleDraft)
+        await saveQuickNote()
+        await pendingNote?.value
+        // What is being typed in the notes is saved before the draft is finalized.
+        await workspace?.notes.flush()
+        await pendingRename?.value
+    }
+
     public func bookmark() async {
         guard isCapturing else { return }
         await capture?.bookmarkMoment()
@@ -482,10 +592,61 @@ public final class MeetingsModel {
     }
 
     private func refreshRunningMeeting() async {
-        guard let capture else { return }
+        guard capture != nil else { return }
         liveDraftID = await liveTranscriptID()
-        isRecordingVideo = await capture.recordsVideo()
+        await openWorkspace(for: liveDraftID)
         if let extras { overlayEnabled = await extras.isOverlayEnabled() }
+    }
+
+    /// Opens the notes, chat and slides of the running meeting's transcript. Safe to call again.
+    private func openWorkspace(for id: TranscriptID?) async {
+        guard let id, workspace?.transcriptID != id else { return }
+        closeWorkspace()
+        let page = WorkspaceModel(transcriptID: id, services: services)
+        workspace = page
+        // The live page's clock: time since the draft began (Insert time, "Slide changes here").
+        let began = (try? await transcripts.transcript(id))?.createdAt
+        page.currentTime = { [clock] in began.map { max(0, clock().timeIntervalSince($0)) } }
+        page.hasClock = { began != nil }
+        page.onOpenSource = { [weak self] source in self?.show(source) }
+        await page.start()
+        // The meeting ended while the page was loading.
+        if workspace !== page { await page.stop() }
+    }
+
+    private func closeWorkspace() {
+        guard let page = workspace else { return }
+        workspace = nil
+        inspectorTab = .transcript
+        Task { await page.stop() }
+    }
+
+    /// A chat source was clicked: the notes are already in the middle, the rest is in the inspector.
+    private func show(_ source: ChatSource) {
+        switch source.kind {
+        case .transcript: inspectorTab = .transcript
+        case .page: inspectorTab = .slides
+        case .notes, .summary: break
+        }
+    }
+
+    /// PDFs and images dropped or chosen during the meeting become its slides. Anything else is refused.
+    public func addSlides(_ urls: [URL]) -> Bool {
+        guard let workspace, workspace.files.canAdd, !urls.isEmpty, urls.allSatisfy(Self.isSlideFile) else { return false }
+        inspectorTab = .slides
+        Task {
+            let before = Set(workspace.files.slideDecks.map(\.id))
+            await workspace.files.add(urls, role: .slides)
+            await workspace.refreshDeck()
+            if let added = workspace.files.slideDecks.first(where: { !before.contains($0.id) }) { await workspace.select(deck: added) }
+            workspace.showSlides()
+        }
+        return true
+    }
+
+    static func isSlideFile(_ url: URL) -> Bool {
+        guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
+        return type.conforms(to: .pdf) || type.conforms(to: .image)
     }
 
     // MARK: Processing
@@ -576,6 +737,8 @@ public final class MeetingsModel {
             let wasCapturing = isCapturing
             if case .capturing = next { showsLiveTranscript = await capture.ownsLiveSession() }
             apply(captureState: next)
+            // A stop from the menu bar, Live or the runtime: commit before reading the state that closes the meeting.
+            if next == .stopping { await commitDrafts() }
             if case .capturing = next { await refreshRunningMeeting() }
             if wasCapturing != isCapturing { await load() }
             if case .capturing = next, headphoneHint == nil {
@@ -584,11 +747,28 @@ public final class MeetingsModel {
         }
     }
 
+    private func watchVideo() async {
+        guard let capture else { return }
+        for await state in capture.videoStates() { videoState = state }
+    }
+
+    /// Video of the running meeting only: the app's own setting is not changed.
+    public func setVideo(_ on: Bool) async {
+        guard isRecording else { return }
+        await capture?.setVideo(on)
+    }
+
+    public func chooseVideoQuality(_ quality: MeetingVideoQuality) {
+        videoQuality = quality
+        save { settings in await settings.set(quality, for: SettingsKey.meetingVideoQuality) }
+    }
+
+    public func levels() async -> MeetingLevels? { await capture?.levels() }
+
     private func watchNotices() async {
         guard let capture else { return }
         for await current in capture.notices() {
             captureNotices = current
-            if isCapturing { isRecordingVideo = await capture.recordsVideo() }
         }
     }
 
@@ -630,9 +810,13 @@ public final class MeetingsModel {
             captureNotices = []
             headphoneHint = nil
             meetingTitle = ""
+            titleDraft = ""
             captureTargetBundleID = nil
             liveDraftID = nil
-            isRecordingVideo = false
+            videoState = .off
+            isCompanionClosed = false
+            quickNoteDraft = ""
+            closeWorkspace()
         }
         switch next {
         case .idle, .failed:
@@ -693,6 +877,8 @@ public final class MeetingsModel {
             if ending?.app == app { cancelEnding() }
             if endedWhileStarting == app { endedWhileStarting = nil }
             guard detections[app] == nil else { return }
+            if isPlanExpired(app, at: date) { plannedTitles[app] = nil }
+            plannedEnded[app] = nil
             let policy = await loadPolicy(app)
             policies[app] = policy
             let decision = MeetingPromptPolicy.decide(policy: policy, hour: MeetingPromptPolicy.hour(of: date, calendar: calendar))
@@ -714,7 +900,7 @@ public final class MeetingsModel {
         case .ended(let app, let date):
             if dismissedByUser.remove(app) != nil { quietUntil[app] = date.addingTimeInterval(Self.reDetectionQuietPeriod) }
             detections[app] = nil
-            if !captureState.isActive, pendingRecording?.app != app { plannedTitles[app] = nil }
+            if !captureState.isActive, pendingRecording?.app != app, plannedTitles[app] != nil { plannedEnded[app] = date }
             if pendingRecording?.app == app { pendingRecording = nil }
             await prompter?.withdraw(app: app)
             switch captureState {
@@ -756,8 +942,10 @@ public final class MeetingsModel {
             if !consent.isLoaded { await consent.load() }
             if consent.isPending {
                 if automatic {
+                    let video = await loadPolicy(app).recordVideo
+                    consentReminderDetail = video ? MeetingSourceText.videoConsentNote : nil
                     consentReminder = app
-                    await prompter?.remindConsent(app: app)
+                    await prompter?.remindConsent(app: app, video: video)
                     await consent.acknowledge()
                 } else {
                     pendingRecording = PendingRecording(app: app, mode: mode, targetBundleID: targetBundleID)
@@ -820,10 +1008,12 @@ public final class MeetingsModel {
     /// Stops the capture and opens the finalization flow (the runtime enqueues it).
     public func stopCapture() async {
         guard case .capturing = captureState else { return }
+        // The name first, while the state still allows it.
+        rename(titleDraft)
         captureState = .stopping
+        await commitDrafts()
         let id: TranscriptID?
         if let capture {
-            await pendingRename?.value
             id = await capture.stop()
         } else {
             id = await live.stop()
@@ -897,6 +1087,7 @@ public final class MeetingsModel {
             let planned = plannedTitle(for: app).trimmingCharacters(in: .whitespacesAndNewlines)
             await capture.setTitle(planned.isEmpty ? nil : planned)
             meetingTitle = planned
+            titleDraft = planned
             captureTargetBundleID = targetBundleID
             do {
                 try await capture.start(app: app, mode: mode, targetBundleID: targetBundleID)

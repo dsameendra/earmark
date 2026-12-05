@@ -21,6 +21,7 @@ struct ChatView: View {
                     .accessibilityIdentifier("chat.unavailable")
             } else {
                 conversation
+                if workspace.isLive && !chat.messages.isEmpty { quickActions }
                 composer
                 Text(workspace.isLive
                      ? "Answered on this Mac from what has been said so far. Check important details at the sources."
@@ -34,6 +35,7 @@ struct ChatView: View {
         .clipShape(RoundedRectangle(cornerRadius: DSRadius.panel))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat.page")
+        .onAppear { workspace.bindChat() }
         .confirmationDialog("Clear this conversation?", isPresented: $confirmClear) {
             Button("Clear Conversation", role: .destructive) { Task { await chat.clear() } }
         } message: {
@@ -42,28 +44,67 @@ struct ChatView: View {
     }
 
     private var header: some View {
-        HStack(spacing: DSSpacing.sm) {
-            Menu {
-                Picker("Answer from", selection: Binding(get: { chat.scope }, set: { chat.scope = $0 })) {
-                    Text("Everything (transcript, notes, files)").tag(ChatScope.everything)
-                    Text("Summary and notes only").tag(ChatScope.summaryAndNotes)
+        // The meeting screen's inspector is narrow: the labels give way before anything is cut off.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: DSSpacing.sm) {
+                scopeMenu
+                Spacer(minLength: DSSpacing.sm)
+                reach
+                clearButton.labelStyle(.titleAndIcon)
+            }
+            VStack(alignment: .leading, spacing: DSSpacing.xxs) {
+                HStack(spacing: DSSpacing.sm) {
+                    scopeMenu
+                    Spacer(minLength: DSSpacing.xs)
+                    clearButton.labelStyle(.iconOnly)
                 }
-                .pickerStyle(.inline)
-            } label: {
-                Label(chat.scope == .everything ? "Sources: Everything" : "Sources: Summary and notes", systemImage: "text.book.closed")  // stock-chrome: sources glyph
+                reach
             }
-            .menuStyle(.borderlessButton).fixedSize()
-            .accessibilityIdentifier("chat.scope")
-            .help("Choose what answers may use")
-            Spacer()
-            if workspace.isLive, let upTo = chat.answeredUpTo {
-                Text("Up to \(clock(upTo)) of the live transcript").font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
-            }
-            Button("Clear", systemImage: "trash") { confirmClear = true }  // stock-chrome: clear chat
-                .labelStyle(.titleAndIcon).buttonStyle(.dsHoverIcon).disabled(chat.messages.isEmpty && !chat.isAnswering)
-                .accessibilityIdentifier("chat.clear")
         }
         .padding(.horizontal, DSSpacing.md).padding(.vertical, DSSpacing.sm)
+    }
+
+    @ViewBuilder private var reach: some View {
+        if workspace.isLive, let upTo = chat.answeredUpTo {
+            Text("Up to \(clock(upTo)) of the live transcript").font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                .lineLimit(1)
+                .accessibilityIdentifier("chat.reach")
+        }
+    }
+
+    private var clearButton: some View {
+        Button("Clear", systemImage: "trash") { confirmClear = true }  // stock-chrome: clear chat
+            .buttonStyle(.dsHoverIcon).disabled(chat.messages.isEmpty && !chat.isAnswering)
+            .help("Clear this conversation")
+            .accessibilityIdentifier("chat.clear")
+    }
+
+    private var quickActions: some View {
+        WrapRow {
+            ForEach(ChatModel.quickActions, id: \.id) { action in
+                Button(action.question) { chat.ask(action.question) }
+                    .buttonStyle(.bordered).controlSize(.small)
+                    .disabled(chat.isAnswering)
+                    .accessibilityIdentifier("chat.quick.\(action.id)")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, DSSpacing.md).padding(.top, DSSpacing.xs)
+    }
+
+    private var scopeMenu: some View {
+        Menu {
+            Picker("Answer from", selection: Binding(get: { chat.scope }, set: { chat.scope = $0 })) {
+                Text("Everything (transcript, notes, files)").tag(ChatScope.everything)
+                Text("Summary and notes only").tag(ChatScope.summaryAndNotes)
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Label(chat.scope == .everything ? "Sources: Everything" : "Sources: Summary and notes", systemImage: "text.book.closed")  // stock-chrome: sources glyph
+        }
+        .menuStyle(.borderlessButton).fixedSize()
+        .accessibilityIdentifier("chat.scope")
+        .help("Choose what answers may use")
     }
 
     private var conversation: some View {
@@ -104,7 +145,7 @@ struct ChatView: View {
             Text("Answers come from the transcript, your notes and attached files, and say when something is not stated.")
                 .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
             WrapRow {
-                ForEach(ChatModel.suggestions(for: workspace.source, hasFiles: !workspace.files.attachments.isEmpty), id: \.self) { suggestion in
+                ForEach(suggestions, id: \.self) { suggestion in
                     Button(suggestion) { chat.ask(suggestion) }
                         .buttonStyle(.bordered).controlSize(.small)
                         .accessibilityIdentifier("chat.suggestion")
@@ -112,6 +153,10 @@ struct ChatView: View {
             }
         }
         .padding(.vertical, DSSpacing.md)
+    }
+
+    private var suggestions: [String] {
+        ChatModel.suggestions(for: workspace.source, hasFiles: !workspace.files.attachments.isEmpty, isLive: workspace.isLive)
     }
 
     private var composer: some View {

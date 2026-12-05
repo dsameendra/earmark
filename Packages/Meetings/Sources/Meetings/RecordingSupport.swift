@@ -42,6 +42,18 @@ public struct RecordingManifest: Codable, Sendable, Equatable {
     public var relativeDirectory: String?
     /// How long after the audio began the first video frame arrived. Nil in older recordings and until video stops.
     public var videoStartOffset: TimeInterval? = nil
+    /// One entry per stretch of video: turning video off and on again during a meeting starts a new file. Nil in older
+    /// recordings, which have one file timed by `videoStartOffset`.
+    public var videoSegments: [VideoSegment]? = nil
+    public struct VideoSegment: Codable, Sendable, Equatable {
+        public var file: String
+        /// How long after the audio began this file's first frame arrived.
+        public var offset: TimeInterval?
+        public init(file: String, offset: TimeInterval? = nil) {
+            self.file = file
+            self.offset = offset
+        }
+    }
     /// How long after the recording began the live transcript did. Notes, slides and bookmarks made during the meeting
     /// are on the live clock and move by this much. Nil without live transcription and in older recordings.
     public var liveStartOffset: TimeInterval? = nil
@@ -103,6 +115,17 @@ public enum RecorderEvent: Sendable, Equatable {
     /// Free space fell below the stop threshold: capture halted, files are finalized, call `stop()` to get the result.
     case stoppedLowDisk(availableBytes: Int64)
     case videoFailed(reason: String)
+    /// Video is being started (window lookup, permission). Audio does not wait for it.
+    case videoStarting
+    case videoStarted
+    /// Video was turned off during the meeting. What was recorded is kept.
+    case videoStopped
+    /// The window is minimised or hidden: no frames until it returns.
+    case videoPaused
+    case videoResumed
+    case videoWindowClosed
+    /// Free space is too low for video: it stopped (or did not start) and audio carries on.
+    case videoDiskLow
     /// A track write failed (disk error); capture halted, call `stop()` to keep what was written.
     case writeFailed(reason: String)
     case mixFailed(reason: String)
@@ -141,15 +164,40 @@ public protocol MeetingVideoRecording: Sendable {
     func stop() async throws
     /// Host-clock time of the first recorded frame, in seconds; nil before one arrives.
     func firstFrameHostSeconds() async -> Double?
-    /// Why the video stopped on its own after starting (the stream or the file writer failed). A `stop()` call is not
-    /// an interruption.
-    var interruptions: AsyncStream<String> { get }
+    /// What happens to the video after it starts. A `stop()` call is not an event. Each call returns a new stream, so
+    /// video can be started again on the same recorder.
+    func events() -> AsyncStream<VideoStreamEvent>
+    /// Free space video needs to start and to carry on; 0 for no limit of its own.
+    func reserveBytes() async -> Int64
 }
 
 extension MeetingVideoRecording {
     public func start(app: MeetingApp, targetBundleID: String?, to url: URL) async throws { try await start(app: app, to: url) }
     public func firstFrameHostSeconds() async -> Double? { nil }
-    public var interruptions: AsyncStream<String> { AsyncStream { $0.finish() } }
+    public func events() -> AsyncStream<VideoStreamEvent> { AsyncStream { $0.finish() } }
+    public func reserveBytes() async -> Int64 { 0 }
+}
+
+public enum VideoStreamEvent: Sendable, Equatable {
+    case paused, resumed, windowClosed
+    /// The stream or the file writer failed.
+    case failed(String)
+}
+
+/// How the window video is encoded. The App derives it from the quality setting.
+public struct VideoEncoding: Sendable, Equatable {
+    /// Longest edge of the recorded picture, in pixels.
+    public var maxLongEdge: Int
+    public var bitRate: Int
+    public init(maxLongEdge: Int, bitRate: Int) {
+        self.maxLongEdge = maxLongEdge
+        self.bitRate = bitRate
+    }
+    public static let standard = VideoEncoding(maxLongEdge: 1920, bitRate: 1_800_000)
+    /// Bytes an hour at the full bit rate.
+    public var hourlyBytes: Int64 { Int64(bitRate) / 8 * 3600 }
+    /// Room for a quarter of an hour, so video stops well before audio would.
+    public var reserveBytes: Int64 { 200_000_000 + hourlyBytes / 4 }
 }
 
 // MARK: - Mix

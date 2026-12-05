@@ -109,6 +109,25 @@ struct FinalizerTests {
         #expect(result.warnings.isEmpty)
     }
 
+    @Test("video turned off and on again becomes one movie, and its pieces are removed")
+    func joinsSegments() async throws {
+        var rig = Rig()
+        let files = VideoMuxerTests()
+        try await files.writeVideo(rig.dir.appendingPathComponent("video.mov"), seconds: 1)
+        try await files.writeVideo(rig.dir.appendingPathComponent("video-2.mov"), seconds: 1)
+        try FileManager.default.removeItem(at: rig.dir.appendingPathComponent("mix.m4a"))
+        try files.writeAudio(rig.dir.appendingPathComponent("mix.m4a"), seconds: 5)
+        rig.recording.tracks.append(RecordingTrack(role: .video, relativePath: "Meetings/x/video.mov"))
+        rig.recording.tracks.append(RecordingTrack(role: .video, relativePath: "Meetings/x/video-2.mov"))
+        let result = try await rig.finalizer().finalize(rig.input)
+
+        let saved = try #require(await rig.meetings.saved.last)
+        #expect(saved.recording?.tracks.filter { $0.role == .video }.map(\.relativePath) == ["Meetings/x/meeting.mov"])
+        #expect(!FileManager.default.fileExists(atPath: rig.dir.appendingPathComponent("video.mov").path))
+        #expect(!FileManager.default.fileExists(atPath: rig.dir.appendingPathComponent("video-2.mov").path))
+        #expect(result.warnings.isEmpty)
+    }
+
     @Test("a broken video keeps the audio on the transcript and the file on disk")
     func brokenVideo() async throws {
         var rig = Rig()

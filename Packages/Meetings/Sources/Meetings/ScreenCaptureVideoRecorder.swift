@@ -18,19 +18,24 @@ public enum VideoRecordingError: Error, Equatable, Sendable {
 public final class ScreenCaptureVideoRecorder: MeetingVideoRecording, @unchecked Sendable {
     private let signatures: [MeetingAppSignature]
     private let framesPerSecond: Int
-    private let bitRate: Int
+    private let encoding: @Sendable () async -> VideoEncoding
     private let lock = OSAllocatedUnfairLock()
     private var stream: SCStream?
     private var output: FrameWriter?
-    public let interruptions: AsyncStream<String>
-    private let interrupted: AsyncStream<String>.Continuation
+    private let broadcaster = Broadcaster<VideoStreamEvent>()
 
-    public init(signatures: [MeetingAppSignature] = MeetingAppSignature.defaults, framesPerSecond: Int = 10, bitRate: Int = 1_500_000) {
+    public init(
+        signatures: [MeetingAppSignature] = MeetingAppSignature.defaults, framesPerSecond: Int = 10,
+        encoding: @escaping @Sendable () async -> VideoEncoding = { .standard }
+    ) {
         self.signatures = signatures
         self.framesPerSecond = framesPerSecond
-        self.bitRate = bitRate
-        (interruptions, interrupted) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
+        self.encoding = encoding
     }
+
+    public func events() -> AsyncStream<VideoStreamEvent> { broadcaster.stream() }
+
+    public func reserveBytes() async -> Int64 { await encoding().reserveBytes }
 
     public func start(app: MeetingApp, to url: URL) async throws {
         try await start(app: app, targetBundleID: nil, to: url)
@@ -86,13 +91,14 @@ public final class ScreenCaptureVideoRecorder: MeetingVideoRecording, @unchecked
         }
         let window = onScreen[index]
         let filter = SCContentFilter(desktopIndependentWindow: window)
-        // The window frame is in points: record its pixels (Retina), up to a 2560 pixel long edge.
+        // The window frame is in points: record its pixels (Retina), up to the quality setting's long edge.
+        let chosen = await encoding()
         let scale = Double(filter.pointPixelScale)
         let longEdge = max(window.frame.width, window.frame.height) * scale
-        let fit = min(1, 2560 / longEdge) * scale
+        let fit = min(1, Double(chosen.maxLongEdge) / longEdge) * scale
         let width = Int(window.frame.width * fit) / 2 * 2
         let height = Int(window.frame.height * fit) / 2 * 2
-        let writer = try FrameWriter(url: url, width: width, height: height, bitRate: bitRate, interrupted: interrupted)
+        let writer = try FrameWriter(url: url, width: width, height: height, bitRate: chosen.bitRate, events: broadcaster)
 
         let configuration = SCStreamConfiguration()
         configuration.width = width
@@ -137,10 +143,10 @@ private final class FrameWriter: NSObject, SCStreamOutput, SCStreamDelegate, @un
     private let firstFrame = OSAllocatedUnfairLock<Double?>(initialState: nil)
     /// ScreenCaptureKit stamps frames with the host clock, the same one the audio chunks carry.
     var firstFrameSeconds: Double? { firstFrame.withLock { $0 } }
-    private let interrupted: AsyncStream<String>.Continuation
+    private let events: Broadcaster<VideoStreamEvent>
 
-    init(url: URL, width: Int, height: Int, bitRate: Int, interrupted: AsyncStream<String>.Continuation) throws {
-        self.interrupted = interrupted
+    init(url: URL, width: Int, height: Int, bitRate: Int, events: Broadcaster<VideoStreamEvent>) throws {
+        self.events = events
         try? FileManager.default.removeItem(at: url)
         writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         writer.movieFragmentInterval = CMTime(seconds: 10, preferredTimescale: 600)
@@ -159,14 +165,14 @@ private final class FrameWriter: NSObject, SCStreamOutput, SCStreamDelegate, @un
 
     /// macOS ended the stream: the window closed, sharing was stopped from the menu bar, or capture failed.
     func stream(_ stream: SCStream, didStopWithError error: any Error) {
-        interrupted.yield(error.localizedDescription)
+        events.send(.failed(error.localizedDescription))
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         // Every later frame sees the failed writer: report it once.
         if writer.status == .failed, !reportedFailure {
             reportedFailure = true
-            interrupted.yield(writer.error?.localizedDescription ?? "the video file failed")
+            events.send(.failed(writer.error?.localizedDescription ?? "the video file failed"))
         }
         guard type == .screen, sampleBuffer.isValid, writer.status == .writing else { return }
         // Only complete frames carry pixel data (idle/blank frames are status-only).

@@ -76,7 +76,8 @@ final class EarmarkUITests: XCTestCase {
         app.typeText("Release planning\r")
         capture(app, "meetings-running")
         element(app, "meetings.current.showTranscript").click()
-        XCTAssertTrue(element(app, "meetings.current.inspector").waitForNonExistence(timeout: 5))
+        XCTAssertTrue(element(app, "meetings.liveTranscript").waitForNonExistence(timeout: 5))
+        XCTAssertTrue(element(app, "meetings.inspector.note").exists)
         element(app, "meetings.current.showTranscript").click()
         app.buttons["meetings.current.workspace"].click()
         XCTAssertTrue(app.buttons["meetings.return.back"].waitForExistence(timeout: 8))
@@ -91,6 +92,49 @@ final class EarmarkUITests: XCTestCase {
         XCTAssertTrue(element(app, "meetings.hero.idle").waitForExistence(timeout: 8))
     }
 
+    /// Chat and slides beside the notes while the meeting runs, and the answer still there after leaving the page.
+    func testChatAndSlidesInsideTheRunningMeeting() {
+        let app = launch(appearance: "light", arguments: ["-EarmarkTestMeetingState", "recording", "-EarmarkTestSlides", "YES"])
+        defer { app.terminate() }
+        app.typeKey("3", modifierFlags: .command)
+        XCTAssertTrue(app.buttons["meetings.inspector.tabs.chat"].waitForExistence(timeout: 8))
+        app.buttons["meetings.inspector.tabs.chat"].click()
+        let quick = app.buttons.matching(identifier: "chat.suggestion").firstMatch
+        XCTAssertTrue(quick.waitForExistence(timeout: 5))
+        quick.click()
+        XCTAssertTrue(element(app, "chat.message.assistant").waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["chat.quick.catchUp"].exists)
+        XCTAssertTrue(app.buttons["chat.quick.decisions"].exists)
+        XCTAssertTrue(app.buttons["chat.quick.actions"].exists)
+        capture(app, "meetings-chat")
+        app.buttons["meetings.current.home"].click()
+        XCTAssertTrue(app.buttons["meetings.current.back"].waitForExistence(timeout: 5))
+        app.buttons["meetings.current.back"].click()
+        XCTAssertTrue(element(app, "chat.message.assistant").waitForExistence(timeout: 5))
+        app.buttons["meetings.inspector.tabs.slides"].click()
+        XCTAssertTrue(app.buttons["meetings.slides.link"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["meetings.slides.add"].exists)
+        app.buttons["meetings.slides.link"].click()
+        XCTAssertTrue(element(app, "meetings.slides.linked").waitForExistence(timeout: 5))
+        capture(app, "meetings-slides")
+        XCTAssertTrue(element(app, "meetings.current.companion").exists)
+    }
+
+    /// Each video state has its own words, and only the ones that can be retried offer it. No picture is captured.
+    func testMeetingVideoStates() {
+        for (state, problem, retry) in [
+            ("videoStarting", false, false), ("videoPaused", true, false), ("videoClosed", true, true), ("videoDiskLow", true, true),
+        ] {
+            let app = launch(appearance: "dark", arguments: ["-EarmarkTestMeetingState", state])
+            app.typeKey("3", modifierFlags: .command)
+            XCTAssertTrue(element(app, "meetings.current.video.state").waitForExistence(timeout: 8), state)
+            XCTAssertEqual(element(app, "meetings.video.problem").exists, problem, state)
+            XCTAssertEqual(app.buttons["meetings.video.retry"].exists, retry, state)
+            capture(app, "meetings-" + state)
+            app.terminate()
+        }
+    }
+
     /// The countdown after a call ends, a video failure, and processing after a meeting.
     func testMeetingEndingVideoFailureAndProcessingStates() {
         let ending = launch(appearance: "light", arguments: ["-EarmarkTestMeetingState", "ending"])
@@ -103,8 +147,10 @@ final class EarmarkUITests: XCTestCase {
 
         let failed = launch(appearance: "light", arguments: ["-EarmarkTestMeetingState", "videoFailed"])
         failed.typeKey("3", modifierFlags: .command)
-        XCTAssertTrue(element(failed, "meetings.current.notice").waitForExistence(timeout: 8))
+        XCTAssertTrue(element(failed, "meetings.video.problem").waitForExistence(timeout: 8))
         capture(failed, "meetings-video-failed")
+        failed.buttons["meetings.video.retry"].click()
+        XCTAssertTrue(element(failed, "meetings.video.problem").waitForNonExistence(timeout: 5))
         failed.terminate()
 
         let processing = launch(appearance: "dark", arguments: ["-EarmarkTestMeetings", "YES"])

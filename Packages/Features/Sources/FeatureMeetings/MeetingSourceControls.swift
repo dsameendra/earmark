@@ -17,7 +17,7 @@ struct MeetingSourceControls: View {
                 SourceField(title: "Video") { video }
             }
             note(MeetingSourceText.computerAudioNote(model.sourceChoice(for: app).computerAudio, app: app, targetBundleID: targetBundleID))
-            if model.policy(for: app).recordVideo { note(MeetingSourceText.videoOnNote) }
+            if model.policy(for: app).recordVideo { note(MeetingSourceText.videoOnNote(model.videoQuality)) }
         }
     }
 
@@ -49,6 +49,12 @@ struct MeetingSourceControls: View {
                 Text("Meeting window").tag(true).accessibilityIdentifier("meetings.sources.video.meetingWindow")
             }
             .pickerStyle(.inline).labelsHidden()
+            Picker("Quality", selection: Binding(get: { model.videoQuality }, set: { model.chooseVideoQuality($0) })) {
+                ForEach(MeetingVideoQuality.allCases, id: \.self) { quality in
+                    Text(quality.title).tag(quality).accessibilityIdentifier("meetings.sources.video.quality.\(quality.rawValue)")
+                }
+            }
+            .pickerStyle(.inline)
         }
         .accessibilityLabel("Video")
         .accessibilityValue(on ? "Meeting window" : "Off")

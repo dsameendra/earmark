@@ -66,6 +66,36 @@ struct VideoMuxerTests {
         #expect(abs(duration - 4) < 0.3)
     }
 
+    @Test("pieces of video sit where they happened, and an unreadable one is left out")
+    func pieces() async throws {
+        let dir = try folder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let first = dir.appendingPathComponent("video.mov")
+        let second = dir.appendingPathComponent("video-2.mov")
+        let broken = dir.appendingPathComponent("video-3.mov")
+        let audio = dir.appendingPathComponent("mix.m4a")
+        let output = dir.appendingPathComponent(VideoMuxer.outputName)
+        try await writeVideo(first, seconds: 1)
+        try await writeVideo(second, seconds: 1)
+        try Data("not a movie".utf8).write(to: broken)
+        try writeAudio(audio, seconds: 6)
+        let joined = try await VideoMuxer.combine(
+            pieces: [.init(video: second, offset: 4), .init(video: first, offset: 0.5), .init(video: broken, offset: 5)],
+            audio: audio, to: output)
+        #expect(joined == [first, second])
+        let track = try #require(try await AVURLAsset(url: output).loadTracks(withMediaType: .video).first)
+        let filled = try await track.load(.segments).filter { !$0.isEmpty }.map(\.timeMapping.target)
+        let begins: Double = filled.first?.start.seconds ?? -1
+        let ends: Double = filled.last?.end.seconds ?? -1
+        let gapEnd: Double = filled.first { $0.start.seconds > 2 }?.start.seconds ?? -1
+        let beginError: Double = abs(begins - 0.5)
+        let endError: Double = abs(ends - 5.0)
+        let gapError: Double = abs(gapEnd - 4.0)
+        #expect(beginError < 0.2)
+        #expect(endError < 0.3)
+        #expect(gapError < 0.2)
+    }
+
     @Test("an unreadable video leaves no half-written movie behind")
     func badInput() async throws {
         let dir = try folder()

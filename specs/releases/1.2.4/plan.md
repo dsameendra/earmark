@@ -465,6 +465,27 @@ Until the fan-out is wired (N7) the computer audio choice changes the recording 
 
 Layouts were checked with offscreen renders of the views (home wide, narrow, dark and empty; meeting screen; return bar), not window screenshots. Not seen: the popover, menus, the toolbar, hover and focus, the transcript view with the return bar, the menu bar switches, Reduce Motion, Reduce Transparency and Increase Contrast. Not compiled with Xcode 26.
 
+### Stages 5 and 4 (the parts that need no hardware)
+
+On `feature/1.2.4-workspace`, 2026-12-05. Everything here was proven with unit tests, fakes and generated files. Nothing was recorded, the app was not launched, and none of it has been seen on screen.
+
+| Task | State |
+|---|---|
+| 5.1 Inspector | Transcript, Chat and Slides tabs beside the notes, on the transcript view's own models (one `WorkspaceModel` held for the running meeting; the conversation is one object per transcript). Answers are finished and saved after the page is left (B-82), and go to the final transcript if the meeting was finalized meanwhile. "Show transcript" now hides the lines, not the inspector |
+| 5.2 Chat | "Last N minutes" and "Catch me up" (last five minutes) read the end of the transcript; "Decisions so far" and "Action items so far" read all of it, or the latest part and the passages that sound like one when it is too long. Recognised in English only. One answer is written at a time. On this Mac the new real-model case passes; its prompts were tuned on that one fixture, one run each. The existing question case answered 7 of 8 once (below the 90% gate; "How much budget is left unspent?", unchanged search path) and 8 of 8 in three reruns. The lecture case and S9 at a 4096-token window were not run. **Not done:** transcription priority, the 8 GB rule |
+| 5.3 Slides | Drop on the meeting screen or choose files; "Slide changes here" on the live clock. **Not done: "Capture slide".** `AttachmentFileManaging` (`AppCore`, frozen) can only attach whole files, so each capture would be its own deck; it needs a change request to add a page, and the frame itself can only be checked on hardware |
+| 5.4 Companion panel | Built: timer, two levels, captions switches, video state, bookmark, quick note, Stop, Open, countdown and notices. **Off until chosen** on the meeting screen ("Floating controls"), with "May appear if you share your screen", because S4 has not run. Window behaviour (focus, typing, Spaces, position) is unchecked |
+| 5.5 Contention, 5.6 | Not started (S5, G5) |
+| 4.2 Recorder | Video events (starting, recording, paused, resumed, window closed, failed, disk low) through the recorder. **No picker, no region.** The ScreenCaptureKit recorder reports only failures: paused and window closed are driven by fakes until S3 |
+| 4.3 Mid-meeting | Off or Meeting window while recording, for that meeting only; each stretch is its own file, joined onto the audio timeline after the meeting; an unreadable piece is kept and listed. **Not done:** changing to another window or screen |
+| 4.4 Presets and disk | Small, Standard, Sharp in Settings and the ready card, Small suggested on 8 GB, sizes labelled as estimates; video does not start, or stops before audio, when space is low. **Not done:** free space beside the estimate, attaching old silent videos (decision 13) |
+| 4.5 Interface | Video control and its states on the meeting screen, with retry. The menu bar has no video control |
+| 4.1, 4.6 | Not started (spikes, G4). Gate GV is open |
+
+Intelligence, Meetings and Features tests pass (`SeekLatencyTests` and `EditorRenderTests` skipped, screen locked); the app and the UI test bundle build (Xcode 27). UI tests were updated and added, **not run**. Not compiled with Xcode 26.
+
+To check on screen and hardware: the inspector at both widths (chat is narrow at 270 points), drop and file picker, the companion over another app, video off and on during a real meeting, and the joined movie's sync.
+
 ## Appendix: bug register
 
 Status: **code** from the audits; **code\*** also re-read while planning; **reported** or **inferred** need the named spike; **owner** reported by the owner. Paths are shortened; full lines are in the audits. "Ref" points to audit capture bug (A), meetings audit section (M), research finding (N, V) or planning (P).

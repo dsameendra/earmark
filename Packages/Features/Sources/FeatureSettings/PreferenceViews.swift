@@ -234,6 +234,11 @@ struct MeetingsSettingsView: View {
                 MeetingAppSection(model: model, app: app)
             }
             Section {
+                MeetingVideoQualityRow(model: model)
+            } header: {
+                Text("Video")
+            }
+            Section {
                 Toggle("Show a one-time recording consent notice", isOn: model.consentNotice.binding)
                     .accessibilityIdentifier("settings.meetings.consent")
                 LabeledContent("Recordings folder") {
@@ -252,6 +257,21 @@ struct MeetingsSettingsView: View {
             await model.load()
             await model.observe()
         }
+    }
+}
+
+/// Its own view so the estimate follows the choice.
+private struct MeetingVideoQualityRow: View {
+    let model: MeetingsSettingsModel
+
+    var body: some View {
+        Picker("Quality", selection: model.videoQuality.binding) {
+            ForEach(MeetingVideoQuality.allCases, id: \.self) { Text($0.title).tag($0) }
+        }
+        .accessibilityIdentifier("settings.meetings.videoQuality")
+        Text(model.videoQuality.value.estimate + ". A still screen usually comes in lower. Applies to video started from now on.")
+            .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+            .accessibilityIdentifier("settings.meetings.videoEstimate")
     }
 }
 

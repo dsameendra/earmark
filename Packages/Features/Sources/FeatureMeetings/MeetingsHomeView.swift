@@ -127,7 +127,9 @@ struct MeetingMessages: View {
             )
             .accessibilityHint("Acknowledge to start recording \(pending.app.title)")
         }
-        if model.consentReminder != nil { ConsentReminder { model.dismissConsentReminder() } }
+        if model.consentReminder != nil {
+            ConsentReminder(detail: model.consentReminderDetail) { model.dismissConsentReminder() }
+        }
         if let message = model.actionError { ErrorBanner(message: message) { model.dismissError() } }
     }
 }

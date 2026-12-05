@@ -239,3 +239,65 @@ struct IntelligenceServiceTests {
         #expect(last == .finished(markdown: "Summary of document (\("Slide 1: Entropy".count))"))
     }
 }
+
+@Suite("Chat routes")
+struct ChatRouteTests {
+    @Test func timeAndSoFarQuestionsAreRecognised() {
+        #expect(ChatRoute(question: "Catch me up") == .recent(seconds: 300, summary: true))
+        #expect(ChatRoute(question: "What happened in the last five minutes?") == .recent(seconds: 300, summary: false))
+        #expect(ChatRoute(question: "past 10 minutes please") == .recent(seconds: 600, summary: false))
+        #expect(ChatRoute(question: "In the last minute, who spoke?") == .recent(seconds: 60, summary: false))
+        #expect(ChatRoute(question: "What was said in the last minute?") == .recent(seconds: 60, summary: false))
+        #expect(ChatRoute(question: "Summarise the last minute") == .recent(seconds: 60, summary: false))
+        #expect(ChatRoute(question: "Who spoke during the last minute of the call?") == .recent(seconds: 60, summary: false))
+        #expect(ChatRoute(question: "Why was there a last minute change?") == .search)
+        #expect(ChatRoute(question: "Who asked for the last-minute changes?") == .search)
+        #expect(ChatRoute(question: "What did we drop at the last minute?") == .search)
+        #expect(ChatRoute(question: "Decisions so far") == .decisions)
+        #expect(ChatRoute(question: "Action items so far") == .actions)
+        #expect(ChatRoute(question: "When was the last release?") == .search)
+        #expect(ChatRoute(question: "How many minutes did the last test take?") == .search)
+    }
+
+    private func excerpts(_ question: String, lines: [TranscriptLine], context: Int = 8192) async throws -> String {
+        let model = ScriptedModel(contextTokens: context)
+        var engine = ChatEngine(model: model)
+        engine.embeddingFactory = { _ in nil }
+        let request = ChatRequest(transcriptID: TranscriptID(), question: question, scope: .everything)
+        let material = ChatEngine.Material(lines: lines, notes: "Parking notes", files: [], languageCode: "en")
+        for try await _ in engine.answer(request: request, material: material) {}
+        return model.answerExcerpts.last ?? ""
+    }
+
+    private var long: [TranscriptLine] {
+        (0..<200).map { index in
+            line(Double(index * 10), "Filler number \(index) about the weather and the sunshine across the northern hills today and tomorrow.")
+        }
+    }
+
+    @Test func theLastMinutesReadOnlyThatWindow() async throws {
+        let text = try await excerpts("What was said in the last two minutes?", lines: long)
+        #expect(text.contains("Filler number 199"))
+        #expect(!text.contains("Filler number 150 "))
+        #expect(!text.contains("Parking notes"))
+    }
+
+    @Test func aWindowTooLongForTheModelKeepsItsLatestPart() async throws {
+        let text = try await excerpts("Last 30 minutes?", lines: long, context: 2400)
+        #expect(text.contains("Filler number 199"))
+        #expect(!text.contains("Filler number 20 "))
+    }
+
+    @Test func decisionsSoFarFindTheDecisionInALongTranscript() async throws {
+        var lines = long
+        lines[12] = line(120, "Decision: we agreed to approve the supplier.")
+        let text = try await excerpts("Decisions so far", lines: lines, context: 2600)
+        #expect(text.contains("approve the supplier"))
+        #expect(text.contains("Filler number 199"))
+    }
+
+    @Test func catchingUpWorksWhenNoWordsMatch() async throws {
+        let text = try await excerpts("Catch me up", lines: meeting)
+        #expect(text.contains("Staging maintenance"))
+    }
+}

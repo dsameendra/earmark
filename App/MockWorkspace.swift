@@ -7,7 +7,7 @@
     import PDFKit
 
     /// Deterministic workspace for UI tests under `-UseMocks`: a scripted on-device model, and (with `-EarmarkTestSlides YES`) a
-    /// three-page PDF attached to the sample transcript through the real attachment code.
+    /// three-page PDF attached to the sample transcript (and the scripted running meeting) through the real attachment code.
     @MainActor enum MockWorkspace {
         static func make(for transcript: TranscriptID) -> WorkspaceServices {
             var intelligence = ScriptedIntelligence()
@@ -23,8 +23,10 @@
             if UITestConfiguration.value("-EarmarkTestSlides") == "YES", let deck = makeDeck() {
                 let semaphore = DispatchSemaphore(value: 0)
                 let files = workspace.files
+                let meetingDraft = MockMeetings.draftID
                 Task.detached {
                     _ = try? await files?.attach([deck], role: .slides, to: transcript)
+                    _ = try? await files?.attach([deck], role: .slides, to: meetingDraft)
                     semaphore.signal()
                 }
                 semaphore.wait()

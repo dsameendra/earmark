@@ -5,6 +5,7 @@ import Diarization
 import Dictation
 import EarmarkIntelligence
 import EarmarkTranslation
+import FeatureMeetings
 import FeatureMenuBar
 import FeatureSettings
 import FeatureShell
@@ -39,6 +40,7 @@ final class AppEnvironment {
     /// Full wiring for the Settings scene (rules and presets persist through the database).
     let settingsDependencies: SettingsDependencies
     let shell: ShellModel
+    private var companion: MeetingCompanionController?
     let menuBar: MenuBarModel
     private let activation: ActivationPolicyController
     /// Live captions and dictation runtime (nil under `-UseMocks`); held here so they live as long as the app.
@@ -79,6 +81,7 @@ final class AppEnvironment {
         let settingsStore = services.settings
         Task { await PreferredModel.migrateLegacy(settings: settingsStore) }
         shell.startBackgroundWork()
+        companion = MeetingCompanionController(model: shell.meetings)
         activation.start()
         live?.extras.start()
         if let dictation {
@@ -490,7 +493,8 @@ final class AppEnvironment {
             }
             let meetingTranscripts = MockMeetings.apply(to: &services)
             services.transcripts = InMemoryTranscripts(
-                items: [transcript, sample[1]] + meetingTranscripts, segments: [transcript.id: segments])
+                items: [transcript, sample[1]] + meetingTranscripts,
+                segments: [transcript.id: segments, MockMeetings.draftID: MockMeetings.draftSegments])
             services.workspace = MockWorkspace.make(for: transcript.id)
             services.models = MockModelManager(descriptors: [model])
             if let scenario = UITestConfiguration.value("-EarmarkTestMeetingScan") {

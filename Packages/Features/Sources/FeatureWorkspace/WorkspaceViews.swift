@@ -2,6 +2,85 @@ import AppCore
 import DesignSystem
 import FeatureSupport
 import SwiftUI
+import UniformTypeIdentifiers
+
+/// The chat of the running meeting, in the inspector beside the notes.
+public struct WorkspaceChatPage: View {
+    private let workspace: WorkspaceModel
+    public init(workspace: WorkspaceModel) { self.workspace = workspace }
+    public var body: some View { ChatView(workspace: workspace) }
+}
+
+/// Slides during a meeting: add a PDF or images (drop or choose), page them, and mark when each one came up.
+public struct WorkspaceLiveSlidesPage: View {
+    private let workspace: WorkspaceModel
+    private let add: ([URL]) -> Bool
+    @State private var isImporting = false
+    @State private var isTargeted = false
+    @State private var linked: String?
+
+    /// - Parameter add: takes the files in; `false` refuses them.
+    public init(workspace: WorkspaceModel, add: @escaping ([URL]) -> Bool) {
+        self.workspace = workspace
+        self.add = add
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: DSSpacing.sm) {
+            if let message = workspace.files.errorMessage {
+                Label(message, systemImage: "exclamationmark.triangle")  // stock-chrome: error glyph
+                    .font(DSTypography.caption).foregroundStyle(DSColor.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("meetings.slides.error")
+            }
+            if workspace.deck == nil {
+                EmptyState(
+                    systemImage: "doc.richtext", title: "Add slides",  // stock-chrome: files glyph
+                    message: "Drop a PDF or images here. For PowerPoint or Keynote, export to PDF first.")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                SlideStageView(workspace: workspace, showsVideoSwitch: false)
+                HStack(spacing: DSSpacing.sm) {
+                    Button("Slide changes here") { Task { await link() } }
+                        .disabled(!workspace.hasClock())
+                        .help("Link the slide shown to this moment, so playback follows the deck later")
+                        .accessibilityIdentifier("meetings.slides.link")
+                    if let linked {
+                        Text(linked).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                            .accessibilityIdentifier("meetings.slides.linked")
+                    }
+                }
+            }
+            HStack {
+                Button(workspace.deck == nil ? "Add slides…" : "Add more…") { isImporting = true }
+                    .disabled(!workspace.files.canAdd || workspace.files.isImporting)
+                    .accessibilityIdentifier("meetings.slides.add")
+                if workspace.files.isImporting { ProgressView().controlSize(.small) }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .overlay {
+            if isTargeted { RoundedRectangle(cornerRadius: DSRadius.panel).strokeBorder(DSColor.accent, lineWidth: 2) }
+        }
+        .dropDestination(for: URL.self) { urls, _ -> Bool in add(urls) } isTargeted: { isTargeted = $0 }
+        // Felt as the dragged files reach the target that will take them, not when they are dropped.
+        .onChange(of: isTargeted) { if isTargeted { DSHaptics.alignment() } }
+        .fileImporter(isPresented: $isImporting, allowedContentTypes: [.pdf, .image], allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result { _ = add(urls) }
+        }
+        .onChange(of: workspace.page) { linked = nil }
+        .onAppear { workspace.showSlides() }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("meetings.slides")
+    }
+
+    private func link() async {
+        guard let time = workspace.currentTime() else { return }
+        let page = workspace.page
+        await workspace.linkCurrentSlide()
+        linked = "Slide \(page + 1) linked at \(NotesModel.timestamp(time).trimmingCharacters(in: CharacterSet(charactersIn: "[]")))"
+    }
+}
 
 /// The Video / Slides switch. Shown only once a slide deck is attached.
 /// The notes page on its own, for the running meeting screen (the transcript page has it as a tab).

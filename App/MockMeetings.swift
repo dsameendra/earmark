@@ -6,16 +6,28 @@
 
     /// Scripted meetings for `-UseMocks`, so every Meetings state can be shown without a call, a recording or a prompt.
     ///
-    /// - `-EarmarkTestMeetingState detected|failing|recording|transcribing|videoFailed|ending`
+    /// - `-EarmarkTestMeetingState detected|failing|recording|transcribing|ending|videoStarting|videoPaused|videoClosed|videoFailed|videoDiskLow`
     /// - `-EarmarkTestMeetings YES` adds past meetings, one of them still being processed.
     @MainActor
     enum MockMeetings {
+        /// The transcript a scripted running meeting is writing.
+        static let draftID = TranscriptID()
+
+        static var draftSegments: [Segment] {
+            [
+                Segment(start: 722, end: 728, text: "Can everyone see the release checklist now?", languageCode: .english),
+                Segment(start: 731, end: 738, text: "Yes. The only open item is the signing step.", languageCode: .english),
+                Segment(start: 750, end: 758, text: "Then we ship on Thursday if the update test passes.", languageCode: .english),
+            ]
+        }
+
         /// Returns the transcripts the scripted meetings need beside the sample library.
         static func apply(to services: inout AppServices) -> [Transcript] {
             var transcripts: [Transcript] = []
             if UITestConfiguration.value("-EarmarkTestMeetings") == "YES" { addPastMeetings(to: &services, &transcripts) }
             guard let state = UITestConfiguration.value("-EarmarkTestMeetingState") else { return transcripts }
-            let draft = Transcript(title: "Zoom meeting", source: .meeting, createdAt: Date(timeIntervalSinceNow: -768))
+            let draft = Transcript(
+                id: draftID, title: "Zoom meeting", source: .meeting, languages: ["en"], createdAt: Date(timeIntervalSinceNow: -768))
             transcripts.append(draft)
             let capture = MockMeetingCapture(scenario: state, draft: draft.id)
             services.meetingCapture = capture
@@ -51,6 +63,8 @@
         let draft: TranscriptID
         private let bus = FeatureSupport.Broadcaster<MeetingCaptureState>()
         private let current: OSAllocatedUnfairLock<MeetingCaptureState>
+        private let videoBus = FeatureSupport.Broadcaster<MeetingVideoState>()
+        private let video: OSAllocatedUnfairLock<MeetingVideoState>
 
         init(scenario: String, draft: TranscriptID) {
             self.scenario = scenario
@@ -58,11 +72,23 @@
             let since = Date(timeIntervalSinceNow: -768)
             let first: MeetingCaptureState =
                 switch scenario {
-                case "recording", "videoFailed", "ending": .capturing(.zoom, mode: .transcribeAndRecord, since: since)
+                case "recording", "ending", "videoStarting", "videoPaused", "videoClosed", "videoFailed", "videoDiskLow": .capturing(.zoom, mode: .transcribeAndRecord, since: since)
                 case "transcribing": .capturing(.zoom, mode: .transcribeOnly, since: since)
                 default: .idle
                 }
             current = OSAllocatedUnfairLock(initialState: first)
+            let picture: MeetingVideoState =
+                switch scenario {
+                case "recording": .recording
+                case "videoStarting": .starting
+                case "videoPaused": .paused
+                case "videoClosed": .windowClosed
+                case "videoFailed": .failed("Video could not be recorded.")
+                case "videoDiskLow": .diskLow
+                case "transcribing": .unavailable
+                default: .off
+                }
+            video = OSAllocatedUnfairLock(initialState: picture)
         }
 
         var isCapturing: Bool {
@@ -96,13 +122,19 @@
             }
         }
 
-        func notices() -> AsyncStream<[String]> {
-            let failed = scenario == "videoFailed"
-            return AsyncStream { $0.yield(failed ? ["Video is not being recorded. Audio continues."] : []) }
+        func notices() -> AsyncStream<[String]> { AsyncStream { $0.yield([]) } }
+
+        func videoStates() -> AsyncStream<MeetingVideoState> { videoBus.stream(initial: video.withLock { $0 }) }
+
+        func setVideo(_ on: Bool) async {
+            let next: MeetingVideoState = on ? .recording : .off
+            video.withLock { $0 = next }
+            videoBus.send(next)
         }
 
+        func levels() async -> MeetingLevels? { isCapturing ? MeetingLevels(microphone: 0.44, computer: 0.66) : nil }
+
         func ownsLiveSession() async -> Bool { isCapturing }
-        func recordsVideo() async -> Bool { isCapturing && scenario == "recording" }
     }
 
     /// A live session that is the mock meeting's own transcript while it captures.

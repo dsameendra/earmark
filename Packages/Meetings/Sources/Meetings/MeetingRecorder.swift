@@ -8,9 +8,25 @@ public protocol BookmarkingRecorder: Recorder {
     func addBookmark(at time: TimeInterval, note: String) async
     /// Saves where the live transcript's clock starts on the recording's.
     func setLiveStartOffset(_ seconds: TimeInterval) async
+    /// Turns window video on or off while audio carries on.
+    func setVideo(_ on: Bool) async
+    /// The loudest sample of each track's latest audio, 0...1.
+    func levels() async -> TrackLevels?
+}
+
+/// How loud the microphone and the computer audio are now.
+public struct TrackLevels: Sendable, Equatable {
+    public var microphone: Float
+    public var computer: Float
+    public init(microphone: Float, computer: Float) {
+        self.microphone = microphone
+        self.computer = computer
+    }
 }
 
 extension BookmarkingRecorder {
+    public func setVideo(_ on: Bool) async {}
+    public func levels() async -> TrackLevels? { nil }
     public func setLiveStartOffset(_ seconds: TimeInterval) async {}
 }
 
@@ -79,6 +95,13 @@ public actor MeetingRecorder: BookmarkingRecorder {
     private var videoFollower: Task<Void, Never>?
     /// Closing the movie after a halt; `stop()` waits for it.
     private var videoClosing: Task<Void, Never>?
+    /// The user wants video. A start that finishes after it was turned off again is thrown away.
+    private var videoWanted = false
+    /// The file of the running or starting stretch of video.
+    private var videoName = ""
+    private var videoCount = 0
+    private var videoReserve: Int64 = 0
+    private var latestPeak: [RecordingTrack.Role: Float] = [:]
 
     public init(
         session: RecordingSession, diskSpace: any DiskSpaceProviding = SystemDiskSpace(),
@@ -132,11 +155,33 @@ public actor MeetingRecorder: BookmarkingRecorder {
         ]
         broadcaster.send(.started(directory: dir))
         // Not awaited: the window lookup and the first-use permission prompt must not hold up the meeting.
-        if recording.includeVideo, let video {
-            videoStarting = true
-            let target = session.videoTargetBundleID
-            Task { await self.startVideo(video, target: target, in: dir) }
+        if recording.includeVideo { beginVideo() }
+    }
+
+    /// Turns window video on or off. Turning it on again starts a new file; the pieces are joined after the meeting.
+    public func setVideo(_ on: Bool) async {
+        guard state == .recording, !closing, video != nil else { return }
+        videoWanted = on
+        if on {
+            if !videoRunning && !videoStarting { beginVideo() }
+            return
         }
+        broadcaster.send(.videoStopped)
+        await closeVideoSegment(turnedOff: true)
+    }
+
+    public func levels() async -> TrackLevels? {
+        guard state == .recording else { return nil }
+        return TrackLevels(microphone: latestPeak[.mic] ?? 0, computer: latestPeak[.remote] ?? 0)
+    }
+
+    private func beginVideo() {
+        guard let video, let directory else { return }
+        videoWanted = true
+        videoStarting = true
+        broadcaster.send(.videoStarting)
+        let target = session.videoTargetBundleID
+        Task { await self.startVideo(video, target: target, in: directory) }
     }
 
     /// Why there is no video when no window of the meeting app was found.
@@ -144,29 +189,44 @@ public actor MeetingRecorder: BookmarkingRecorder {
 
     private func startVideo(_ video: any MeetingVideoRecording, target: String?, in dir: URL) async {
         defer { videoStarting = false }
+        await videoClosing?.value
+        videoReserve = await video.reserveBytes()
+        // The same floor as while running, or a retry would start and be stopped at the next flush.
+        if videoReserve > 0, diskSpace.availableBytes(at: dir) < videoFloor(in: dir) {
+            videoWanted = false
+            broadcaster.send(.videoDiskLow)
+            return
+        }
+        let name = videoCount == 0 ? Self.videoFile : "video-\(videoCount + 1).mov"
+        videoCount += 1
+        // Subscribed before `start`, so nothing the stream reports while starting is lost.
+        let events = video.events()
         do {
-            try await video.start(app: session.app, targetBundleID: target, to: dir.appendingPathComponent(Self.videoFile))
+            try await video.start(app: session.app, targetBundleID: target, to: dir.appendingPathComponent(name))
         } catch {
             // Video (Screen Recording permission, no window) must never stop audio recording.
             log.error("video start failed: \(String(describing: error), privacy: .public)")
             let missing = (error as? VideoRecordingError) == .noMeetingWindow
-            broadcaster.send(.videoFailed(reason: missing ? Self.noWindowReason : String(describing: error)))
+            if videoWanted { broadcaster.send(.videoFailed(reason: missing ? Self.noWindowReason : String(describing: error))) }
+            videoWanted = false
             return
         }
-        guard state == .recording, !closing, var manifest else {
-            try? await video.stop()  // stopped or halted while the video was starting
-            try? FileManager.default.removeItem(at: dir.appendingPathComponent(Self.videoFile))  // not in any manifest
+        guard videoWanted, state == .recording, !closing, var manifest else {
+            try? await video.stop()  // turned off, stopped or halted while the video was starting
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent(name))  // not in any manifest
             return
         }
         videoRunning = true
-        let interruptions = video.interruptions
+        videoName = name
         videoFollower = Task { [weak self] in
-            for await reason in interruptions { await self?.videoInterrupted(reason) }
+            for await event in events { await self?.videoChanged(event) }
         }
         manifest.includesVideo = true
-        manifest.tracks.append(RecordingTrack(role: .video, relativePath: Self.videoFile))
+        manifest.tracks.append(RecordingTrack(role: .video, relativePath: name))
+        manifest.videoSegments = (manifest.videoSegments ?? []) + [RecordingManifest.VideoSegment(file: name)]
         self.manifest = manifest
         try? manifest.write(to: dir)
+        broadcaster.send(.videoStarted)
     }
 
     public func stop() async throws -> Recording {
@@ -177,6 +237,7 @@ public actor MeetingRecorder: BookmarkingRecorder {
         closing = true
         for writer in writers.values { try? writer.close() }
         writers = [:]
+        videoWanted = false
         await videoClosing?.value
         await stopVideo()
         // Re-read after the awaits above: `startVideo` may have added the video track while this actor was suspended.
@@ -203,22 +264,65 @@ public actor MeetingRecorder: BookmarkingRecorder {
         while videoStarting, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(20)) }
     }
 
-    /// The movie keeps what it has and is still closed by `stop()`; audio carries on.
-    private func videoInterrupted(_ reason: String) {
+    /// A failed or closed stream keeps what it has and is closed at once, so video can be started again; audio carries on.
+    private func videoChanged(_ event: VideoStreamEvent) async {
         guard videoRunning else { return }
-        log.error("video stopped on its own: \(reason, privacy: .public)")
-        broadcaster.send(.videoFailed(reason: reason))
+        switch event {
+        case .paused: broadcaster.send(.videoPaused)
+        case .resumed: broadcaster.send(.videoResumed)
+        case .windowClosed:
+            broadcaster.send(.videoWindowClosed)
+            await closeVideoSegment()
+        case .failed(let reason):
+            log.error("video stopped on its own: \(reason, privacy: .public)")
+            broadcaster.send(.videoFailed(reason: reason))
+            await closeVideoSegment(reportingErrors: false)
+        }
+    }
+
+    private func closeVideoSegment(reportingErrors: Bool = true, turnedOff: Bool = false) async {
+        guard videoRunning else {
+            await videoClosing?.value
+            return
+        }
+        let closing = Task { await self.stopVideo(reportingErrors: reportingErrors, turnedOff: turnedOff) }
+        videoClosing = closing
+        await closing.value
     }
 
     /// Saves the movie's start anchor and closes it. Does nothing when no video is running.
-    private func stopVideo() async {
+    private func stopVideo(reportingErrors: Bool = true, turnedOff: Bool = false) async {
         guard videoRunning, let video else { return }
         videoRunning = false
         videoFollower?.cancel()
+        let name = videoName
         let firstFrame = await video.firstFrameHostSeconds()
-        if let firstFrame, let audioStart = audioStartHostSeconds() { manifest?.videoStartOffset = firstFrame - audioStart }
-        do { try await video.stop() } catch { broadcaster.send(.videoFailed(reason: String(describing: error))) }
+        if let firstFrame, let audioStart = audioStartHostSeconds() {
+            setVideoOffset(firstFrame - audioStart, for: name)
+        }
+        do { try await video.stop() } catch {
+            if turnedOff, firstFrame == nil {
+                // Turned off before the window gave a complete frame: there is nothing to keep and nothing failed.
+                discardVideoSegment(name)
+            } else if reportingErrors {
+                broadcaster.send(.videoFailed(reason: String(describing: error)))
+            }
+        }
         if let manifest, let directory, state != .finished { try? manifest.write(to: directory) }
+    }
+
+    private func discardVideoSegment(_ name: String) {
+        if let directory { try? FileManager.default.removeItem(at: directory.appendingPathComponent(name)) }
+        manifest?.tracks.removeAll { $0.role == .video && $0.relativePath == name }
+        manifest?.videoSegments?.removeAll { $0.file == name }
+        if manifest?.videoSegments?.isEmpty == true { manifest?.includesVideo = false }
+    }
+
+    private func setVideoOffset(_ offset: TimeInterval, for name: String) {
+        if name == Self.videoFile { manifest?.videoStartOffset = offset }
+        if let index = manifest?.videoSegments?.firstIndex(where: { $0.file == name }) {
+            manifest?.videoSegments?[index].offset = offset
+        }
     }
 
     public func addBookmark(at time: TimeInterval, note: String) async {
@@ -239,6 +343,7 @@ public actor MeetingRecorder: BookmarkingRecorder {
 
     private func ingest(_ role: RecordingTrack.Role, _ chunk: AudioChunk) {
         guard state == .recording, let writer = writers[role] else { return }
+        latestPeak[role] = chunk.samples.reduce(0) { max($0, abs($1)) }
         do {
             var samples = chunk.samples
             let rate = AudioChunk.sampleRate
@@ -264,7 +369,7 @@ public actor MeetingRecorder: BookmarkingRecorder {
             if Double(framesSinceFlush) >= config.flushIntervalSeconds * rate {
                 try flushAll()
                 // Saved while recording, so a recovered video still lines up with the audio.
-                if videoRunning, manifest?.videoStartOffset == nil { Task { await self.saveVideoAnchor() } }
+                if videoRunning, !videoIsAnchored { Task { await self.saveVideoAnchor() } }
             }
         } catch {
             log.error("track write failed: \(String(describing: error), privacy: .public)")
@@ -272,13 +377,15 @@ public actor MeetingRecorder: BookmarkingRecorder {
         }
     }
 
+    private var videoIsAnchored: Bool { manifest?.videoSegments?.first { $0.file == videoName }?.offset != nil }
+
     private func saveVideoAnchor() async {
+        let name = videoName
         guard let video, let firstFrame = await video.firstFrameHostSeconds(), let audioStart = audioStartHostSeconds(),
-            state == .recording, var manifest, let directory
+            state == .recording, videoRunning, name == videoName, let directory
         else { return }
-        manifest.videoStartOffset = firstFrame - audioStart
-        self.manifest = manifest
-        try? manifest.write(to: directory)
+        setVideoOffset(firstFrame - audioStart, for: name)
+        try? manifest?.write(to: directory)
     }
 
     /// Time zero of the audio files and of the mix on the host clock: the shared origin, else when the track that began
@@ -329,8 +436,24 @@ public actor MeetingRecorder: BookmarkingRecorder {
         broadcaster.send(.flushed(seconds: seconds))
         if let directory {
             let available = diskSpace.availableBytes(at: directory)
-            if available < config.stopBelowFreeBytes { halt(reason: "low disk space", availableBytes: available) }
+            if available < config.stopBelowFreeBytes {
+                halt(reason: "low disk space", availableBytes: available)
+            } else if videoRunning, videoReserve > 0, available < videoFloor(in: directory) {
+                videoWanted = false
+                broadcaster.send(.videoDiskLow)
+                Task { await self.closeVideoSegment() }
+            }
         }
+    }
+
+    /// Below this, video stops: audio keeps its own margin, and joining the video later needs room for a copy of it.
+    private func videoFloor(in directory: URL) -> Int64 {
+        let written = (manifest?.videoSegments ?? []).reduce(Int64(0)) { total, segment in
+            let path = directory.appendingPathComponent(segment.file).path
+            let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int) ?? 0
+            return total + Int64(size)
+        }
+        return max(videoReserve, config.stopBelowFreeBytes + written)
     }
 
     /// Stops accepting audio but keeps the recording stoppable: files are flushed and closed cleanly.

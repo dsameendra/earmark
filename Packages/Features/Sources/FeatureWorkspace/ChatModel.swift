@@ -31,9 +31,18 @@ public final class ChatModel {
         self.services = services
     }
 
+    /// The conversation of one transcript, the same object for every page that shows it.
+    public static func shared(for transcriptID: TranscriptID, services: AppServices) -> ChatModel {
+        services.workspace.sessions.value(for: transcriptID) { ChatModel(transcriptID: transcriptID, services: services) }
+    }
+
     public func load() async {
         keepHistory = await services.settings.value(for: SettingsKey.intelligenceKeepChat, as: Bool.self) ?? true
-        if keepHistory { messages = (try? await services.workspace.chat.messages(for: transcriptID)) ?? [] }
+        // An answer on its way is not in the store yet: reading now would drop what is on screen.
+        guard keepHistory, !isAnswering else { return }
+        let asked = generation
+        let stored = (try? await services.workspace.chat.messages(for: transcriptID)) ?? []
+        if asked == generation { messages = stored }
     }
 
     public var canSend: Bool { !isAnswering && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -62,9 +71,14 @@ public final class ChatModel {
         let scope = scope
         generation += 1
         let current = generation
-        task = Task { [weak self] in
+        let sessions = services.workspace.sessions
+        let previous = sessions.generation
+        let next = Task { [weak self] in
             guard let self else { return }
             if keepHistory { try? await services.workspace.chat.save(user) }
+            // Another recording's answer is still being written: this one waits for it.
+            await previous?.value
+            guard current == generation else { return }
             do {
                 for try await event in intelligence.answer(request) {
                     guard current == generation else { return }
@@ -74,7 +88,7 @@ public final class ChatModel {
                         let answer = ChatMessage(transcriptID: transcriptID, role: .assistant, text: text, sources: sources, scope: scope)
                         messages.append(answer)
                         answeredUpTo = upTo
-                        if keepHistory { try? await services.workspace.chat.save(answer) }
+                        if keepHistory { await store(answer) }
                     }
                 }
             } catch IntelligenceError.cancelled {
@@ -85,7 +99,26 @@ public final class ChatModel {
             guard current == generation else { return }
             partial = ""
             isAnswering = false
+            discardIfClosed()
         }
+        task = next
+        sessions.generation = next
+    }
+
+    /// A meeting can be finalized while its answer is written: the conversation has then moved to the final transcript.
+    private func store(_ answer: ChatMessage) async {
+        var answer = answer
+        if let final = await replacement() { answer.transcriptID = final }
+        try? await services.workspace.chat.save(answer)
+    }
+
+    private func replacement() async -> TranscriptID? {
+        guard let draft = try? await services.transcripts.transcript(transcriptID), let meetingID = draft.meetingID,
+            let meeting = try? await services.meetings.meetings().first(where: { $0.id == meetingID }),
+            let final = meeting.transcriptID, final != transcriptID,
+            let replacement = try? await services.transcripts.transcript(final), replacement.revisionOf == transcriptID
+        else { return nil }
+        return final
     }
 
     public func stop() {
@@ -93,6 +126,22 @@ public final class ChatModel {
         task?.cancel()
         partial = ""
         isAnswering = false
+    }
+
+    /// The last page may have closed. Without kept history the conversation ends with it, once nothing is being answered.
+    func pageClosed() async {
+        keepHistory = await services.settings.value(for: SettingsKey.intelligenceKeepChat, as: Bool.self) ?? true
+        discardIfClosed()
+    }
+
+    private func discardIfClosed() {
+        guard !keepHistory, !isAnswering, !services.workspace.sessions.isShown(transcriptID) else { return }
+        services.workspace.sessions.discard(transcriptID)
+        // A page that comes back may still hold this object.
+        messages = []
+        draft = ""
+        errorMessage = nil
+        answeredUpTo = nil
     }
 
     public func clear() async {
@@ -103,9 +152,16 @@ public final class ChatModel {
 
     public func dismissError() { errorMessage = nil }
 
+    /// One-click questions offered while a meeting or live session is still being transcribed. `Intelligence` recognises
+    /// these words and reads the matching part of the transcript.
+    public static let quickActions: [(id: String, question: String)] = [
+        ("catchUp", "Catch me up"), ("decisions", "Decisions so far"), ("actions", "Action items so far"),
+    ]
+
     /// Starter questions that fit what the recording is.
-    public static func suggestions(for source: TranscriptSource, hasFiles: Bool) -> [String] {
-        switch source {
+    public static func suggestions(for source: TranscriptSource, hasFiles: Bool, isLive: Bool = false) -> [String] {
+        if isLive { return quickActions.map(\.question) }
+        return switch source {
         case .meeting, .liveCaptions:
             ["What were the action items?", "What was decided?", "Summarise what was said so far"]
         case .file:

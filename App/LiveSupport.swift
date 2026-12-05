@@ -197,6 +197,8 @@ final class LiveExtrasService: LiveSessionExtras, Sendable {
         if paused { await session.pause() } else { await session.resume() }
     }
 
+    func isPaused() async -> Bool { session.isPaused }
+
     func levels() -> AsyncStream<Float> { audio.levels() }
     func notices() -> AsyncStream<LiveNotice> { noticeBus.stream() }
 

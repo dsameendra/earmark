@@ -118,6 +118,8 @@ public final class MeetingsModel {
     public private(set) var showsLiveTranscript = true
     /// A live caption session is running, whoever started it.
     public private(set) var captionsRunning = false
+    /// The meeting's live transcription is paused. Recording is not.
+    public private(set) var transcriptionPaused = false
     /// The one-time headphone suggestion, shown on the card of the capture it first applied to.
     public private(set) var headphoneHint: String?
     /// Problems with the running capture, shown on its card until it ends.
@@ -352,6 +354,7 @@ public final class MeetingsModel {
             group.addTask { await self.watchOverlay() }
             group.addTask { await self.watchChoices() }
             group.addTask { await self.watchVideo() }
+            group.addTask { await self.watchPause() }
         }
     }
 
@@ -599,6 +602,34 @@ public final class MeetingsModel {
         liveDraftID = await liveTranscriptID()
         await openWorkspace(for: liveDraftID)
         if let extras { overlayEnabled = await extras.isOverlayEnabled() }
+        await refreshPause()
+    }
+
+    // MARK: Pause transcription
+
+    /// Only the meeting's own live session can be paused here, never captions the user started.
+    public var canPauseTranscription: Bool { isCapturing && showsLiveTranscript && capture != nil && extras != nil }
+
+    /// Pauses or resumes the meeting's transcript. The recording has its own sources and carries on.
+    public func setTranscriptionPaused(_ paused: Bool) async {
+        guard canPauseTranscription, let capture, let extras, await capture.ownsLiveSession() else { return }
+        await extras.setPaused(paused)
+        await refreshPause()
+    }
+
+    private func refreshPause() async {
+        guard let extras else { return }
+        let paused = await extras.isPaused()
+        // Read after the await: the meeting may have ended meanwhile.
+        transcriptionPaused = canPauseTranscription && paused
+    }
+
+    /// Live and the menu bar pause the same session.
+    private func watchPause() async {
+        guard let extras else { return }
+        for await notice in extras.notices() where notice.kind == .paused || notice.kind == .resumed {
+            await refreshPause()
+        }
     }
 
     /// Opens the notes, chat and slides of the running meeting's transcript. Safe to call again.
@@ -817,6 +848,7 @@ public final class MeetingsModel {
             captureTargetBundleID = nil
             liveDraftID = nil
             videoState = .off
+            transcriptionPaused = false
             isCompanionClosed = false
             quickNoteDraft = ""
             closeWorkspace()

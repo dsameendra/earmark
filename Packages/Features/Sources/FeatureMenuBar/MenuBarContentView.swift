@@ -216,6 +216,19 @@ public struct MenuBarContentView: View {
     /// Showing or hiding captions never stops the transcript or the recording.
     private var meetingCaptions: some View {
         VStack(alignment: .leading, spacing: DSSpacing.xs) {
+            if model.canPauseMeetingTranscription {
+                let paused = model.meetingTranscriptionPaused
+                Button(paused ? "Resume transcription" : "Pause transcription") {
+                    Task { await model.setMeetingTranscriptionPaused(!paused) }
+                }
+                .help("The recording carries on")
+                .accessibilityIdentifier("menuBar.meeting.pauseTranscription")
+                if paused {
+                    Text("Transcription is paused. Recording is not.")
+                        .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                        .accessibilityIdentifier("menuBar.meeting.transcriptionPaused")
+                }
+            }
             Toggle(
                 "Floating overlay",
                 isOn: Binding(get: { model.meetingOverlayEnabled ?? false }, set: { value in Task { await model.setMeetingOverlay(value) } })

@@ -44,6 +44,12 @@ public enum MeetingSourceText {
     }
     public static let videoConsentNote = "Video of the meeting window is recorded too."
 
+    /// The final transcript is made from the recording, so a paused stretch is still in it.
+    public static func pausedNote(recording: Bool) -> String {
+        guard recording else { return "What is said now is not transcribed." }
+        return "Recording carries on. After you stop, the whole recording is transcribed, including this part."
+    }
+
     public static func captureState(recording: Bool, video: Bool) -> String {
         guard recording else { return "Transcribing only" }
         return video ? "Recording audio and video" : "Recording audio"

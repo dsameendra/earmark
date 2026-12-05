@@ -148,6 +148,8 @@ public final class LiveModel {
             // A later session (also one started from the menu bar) reports its own failures.
             if next == .starting || next == .running { startFailure = nil }
             if case .failed = next, let startFailure { state = .failed(startFailure) } else { state = next }
+            // The meeting screen or the menu bar may have paused it while this page was away.
+            if next == .running, let extras { isPaused = await extras.isPaused() }
             if !isRunning {
                 level = 0
                 isPaused = false

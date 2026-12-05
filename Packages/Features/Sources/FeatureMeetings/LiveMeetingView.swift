@@ -51,6 +51,7 @@ struct MeetingWarnings: View {
         }
         ForEach(model.captureNotices, id: \.self) { CaptureNoticeRow(notice: $0) }
         if model.videoState.problem != nil { VideoProblemRow(model: model) }
+        if model.transcriptionPaused { TranscriptionPausedRow(model: model) }
         if model.captionsRunning && !model.showsLiveTranscript { CaptionTakeoverButton(model: model) }
     }
 
@@ -169,6 +170,28 @@ struct LiveVideoControl: View {
             }
         }
         .fixedSize()
+    }
+}
+
+/// Says what a paused transcript means for what is kept, with the way back.
+struct TranscriptionPausedRow: View {
+    let model: MeetingsModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DSSpacing.xs) {
+            Label("Transcription paused", systemImage: "pause.circle")  // stock-chrome: pause glyph
+                .font(DSTypography.body.weight(.medium))
+            Text(MeetingSourceText.pausedNote(recording: model.isRecording))
+                .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Resume transcription") { Task { await model.setTranscriptionPaused(false) } }
+                .accessibilityIdentifier("meetings.transcription.resume")
+        }
+        .padding(DSSpacing.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(DSColor.accentTint, in: RoundedRectangle(cornerRadius: DSRadius.medium))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("meetings.transcription.paused")
     }
 }
 
@@ -415,6 +438,12 @@ struct LiveMeetingSources: View {
             )
             .toggleStyle(.switch).controlSize(.small)
             .accessibilityIdentifier("meetings.current.showTranscript")
+            if model.canPauseTranscription && !model.transcriptionPaused {
+                Button("Pause transcription") { Task { await model.setTranscriptionPaused(true) } }
+                    .controlSize(.small)
+                    .help("The recording carries on")
+                    .accessibilityIdentifier("meetings.current.pauseTranscription")
+            }
             OverlayToggle(model: model, identifier: "meetings.current.overlay")
             Toggle("Floating controls", isOn: Binding(get: { model.companionEnabled }, set: { model.setCompanion($0) }))
                 .toggleStyle(.switch).controlSize(.small)

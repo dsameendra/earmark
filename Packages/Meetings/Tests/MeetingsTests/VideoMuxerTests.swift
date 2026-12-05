@@ -85,10 +85,15 @@ struct VideoMuxerTests {
         #expect(joined == [first, second])
         let track = try #require(try await AVURLAsset(url: output).loadTracks(withMediaType: .video).first)
         let filled = try await track.load(.segments).filter { !$0.isEmpty }.map(\.timeMapping.target)
-        #expect(abs((filled.first?.start.seconds ?? -1) - 0.5) < 0.2)
-        #expect(abs((filled.last?.end.seconds ?? -1) - 5) < 0.3)
-        let gapEnd = filled.first { $0.start.seconds > 2 }?.start.seconds ?? -1
-        #expect(abs(gapEnd - 4) < 0.2)
+        let begins: Double = filled.first?.start.seconds ?? -1
+        let ends: Double = filled.last?.end.seconds ?? -1
+        let gapEnd: Double = filled.first { $0.start.seconds > 2 }?.start.seconds ?? -1
+        let beginError: Double = abs(begins - 0.5)
+        let endError: Double = abs(ends - 5.0)
+        let gapError: Double = abs(gapEnd - 4.0)
+        #expect(beginError < 0.2)
+        #expect(endError < 0.3)
+        #expect(gapError < 0.2)
     }
 
     @Test("an unreadable video leaves no half-written movie behind")

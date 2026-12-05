@@ -330,9 +330,15 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
 
     func levels() async -> MeetingLevels? {
         guard let levels = await controller.levels() else { return nil }
-        // Peaks on a 50 dB scale, so ordinary speech fills a good part of the meter.
-        let scale: (Float) -> Double = { max(0, min(1, (20 * log10(max(Double($0), 0.000_01)) + 50) / 50)) }
-        return MeetingLevels(microphone: scale(levels.microphone), computer: scale(levels.computer))
+        return MeetingLevels(microphone: Self.meterValue(levels.microphone), computer: Self.meterValue(levels.computer))
+    }
+
+    /// A peak on a 50 dB scale, so ordinary speech fills a good part of the meter.
+    private static func meterValue(_ peak: Float) -> Double {
+        let amplitude: Double = max(Double(peak), 0.000_01)
+        let decibels: Double = 20.0 * log10(amplitude)
+        let fraction: Double = (decibels + 50.0) / 50.0
+        return min(1.0, max(0.0, fraction))
     }
 
     private func publishVideo(_ state: MeetingVideoState) {

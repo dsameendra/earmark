@@ -194,7 +194,9 @@ struct InMeetingWorkspaceTests {
         workspace.goTo(page: 1)
         await workspace.linkCurrentSlide()
         let link = try #require(workspace.links.first)
-        #expect(link.page == 1 && abs(link.time - 100) < 10)
+        let drift: TimeInterval = abs(link.time - 100)
+        #expect(link.page == 1)
+        #expect(drift < 10)
 
         workspace.open(ChatSource(kind: .transcript, label: "00:20", time: 20))
         #expect(model.inspectorTab == .transcript)

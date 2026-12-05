@@ -390,10 +390,18 @@ Status on `feature/1.2.4`, 2026-12-05. "Done" means code and unit tests; nothing
 | Quiet sources are no longer reported as a permission problem (partial: Live's wording and the permission status are unchanged) | B-04 |
 | Live and menu bar stop the whole meeting | B-31, B-38 |
 | Live transcript follows, with a listening state | B-71, B-72, B-73 |
+| A failed capture restart is retried, then reported (the SCR-022 "interrupted" state is not applied; the source ends instead) | B-12 |
+| Low disk stops video with audio; a video stream that stops on its own is shown (the ScreenCaptureKit delegate itself needs hardware) | B-58, B-48 |
+| A meeting deleted while live stays in Recently Deleted | B-64 |
+| Meeting records beside the user's own captions and says so (partial: no "Stop captions and transcribe this meeting" button) | B-32 |
+| The three missing global shortcuts are registered | B-42 |
+| Real computer audio is reported to the permission service (partial: silence is still not read as a denial, so the status does not reflect it) | B-05 |
+| No screen-capture fallback for one app; All apps falls back only when Screen Recording is already granted | B-08 |
+| Headphone hint, Home card copy, worded capture errors (partial for B-40: not shown for captions started from the menu bar) | B-40, B-41, B-17 |
 
-All package unit tests pass locally (Xcode 27). Not yet compiled with Xcode 26: that needs the branch pushed.
+Package unit tests for AudioCapture, LiveCaptions, Meetings, Dictation and Features pass locally (Xcode 27), and the app builds. Exception: the Features suites `SeekLatencyTests` and `EditorRenderTests` did not finish on 2026-12-05 with the owner away (their code is unchanged); rerun them at the Mac. Not yet compiled with Xcode 26: that needs the branch pushed.
 
-Next without hardware: B-05, B-08, B-12, B-58, B-48, B-64, B-32, B-42, then the timeline items (B-09, B-15, B-19, B-20).
+Next without hardware: the timeline items (B-09, B-15, B-19, B-20).
 
 Waiting for the owner at the Mac: the UI test run (UI automation prompt), real-meeting checks, and the spikes that record audio or prompt for permission.
 

@@ -166,3 +166,16 @@ private func features(_ flags: CaptureFeatures.Flag...) -> CaptureFeatures { Cap
         #expect(sink.ring.read(maxCount: 8) == [0.5, 0.5, 0.75, 0.75])
     }
 }
+
+@Suite struct AllExceptTargetTests {
+    private let spotify = CapturedApp(bundleID: "com.spotify.client", name: "Spotify")
+
+    @Test func exclusionNeedsItsFlagAndNeverFallsBackToScreenCapture() throws {
+        let on = CaptureFeatures(enabled: [.allExcept])
+        let target = try SystemAudioTarget(.allExcept([spotify]), features: on)
+        #expect(target == .allExcept(bundleIDs: ["com.spotify.client"]))
+        #expect(SystemAudioSource.defaultBackends(for: target).map(\.name) == ["processTap"])
+        #expect(throws: AppError.self) { try SystemAudioTarget(.allExcept([spotify]), features: .off) }
+        #expect(try SystemAudioTarget(.allExcept([]), features: on) == .system)
+    }
+}

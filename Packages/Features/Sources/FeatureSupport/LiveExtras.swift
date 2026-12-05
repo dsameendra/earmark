@@ -16,6 +16,8 @@ public struct LiveNotice: Sendable, Equatable {
 /// Kept out of `AppCore` so the AppCore contract is unchanged.
 public protocol LiveSessionExtras: Sendable {
     func setPaused(_ paused: Bool) async
+    /// Whether the running session is paused, however it was paused.
+    func isPaused() async -> Bool
     /// Linear 0...1 input level while a session runs.
     func levels() -> AsyncStream<Float>
     func notices() -> AsyncStream<LiveNotice>
@@ -28,6 +30,10 @@ public protocol LiveSessionExtras: Sendable {
     func setActivePreset(_ id: PresetID) async
     /// Persists an edit. Built-in presets are protected, so editing one saves a copy; returns the preset now in effect.
     func commit(_ preset: CaptionPreset) async -> CaptionPreset
+}
+
+extension LiveSessionExtras {
+    public func isPaused() async -> Bool { false }
 }
 
 /// Menu bar "start dictation" control, supplied by the app (the menu bar target does not depend on `Dictation`).

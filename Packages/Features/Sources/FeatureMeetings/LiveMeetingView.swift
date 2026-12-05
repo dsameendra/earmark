@@ -51,6 +51,7 @@ struct MeetingWarnings: View {
         }
         ForEach(model.captureNotices, id: \.self) { CaptureNoticeRow(notice: $0) }
         if model.videoState.problem != nil { VideoProblemRow(model: model) }
+        if model.transcriptionPaused { TranscriptionPausedRow(model: model) }
         if model.captionsRunning && !model.showsLiveTranscript { CaptionTakeoverButton(model: model) }
     }
 
@@ -99,6 +100,55 @@ struct VideoProblemRow: View {
     }
 }
 
+/// How loud one side is, as a bar and a spoken value.
+struct MeetingLevelMeter: View {
+    let title: String
+    let value: Double
+    let identifier: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DSSpacing.xxs) {
+            Text(title).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+            ProgressView(value: value).progressViewStyle(.linear)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title + " level")
+        .accessibilityValue("\(Int(value * 100)) percent")
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+/// The running recording's meters. Its own view: the levels change many times a second and must not re-evaluate the
+/// meeting screen. Nothing is shown while levels are unknown (nothing is being recorded).
+struct MeetingLevelMeters: View {
+    let model: MeetingsModel
+    /// Prefix of the identifiers: `<prefix>.microphone` and `<prefix>.computer`.
+    let identifier: String
+    var stacked = false
+    @State private var levels: MeetingLevels?
+
+    var body: some View {
+        let layout = stacked ? AnyLayout(VStackLayout(spacing: DSSpacing.sm)) : AnyLayout(HStackLayout(spacing: DSSpacing.lg))
+        layout {
+            if let levels {
+                if model.captureChoice.microphone {
+                    MeetingLevelMeter(title: "Microphone", value: levels.microphone, identifier: identifier + ".microphone")
+                }
+                if model.captureChoice.computerAudio != .off {
+                    MeetingLevelMeter(title: "Computer audio", value: levels.computer, identifier: identifier + ".computer")
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .task {
+            while !Task.isCancelled {
+                levels = await model.levels()
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+        }
+    }
+}
+
 /// Off or the meeting window, changeable while the meeting records.
 struct LiveVideoControl: View {
     let model: MeetingsModel
@@ -124,6 +174,28 @@ struct LiveVideoControl: View {
             }
         }
         .fixedSize()
+    }
+}
+
+/// Says what a paused transcript means for what is kept, with the way back.
+struct TranscriptionPausedRow: View {
+    let model: MeetingsModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DSSpacing.xs) {
+            Label("Transcription paused", systemImage: "pause.circle")  // stock-chrome: pause glyph
+                .font(DSTypography.body.weight(.medium))
+            Text(MeetingSourceText.pausedNote(recording: model.isRecording))
+                .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Resume transcription") { Task { await model.setTranscriptionPaused(false) } }
+                .accessibilityIdentifier("meetings.transcription.resume")
+        }
+        .padding(DSSpacing.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(DSColor.accentTint, in: RoundedRectangle(cornerRadius: DSRadius.medium))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("meetings.transcription.paused")
     }
 }
 
@@ -311,7 +383,9 @@ struct LiveMeetingSources: View {
         return false
     }
 
-    private var audio: MeetingSourceChoice.ComputerAudio { model.sourceChoice(for: current.app).computerAudio }
+    /// As started, not as the ready card says now.
+    private var choice: MeetingSourceChoice { model.captureChoice }
+    private var audio: MeetingSourceChoice.ComputerAudio { choice.computerAudio }
 
     var body: some View {
         VStack(alignment: .leading, spacing: DSSpacing.sm) {
@@ -326,6 +400,7 @@ struct LiveMeetingSources: View {
                     captions
                 }
             }
+            if records { MeetingLevelMeters(model: model, identifier: "meetings.current.level").frame(maxWidth: 420) }
             Text(note).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -338,7 +413,7 @@ struct LiveMeetingSources: View {
 
     private var sources: some View {
         HStack(alignment: .top, spacing: DSSpacing.xl) {
-            fact("Microphone", model.microphoneName, id: "microphone")
+            fact("Microphone", choice.microphone ? model.microphoneName : "Off", id: "microphone")
             fact("Computer audio", computerAudio, id: "computer")
             LiveVideoControl(model: model)
         }
@@ -346,15 +421,15 @@ struct LiveMeetingSources: View {
 
     private var computerAudio: String {
         // A transcribe-only meeting has the live transcript alone, which hears everything.
-        guard records else { return "All apps" }
+        guard records else { return audio == .off ? "Off" : "All apps" }
         return MeetingSourceText.computerAudioName(audio, app: current.app, targetBundleID: model.captureTargetBundleID)
     }
 
     private var note: String {
         let heard =
             records
-            ? MeetingSourceText.computerAudioNote(audio, app: current.app, targetBundleID: model.captureTargetBundleID)
-            : "Everything the Mac plays is transcribed. Nothing is recorded."
+            ? MeetingSourceText.note(choice, app: current.app, targetBundleID: model.captureTargetBundleID)
+            : MeetingSourceText.transcribeOnlyNote(choice)
         guard records else { return heard }
         let sources = heard + " Audio sources are chosen before the meeting starts; video can change at any time."
         guard model.videoState.isOn else { return sources }
@@ -369,6 +444,12 @@ struct LiveMeetingSources: View {
             )
             .toggleStyle(.switch).controlSize(.small)
             .accessibilityIdentifier("meetings.current.showTranscript")
+            if model.canPauseTranscription && !model.transcriptionPaused {
+                Button("Pause transcription") { Task { await model.setTranscriptionPaused(true) } }
+                    .controlSize(.small)
+                    .help("The recording carries on")
+                    .accessibilityIdentifier("meetings.current.pauseTranscription")
+            }
             OverlayToggle(model: model, identifier: "meetings.current.overlay")
             Toggle("Floating controls", isOn: Binding(get: { model.companionEnabled }, set: { model.setCompanion($0) }))
                 .toggleStyle(.switch).controlSize(.small)

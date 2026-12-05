@@ -59,6 +59,18 @@ public struct TranscriptionLanguageChoice: Hashable, Identifiable, Sendable {
         await settings.set(mode, for: SettingsKey.languageMode)
     }
 
+    /// Whether a model pinned in Settings can be used for `mode`. The router refuses a pinned model that cannot.
+    public static func model(_ descriptor: ModelDescriptor, covers mode: LanguageMode) -> Bool {
+        func has(_ language: LanguageCode) -> Bool {
+            descriptor.languages.contains(language) || descriptor.languages.contains(language.primary)
+        }
+        switch mode {
+        case .single(let language): return has(language)
+        case .multilingual(let languages): return languages.allSatisfy(has)
+        case .autoDetect: return true
+        }
+    }
+
     /// Offers supported ASR languages, Auto-detect and the exact currently selected mode.
     /// A stored choice remains when its model is removed, rather than silently changing to English.
     public static func options(catalog: [ModelDescriptor], including current: LanguageMode) -> [Self] {

@@ -75,6 +75,21 @@ struct CAFTrackTests {
 
 @Suite("Meeting recorder", .timeLimit(.minutes(1)))
 struct RecorderTests {
+    @Test("with the microphone off the recording holds the computer audio alone, and keeps the chosen language")
+    func computerOnly() async throws {
+        let dir = tempDirectory()
+        let session = RecordingSession(app: .zoom, languageMode: .single("si"))
+        let rec = recorder(session: session)
+        try await rec.start(
+            config: RecordingConfig(directory: dir), mic: stream([]),
+            remote: stream([tone(seconds: 1, hz: 220, source: .system)]))
+        #expect(try RecordingManifest.read(from: dir).languageMode == .single("si"))
+        let recording = try await rec.stop()
+        #expect(Set(recording.tracks.map(\.role)) == [.remote, .mix])
+        #expect(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("mic.caf").path))
+        #expect(try RecordingManifest.read(from: dir).languageMode == .single("si"))
+    }
+
     // MTG-AC-08
     @Test("records mic and remote separately and mixes to m4a")
     func dualTrackAndMix() async throws {

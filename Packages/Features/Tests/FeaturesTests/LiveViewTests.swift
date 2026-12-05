@@ -21,6 +21,7 @@ private actor RecordingLive: LiveSessionControlling {
         return transcriptID
     }
     func setTranscriptID(_ id: TranscriptID?) { transcriptID = id }
+    func activeTranscriptID() async -> TranscriptID? { transcriptID }
     nonisolated func state() -> AsyncStream<LiveSessionState> {
         stateSubscriptions.hit()
         return stateBus.stream(initial: .idle)
@@ -68,6 +69,28 @@ private final class FakeExtras: LiveSessionExtras, @unchecked Sendable {
         services.settings = store
         services.liveExtras = extras
         return (LiveModel(services: services), live, extras, store)
+    }
+
+    @Test func aSavedSessionCanBeNamedAndTheNameDoesNotCarryOver() async throws {
+        let live = RecordingLive()
+        let header = Transcript(title: "Live captions 1", source: .liveCaptions)
+        await live.setTranscriptID(header.id)
+        let transcripts = InMemoryTranscripts(items: [header])
+        var services = AppServices.preview()
+        services.live = live
+        services.settings = InMemorySettingsStore()
+        services.transcripts = transcripts
+        let model = LiveModel(services: services)
+        #expect(!model.canNameSession)
+        model.saveAsTranscript = true
+        #expect(model.canNameSession)
+        model.sessionName = "  Standup  "
+        await model.start()
+        #expect(try await transcripts.transcript(header.id)?.title == "Standup")
+        model.sessionName = "Standup, Monday"
+        await model.stop()
+        #expect(try await transcripts.transcript(header.id)?.title == "Standup, Monday")
+        #expect(model.sessionName.isEmpty && model.sessionTranscriptID == nil)
     }
 
     @Test func defaultsToEnglishAndStartsWithChosenSourceAndDevice() async throws {

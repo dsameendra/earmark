@@ -138,12 +138,13 @@ public actor MeetingRecorder: BookmarkingRecorder {
             throw RecorderError.cannotWriteTrack(error.localizedDescription)
         }
         directory = dir
-        let manifest = RecordingManifest(
+        var manifest = RecordingManifest(
             version: 1, meetingID: session.meetingID, app: session.app, startedAt: session.startedAt, state: .recording,
             tracks: [
                 RecordingTrack(role: .mic, relativePath: Self.micFile), RecordingTrack(role: .remote, relativePath: Self.remoteFile),
             ], includesVideo: false, wantsMix: recording.mixTrack, keepSeparateTracks: recording.separateTracks, duration: 0,
             bookmarks: [], haltedReason: nil, relativeDirectory: session.relativeDirectory)
+        manifest.languageMode = session.languageMode
         self.manifest = manifest
         try manifest.write(to: dir)
         state = .recording

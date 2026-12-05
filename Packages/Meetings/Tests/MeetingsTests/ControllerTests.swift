@@ -37,6 +37,11 @@ private final class FakeSources: MeetingAudioSourceProviding {
     let origins = Mutex<[UInt64?]>([])
     /// Chunks the microphone has ready the moment it starts, and a remote source that is slow to start.
     let micChunks = Mutex(0)
+    /// What the next captures are asked to hear, and in which language.
+    let asked = Mutex<CapturedAudioInfo?>(nil)
+    let language = Mutex<LanguageMode?>(nil)
+    func capturedAudio(for app: MeetingApp) -> CapturedAudioInfo? { asked.withLock { $0 } }
+    func captionLanguage(for app: MeetingApp) -> LanguageMode? { language.withLock { $0 } }
     let remoteDelay = Mutex<Latch?>(nil)
     func shareCaptureOrigin(_ hostTime: UInt64?) async -> Bool {
         guard shares.withLock({ $0 }) else { return false }
@@ -161,6 +166,7 @@ private actor FakeJobs: JobQueue {
 
 private final class FakeLive: LiveSessionControlling {
     let log: CallLog
+    let configs = Mutex<[LiveSessionConfig]>([])
     let transcriptID = TranscriptID()
     /// Holds `start` (the engine loading) or the next transcript ID query.
     let startHold = Mutex<Latch?>(nil)
@@ -175,6 +181,7 @@ private final class FakeLive: LiveSessionControlling {
     }
     func start(_ config: LiveSessionConfig) async throws {
         await log.add("live.start:diarize=\(config.diarize):save=\(config.saveAsTranscript)")
+        configs.withLock { $0.append(config) }
         setActive(transcriptID)
         await startHold.withLock { $0 }?.wait()
         if case .micAndSystem(let uid, _) = config.source { await log.add("live.mic=\(uid ?? "default")") }
@@ -236,6 +243,49 @@ private struct Rig {
 
 @Suite("Meeting session controller", .timeLimit(.minutes(1)))
 struct ControllerTests {
+    @Test("a part that is off gets no source, and the live transcript does not hear it either")
+    func audioPartsOff() async throws {
+        for microphone in [true, false] {
+            let rig = Rig()
+            let computer: ComputerAudio? = microphone ? nil : .allApps
+            rig.sources.asked.withLock { $0 = CapturedAudioInfo(microphone: microphone, computerAudio: computer) }
+            rig.sources.language.withLock { $0 = .single("si") }
+            #expect(await rig.controller.startSession(app: .zoom, transcribe: true, record: true))
+            await rig.controller.stopSession()
+            let log = await rig.logRef.entries
+            #expect(log.contains("mic.start") == microphone)
+            #expect(log.contains("remote.start") == !microphone)
+            let config = try #require(rig.live.configs.withLock { $0.first })
+            #expect(config.languageMode == .single("si"))
+            #expect(config.diarize == !microphone)
+            if microphone {
+                guard case .mic = config.source else { Issue.record("expected the microphone alone"); continue }
+            } else {
+                #expect(config.source == .system)
+            }
+            let meeting = try #require(try await rig.meetings.meetings().first)
+            #expect(meeting.capturedAudio == CapturedAudioInfo(microphone: microphone, computerAudio: computer))
+        }
+    }
+
+    @Test("with both parts off nothing starts")
+    func bothPartsOff() async throws {
+        let rig = Rig()
+        rig.sources.asked.withLock { $0 = CapturedAudioInfo(microphone: false, computerAudio: nil) }
+        #expect(await !rig.controller.startSession(app: .zoom, transcribe: true, record: true))
+        #expect(await rig.logRef.entries.isEmpty)
+        #expect(try await rig.meetings.meetings().isEmpty)
+    }
+
+    @Test("computer audio that cannot be captured with the microphone off is a failed recording, not a silent one")
+    func remoteFailureWithoutMicrophone() async {
+        let rig = Rig(remoteFailure: .deviceUnavailable)
+        rig.sources.asked.withLock { $0 = CapturedAudioInfo(microphone: false, computerAudio: .allApps) }
+        #expect(await !rig.controller.startSession(app: .zoom, transcribe: false, record: true))
+        let log = await rig.logRef.entries
+        #expect(!log.contains { $0.hasPrefix("recorder.start") })
+    }
+
     @Test("captions already running: the meeting records without them and says so")
     func captionsAlreadyRunningRecord() async throws {
         let rig = Rig()

@@ -22,7 +22,25 @@ public enum MeetingSourceText {
         switch audio {
         case .meetingApp: meetingAppName(app, targetBundleID: targetBundleID)
         case .allApps: "All apps"
+        case .off: "Off"
         }
+    }
+
+    public static let chooseAudio = "Choose a microphone or computer audio"
+
+    /// What the next capture would hear, in a sentence or two.
+    public static func note(_ choice: MeetingSourceChoice, app: MeetingApp, targetBundleID: String?) -> String {
+        guard choice.isValid else { return chooseAudio + "." }
+        let note = computerAudioNote(choice.computerAudio, app: app, targetBundleID: targetBundleID)
+        return choice.microphone ? note : note + " The microphone is off."
+    }
+
+    /// What a call without its own source controls says it would record.
+    public static func records(_ choice: MeetingSourceChoice, app: MeetingApp, targetBundleID: String?) -> String {
+        guard choice.isValid else { return chooseAudio }
+        if choice.computerAudio == .off { return "Records: microphone only" }
+        let name = "Records: " + computerAudioName(choice.computerAudio, app: app, targetBundleID: targetBundleID)
+        return choice.microphone ? name : name + ", microphone off"
     }
 
     /// The live transcript still listens to all computer audio, whatever the recording captures.
@@ -31,6 +49,7 @@ public enum MeetingSourceText {
     ) -> String {
         switch audio {
         case .allApps: return "Everything the Mac plays is recorded and transcribed."
+        case .off: return "Computer audio is off. Only the microphone is recorded and transcribed."
         case .meetingApp:
             let name = meetingAppName(app, targetBundleID: targetBundleID)
             var note = "The recording captures \(name). The live transcript hears all computer audio."
@@ -43,6 +62,18 @@ public enum MeetingSourceText {
         "Video of the meeting window is recorded with Transcribe and record. " + quality.estimate + "."
     }
     public static let videoConsentNote = "Video of the meeting window is recorded too."
+
+    /// The final transcript is made from the recording, so a paused stretch is still in it.
+    public static func pausedNote(recording: Bool) -> String {
+        guard recording else { return "What is said now is not transcribed." }
+        return "Recording carries on. After you stop, the whole recording is transcribed, including this part."
+    }
+
+    public static func transcribeOnlyNote(_ choice: MeetingSourceChoice) -> String {
+        if choice.computerAudio == .off { return "Only the microphone is transcribed. Nothing is recorded." }
+        if !choice.microphone { return "Everything the Mac plays is transcribed; the microphone is off. Nothing is recorded." }
+        return "Everything the Mac plays is transcribed. Nothing is recorded."
+    }
 
     public static func captureState(recording: Bool, video: Bool) -> String {
         guard recording else { return "Transcribing only" }

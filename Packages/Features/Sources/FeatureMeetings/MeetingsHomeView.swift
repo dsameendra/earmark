@@ -97,7 +97,7 @@ struct MeetingsHomeContent: View {
                 Text("Earlier").font(DSTypography.title).accessibilityAddTraits(.isHeader)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: DSSpacing.md)], spacing: DSSpacing.md) {
                     ForEach(model.rows) { row in
-                        MeetingCard(row: row, progress: model.processingProgress(for: row)) { open(row) }
+                        MeetingCard(model: model, row: row, progress: model.processingProgress(for: row)) { open(row) }
                     }
                 }
                 .accessibilityElement(children: .contain)
@@ -154,7 +154,8 @@ struct MeetingHeroCard: View {
                         .accessibilityIdentifier("meetings.banner.\(detection.app.rawValue).dismiss")
                     Button("Transcribe") { Task { await model.startCapture(detection.app, mode: .transcribeOnly) } }
                         .accessibilityIdentifier("meetings.banner.\(detection.app.rawValue).transcribe")
-                    recordButton("meetings.banner.\(detection.app.rawValue).record") {
+                        .disabled(!model.sourceChoice(for: detection.app).isValid)
+                    recordButton("meetings.banner.\(detection.app.rawValue).record", app: detection.app) {
                         await model.startCapture(detection.app, mode: .transcribeAndRecord)
                     }
                 }
@@ -166,7 +167,8 @@ struct MeetingHeroCard: View {
                 actions {
                     Button("Transcribe") { Task { await model.startCapture(item, mode: .transcribeOnly) } }
                         .accessibilityIdentifier("meetings.available.\(item.id).transcribe")
-                    recordButton("meetings.available.\(item.id).record") {
+                        .disabled(!model.sourceChoice(for: item.app).isValid)
+                    recordButton("meetings.available.\(item.id).record", app: item.app) {
                         await model.startCapture(item, mode: .transcribeAndRecord)
                     }
                 }
@@ -190,7 +192,8 @@ struct MeetingHeroCard: View {
                 }
                 Button("Transcribe") { Task { await model.startCapture(current.app, mode: .transcribeOnly) } }
                     .accessibilityIdentifier("meetings.current.transcribe")
-                recordButton("meetings.current.record") { await model.startCapture(current.app, mode: .transcribeAndRecord) }
+                    .disabled(!model.sourceChoice(for: current.app).isValid)
+                recordButton("meetings.current.record", app: current.app) { await model.startCapture(current.app, mode: .transcribeAndRecord) }
             }
         case .starting, .stopping:
             heading(current.app.occurrenceName, app: current.app) {
@@ -279,9 +282,12 @@ struct MeetingHeroCard: View {
         }
     }
 
-    private func recordButton(_ identifier: String, _ action: @escaping @MainActor () async -> Void) -> some View {
+    private func recordButton(
+        _ identifier: String, app: MeetingApp, _ action: @escaping @MainActor () async -> Void
+    ) -> some View {
         Button("Transcribe and record") { Task { await action() } }
             .dsProminentButton().tint(DSColor.recording)
+            .disabled(!model.sourceChoice(for: app).isValid)
             .accessibilityIdentifier(identifier)
     }
 }
@@ -340,13 +346,15 @@ struct OtherDetectionRow: View {
 
     var body: some View {
         let app = detection.app
-        CallRow(app: app, title: "\(app.occurrenceName) detected", detail: "Nothing is recorded until you choose") {
+        CallRow(model: model, app: app, title: "\(app.occurrenceName) detected", detail: "Nothing is recorded until you choose") {
             Button("Dismiss") { Task { await model.dismissDetection(app) } }
                 .accessibilityIdentifier("meetings.banner.\(app.rawValue).dismiss")
             Button("Transcribe") { Task { await model.startCapture(app, mode: .transcribeOnly) } }
                 .accessibilityIdentifier("meetings.banner.\(app.rawValue).transcribe")
+                .disabled(!model.sourceChoice(for: app).isValid)
             Button("Transcribe and record") { Task { await model.startCapture(app, mode: .transcribeAndRecord) } }
                 .accessibilityIdentifier("meetings.banner.\(app.rawValue).record")
+                .disabled(!model.sourceChoice(for: app).isValid)
         }
         .accessibilityLabel("\(app.occurrenceName) detected")
         .accessibilityIdentifier("meetings.banner.\(app.rawValue)")
@@ -358,11 +366,13 @@ struct OtherDetectedRow: View {
     let current: CurrentMeeting
 
     var body: some View {
-        CallRow(app: current.app, title: current.app.occurrenceName, detail: "Detected, not capturing") {
+        CallRow(model: model, app: current.app, title: current.app.occurrenceName, detail: "Detected, not capturing") {
             Button("Transcribe") { Task { await model.startCapture(current.app, mode: .transcribeOnly) } }
                 .accessibilityIdentifier("meetings.current.transcribe")
+                .disabled(!model.sourceChoice(for: current.app).isValid)
             Button("Transcribe and record") { Task { await model.startCapture(current.app, mode: .transcribeAndRecord) } }
                 .accessibilityIdentifier("meetings.current.record")
+                .disabled(!model.sourceChoice(for: current.app).isValid)
         }
         .accessibilityLabel("Current meeting")
         .accessibilityIdentifier("meetings.current")
@@ -371,6 +381,7 @@ struct OtherDetectedRow: View {
 
 /// One other call: what it is, and its actions (below the name when the row is narrow).
 struct CallRow<Actions: View>: View {
+    let model: MeetingsModel
     let app: MeetingApp
     let title: String
     let detail: String
@@ -400,6 +411,7 @@ struct CallRow<Actions: View>: View {
             VStack(alignment: .leading, spacing: DSSpacing.xxs) {
                 Text(title).font(DSTypography.body.weight(.medium))
                 Text(detail).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                RecordsLine(model: model, app: app, targetBundleID: nil, identifier: "meetings.records.\(app.rawValue)")
             }
         }
     }
@@ -452,10 +464,12 @@ struct DetectionChoice: View {
 // MARK: - Past meetings
 
 struct MeetingCard: View {
+    let model: MeetingsModel
     let row: MeetingRowInfo
     /// Set while the meeting is being processed after it ended.
     let progress: Double?
     let onOpen: () -> Void
+    @State private var thumbnail: CGImage?
     private var canOpen: Bool { row.meeting.transcriptID != nil || row.isInProgress }
     private var hasVideo: Bool { row.meeting.recording?.tracks.contains { $0.role == .video } ?? false }
 
@@ -474,9 +488,10 @@ struct MeetingCard: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: DSSpacing.xs) {
-            glyph
-                .frame(maxWidth: .infinity, minHeight: 84)
+            picture
+                .frame(maxWidth: .infinity, minHeight: 84, maxHeight: 84)
                 .background(DSColor.contentBackground, in: RoundedRectangle(cornerRadius: DSRadius.medium))
+                .clipShape(RoundedRectangle(cornerRadius: DSRadius.medium))
                 .overlay(RoundedRectangle(cornerRadius: DSRadius.medium).stroke(DSColor.hairline))
                 .accessibilityHidden(true)
             Text(row.title).font(DSTypography.body.weight(.medium)).lineLimit(1)
@@ -500,6 +515,20 @@ struct MeetingCard: View {
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .dsSolidSurface(.inset, radius: DSRadius.large)
         .contentShape(Rectangle())
+        // Not while processing: the joined movie is still being written.
+        .task(id: progress == nil ? row.videoPath : nil) {
+            thumbnail = progress == nil ? await model.thumbnail(for: row) : nil
+        }
+    }
+
+    @ViewBuilder private var picture: some View {
+        if let thumbnail {
+            Color.clear
+                .overlay { Image(decorative: thumbnail, scale: 1).resizable().scaledToFill() }
+                .clipped()
+        } else {
+            glyph
+        }
     }
 
     private var details: String {
@@ -509,7 +538,7 @@ struct MeetingCard: View {
         return parts.joined(separator: " · ")
     }
 
-    /// A glyph for what was kept. Not a picture of the meeting.
+    /// A glyph for what was kept, when there is no video picture.
     @ViewBuilder private var glyph: some View {
         if hasVideo {
             Image(systemName: "video")  // stock-chrome: video glyph

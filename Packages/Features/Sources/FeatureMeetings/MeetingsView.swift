@@ -218,12 +218,13 @@ struct AvailableRow: View {
     let item: LiveMeetingCandidate
 
     var body: some View {
-        let busy = model.captureState.isActive
+        let busy = model.captureState.isActive || !model.sourceChoice(for: item.app).isValid
         HStack(spacing: DSSpacing.md) {
             DSIcon(item.app.symbol)
             VStack(alignment: .leading, spacing: DSSpacing.xxs) {
                 Text(item.label).font(DSTypography.body.weight(.medium))
                 Text(item.detail).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                RecordsLine(model: model, app: item.app, targetBundleID: item.targetBundleID, identifier: "meetings.records.\(item.id)")
             }
             Spacer()
             Button("Transcribe") { Task { await model.startCapture(item, mode: .transcribeOnly) } }

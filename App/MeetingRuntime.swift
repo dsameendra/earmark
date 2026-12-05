@@ -31,7 +31,7 @@ enum MeetingRuntimeFactory {
     /// - Parameter live: the orchestrator the session transcribes through (the same one the Live screen uses).
     static func make(
         database: AppDatabase, settings: any SettingsStore, permissions: any PermissionsServicing, jobs: any JobQueue,
-        live: LiveSessionOrchestrator, prompts: (any MeetingPromptPresenting)?
+        live: LiveSessionOrchestrator, liveAudio: LiveAudioProvider, prompts: (any MeetingPromptPresenting)?
     ) -> MeetingRuntime {
         let policies = MeetingPolicyStore(store: settings)
         let targets = MeetingCaptureTargets()
@@ -42,7 +42,8 @@ enum MeetingRuntimeFactory {
         let root: @Sendable () async -> URL = { await recordingsRoot(settings: settings) }
         let controller = MeetingSessionController(
             detector: detector, policies: policies, consent: MeetingConsentStore(store: settings),
-            sources: SystemMeetingSources(permissions: permissions, settings: settings, targets: targets),
+            sources: SystemMeetingSources(
+                permissions: permissions, settings: settings, targets: targets, liveAudio: liveAudio),
             // Video is opt-in (policy `recordVideo`): the recorder only starts it when the session asks for it, which is
             // when the policy allows it; Screen Recording permission is requested at that first start, never at launch.
             makeRecorder: { session in MeetingRecorder(session: session, video: ScreenCaptureVideoRecorder()) },
@@ -117,6 +118,27 @@ struct SystemMeetingSources: MeetingAudioSourceProviding {
     let settings: any SettingsStore
     /// The browser the user chose for a Meet or browser call (set just before the session starts).
     let targets: MeetingCaptureTargets
+    /// The live lanes' provider, so a meeting's captions can count from the recording's origin.
+    let liveAudio: LiveAudioProvider
+    private let origin = OSAllocatedUnfairLock<UInt64?>(initialState: nil)
+
+    init(
+        permissions: any PermissionsServicing, settings: any SettingsStore, targets: MeetingCaptureTargets,
+        liveAudio: LiveAudioProvider
+    ) {
+        self.permissions = permissions
+        self.settings = settings
+        self.targets = targets
+        self.liveAudio = liveAudio
+    }
+
+    func shareCaptureOrigin(_ hostTime: UInt64?) async -> Bool {
+        origin.withLock { $0 = hostTime }
+        liveAudio.shareOrigin(hostTime)
+        return true
+    }
+
+    private var configuration: CaptureConfiguration { CaptureConfiguration(originHostTime: origin.withLock { $0 }) }
 
     /// The Meetings microphone override, else the global device, kept while it is unplugged: capture then falls back to the
     /// system default on its own and returns to the chosen device when it reappears.
@@ -125,13 +147,13 @@ struct SystemMeetingSources: MeetingAudioSourceProviding {
     }
 
     func micSource(deviceUID: String?) -> any AudioSource {
-        MicrophoneSource(deviceUID: deviceUID, permissions: permissions)
+        MicrophoneSource(deviceUID: deviceUID, configuration: configuration, permissions: permissions)
     }
 
     func makeMicSource() async -> any AudioSource {
         MicrophoneSource(
             deviceUID: await preferredMicDeviceUID(), voiceProcessing: await MicrophonePreference.voiceProcessing(store: settings),
-            permissions: permissions)
+            configuration: configuration, permissions: permissions)
     }
 
     func videoTargetBundleID(for app: MeetingApp) -> String? {
@@ -141,8 +163,8 @@ struct SystemMeetingSources: MeetingAudioSourceProviding {
 
     func remoteSource(for app: MeetingApp) -> any AudioSource {
         SystemAudioSource(
-            target: .app(bundleID: Self.bundleID(for: app, chosen: targets.target(for: app))), permissions: permissions,
-            onAudio: permissions.audioActivityReport())
+            target: .app(bundleID: Self.bundleID(for: app, chosen: targets.target(for: app))), configuration: configuration,
+            permissions: permissions, onAudio: permissions.audioActivityReport())
     }
 
     /// What to capture for `app`: the source the user picked, else the running app matching the product (Zoom, new or classic

@@ -15,6 +15,7 @@ final class LiveAudioProvider: LiveAudioProviding, Sendable {
     private let deviceProvider: any AudioDeviceProviding
     private let levelBus = FeatureSupport.Broadcaster<Float>()
     private let laneLevels = OSAllocatedUnfairLock<[Int: Float]>(initialState: [:])
+    private let sharedOrigin = OSAllocatedUnfairLock<UInt64?>(initialState: nil)
 
     init(permissions: any PermissionsServicing, settings: any SettingsStore, deviceProvider: any AudioDeviceProviding) {
         self.permissions = permissions
@@ -24,6 +25,9 @@ final class LiveAudioProvider: LiveAudioProviding, Sendable {
 
     func levels() -> AsyncStream<Float> { levelBus.stream() }
 
+    /// The next lanes count time from `hostTime` (a meeting's recording clock) until this is set to nil.
+    func shareOrigin(_ hostTime: UInt64?) { sharedOrigin.withLock { $0 = hostTime } }
+
     /// Whether macOS says one of the permissions live capture uses is denied.
     func captureDenied() async -> Bool {
         if await permissions.status(.systemAudioRecording) == .denied { return true }
@@ -32,12 +36,18 @@ final class LiveAudioProvider: LiveAudioProviding, Sendable {
 
     func lanes(for source: CaptureSource) async throws -> [LiveAudioLane] {
         let voiceProcessing = await settings.value(for: SettingsKey.voiceProcessing, as: Bool.self) ?? false
+        // Two lanes count from one host time, so a lane that starts later keeps its place.
+        var origin = sharedOrigin.withLock { $0 }
+        if origin == nil, case .micAndSystem = source { origin = mach_absolute_time() }
+        let configuration = CaptureConfiguration(originHostTime: origin)
         func mic(_ uid: String?) -> MicrophoneSource {
             MicrophoneSource(
-                deviceUID: uid, voiceProcessing: voiceProcessing, permissions: permissions, deviceProvider: deviceProvider)
+                deviceUID: uid, voiceProcessing: voiceProcessing, configuration: configuration, permissions: permissions,
+                deviceProvider: deviceProvider)
         }
         func computer(_ target: SystemAudioTarget) -> SystemAudioSource {
-            SystemAudioSource(target: target, permissions: permissions, onAudio: permissions.audioActivityReport())
+            SystemAudioSource(
+                target: target, configuration: configuration, permissions: permissions, onAudio: permissions.audioActivityReport())
         }
         let lanes: [LiveAudioLane]
         switch source {

@@ -1,5 +1,6 @@
 import AVFoundation
 import AppCore
+import Darwin
 import Foundation
 import Testing
 
@@ -233,6 +234,51 @@ struct RecorderTests {
         #expect(tracks.first { $0.role == .video }?.relativePath == "m1/video.mov")
         #expect(try Data(contentsOf: video) == Data("cut off before its index".utf8))
         #expect(try RecordingManifest.read(from: dir).tracks.contains { $0.role == .video })
+    }
+
+    private func hostTicks(_ seconds: Double) -> UInt64 {
+        var info = mach_timebase_info_data_t()
+        mach_timebase_info(&info)
+        return UInt64(seconds * 1e9 * Double(info.denom) / Double(info.numer))
+    }
+
+    private func timed(_ seconds: Double, start: Double, host: Double) -> AudioChunk {
+        var chunk = tone(seconds: seconds, start: start)
+        chunk.hostTime = hostTicks(host)
+        return chunk
+    }
+
+    @Test("with a shared origin each track keeps its place, however late it starts")
+    func sharedOrigin() async throws {
+        let dir = tempDirectory()
+        let rec = recorder(session: RecordingSession(app: .zoom, originHostTime: hostTicks(100)))
+        try await rec.start(
+            config: RecordingConfig(directory: dir, mixTrack: false),
+            mic: stream([timed(1, start: 0.5, host: 100.5), timed(1, start: 1.5, host: 101.5)]),
+            remote: stream([timed(1, start: 8, host: 108), timed(1, start: 9, host: 109)]))
+        _ = try await rec.stop()
+        #expect(abs(try frames(dir.appendingPathComponent("mic.caf")) - 40_000) <= 1)  // 0.5 s of silence, then 2 s
+        #expect(abs(try frames(dir.appendingPathComponent("remote.caf")) - 160_000) <= 1)  // 8 s, then 2 s
+    }
+
+    @Test("the silence that lines up a later track does not eat its next audio")
+    func latePaddedTrackKeepsAllAudio() async throws {
+        let dir = tempDirectory()
+        let rec = recorder()
+        var mic: AsyncStream<AudioChunk>.Continuation!
+        var remote: AsyncStream<AudioChunk>.Continuation!
+        let micStream = AsyncStream<AudioChunk> { mic = $0 }
+        let remoteStream = AsyncStream<AudioChunk> { remote = $0 }
+        let events = Collector(rec.events())
+        try await rec.start(config: RecordingConfig(directory: dir, mixTrack: false), mic: micStream, remote: remoteStream)
+        mic.yield(timed(1, start: 0, host: 100))
+        await events.waitFor(count: 2)  // started, flushed: the mic is the earlier track
+        remote.yield(timed(1, start: 0, host: 101))
+        remote.yield(timed(1, start: 1, host: 102))
+        mic.finish()
+        remote.finish()
+        _ = try await rec.stop()
+        #expect(abs(try frames(dir.appendingPathComponent("remote.caf")) - 48_000) <= 1)  // 1 s of silence, then 2 s
     }
 
     @Test("flush cadence follows media time, not wall time")

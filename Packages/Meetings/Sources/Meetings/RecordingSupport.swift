@@ -70,10 +70,14 @@ public struct RecordingSession: Sendable, Equatable {
     public var relativeDirectory: String?
     /// The browser chosen for a browser call, so video shows the same one the audio comes from.
     public var videoTargetBundleID: String?
+    /// Host time (`mach_absolute_time` units) the sources count from: time zero of the recording. Nil lines the tracks up
+    /// on whichever of them starts first.
+    public var originHostTime: UInt64?
     public init(
         meetingID: MeetingID = MeetingID(), app: MeetingApp, startedAt: Date = Date(), relativeDirectory: String? = nil,
-        videoTargetBundleID: String? = nil
+        videoTargetBundleID: String? = nil, originHostTime: UInt64? = nil
     ) {
+        self.originHostTime = originHostTime
         self.videoTargetBundleID = videoTargetBundleID
         self.meetingID = meetingID
         self.app = app

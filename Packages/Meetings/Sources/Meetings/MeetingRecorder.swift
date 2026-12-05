@@ -253,8 +253,10 @@ public actor MeetingRecorder: BookmarkingRecorder {
                     samples = Array(samples.dropFirst(min(samples.count, position - expected)))
                 }
             } else {
-                firstChunk[role] = (chunk.startSeconds, chunk.hostTime)
-                if let pad = startOffsetFrames(for: role, host: chunk.hostTime), pad > 0 { try writer.appendSilence(frames: pad) }
+                let pad = originOffsetFrames(host: chunk.hostTime) ?? startOffsetFrames(for: role, host: chunk.hostTime) ?? 0
+                // The leading silence is part of the track: later chunks are placed after it, not trimmed to undo it.
+                firstChunk[role] = (chunk.startSeconds - Double(pad) / rate, chunk.hostTime)
+                try writer.appendSilence(frames: pad)
             }
             try writer.append(samples)
             if role == .remote, !remoteHeard { remoteHeard = samples.contains { $0 != 0 } }
@@ -279,13 +281,27 @@ public actor MeetingRecorder: BookmarkingRecorder {
         try? manifest.write(to: directory)
     }
 
-    /// When the track that began first started, on the host clock: time zero of the audio files and of the mix.
+    /// Time zero of the audio files and of the mix on the host clock: the shared origin, else when the track that began
+    /// first started.
     private func audioStartHostSeconds() -> Double? {
-        guard let host = firstChunk.values.map(\.host).filter({ $0 != 0 }).min() else { return nil }
+        guard let first = firstChunk.values.map(\.host).filter({ $0 != 0 }).min() else { return nil }
+        return Self.seconds(session.originHostTime ?? first)
+    }
+
+    private static func seconds(_ host: UInt64) -> Double? {
         var info = mach_timebase_info_data_t()
         mach_timebase_info(&info)
         guard info.denom != 0 else { return nil }
         return Double(host) * Double(info.numer) / Double(info.denom) / 1_000_000_000
+    }
+
+    /// Frames between the shared origin and a track's first audio; nil without an origin or a host time.
+    private func originOffsetFrames(host: UInt64) -> Int? {
+        guard let origin = session.originHostTime, host != 0, let start = Self.seconds(origin), let first = Self.seconds(host)
+        else { return nil }
+        let offset = first - start
+        guard offset > 0, offset < 86_400 else { return 0 }
+        return Int((offset * AudioChunk.sampleRate).rounded())
     }
 
     /// Frames of leading silence for `role` when its first chunk started later (by host time) than the other track's.

@@ -178,6 +178,7 @@ final class AppEnvironment {
         let session: LiveSessionOrchestrator
         let overlay: CaptionOverlayController
         let extras: LiveExtrasService
+        let audio: LiveAudioProvider
     }
 
     struct DictationRuntime {
@@ -277,7 +278,8 @@ final class AppEnvironment {
                 },
             ])
         let meetings = MeetingRuntimeFactory.make(
-            database: database, settings: settings, permissions: permissions, jobs: queue, live: live.session, prompts: meetingPrompter)
+            database: database, settings: settings, permissions: permissions, jobs: queue, live: live.session, liveAudio: live.audio,
+            prompts: meetingPrompter)
         let explicitModel: @Sendable () async -> ModelID? = { await PreferredModel.explicitID(for: .file, settings: settings) }
         var services = AppServices(
             jobQueue: queue, transcripts: database.transcripts, meetings: database.meetings, models: models, live: live.session,
@@ -361,7 +363,7 @@ final class AppEnvironment {
         let extras = LiveExtrasService(
             session: session, audio: audio, overlay: overlay,
             presetStore: CaptionPresetStore(repository: database.presets, settings: settings), settings: settings)
-        return LiveRuntime(session: session, overlay: overlay, extras: extras)
+        return LiveRuntime(session: session, overlay: overlay, extras: extras, audio: audio)
     }
 
     /// Dictation: global hotkey (event tap with an `NSEvent` fallback), mic source, engine routed for `.dictation`,

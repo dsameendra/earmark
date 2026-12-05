@@ -1,4 +1,5 @@
 import AppCore
+import Darwin
 import Foundation
 
 /// Creates the audio sources a meeting recording uses (backed by `AudioCapture`'s mic and app/system sources).
@@ -13,12 +14,16 @@ public protocol MeetingAudioSourceProviding: Sendable {
     func makeMicSource() async -> any AudioSource
     /// The browser whose window video should show, for browser calls.
     func videoTargetBundleID(for app: MeetingApp) -> String?
+    /// Until the next call, new sources and new live-caption lanes count their time from this host time
+    /// (`mach_absolute_time` units); nil ends that. Returns false when they cannot.
+    func shareCaptureOrigin(_ hostTime: UInt64?) async -> Bool
 }
 
 extension MeetingAudioSourceProviding {
     public func preferredMicDeviceUID() async -> String? { nil }
     public func makeMicSource() async -> any AudioSource { micSource(deviceUID: await preferredMicDeviceUID()) }
     public func videoTargetBundleID(for app: MeetingApp) -> String? { nil }
+    public func shareCaptureOrigin(_ hostTime: UInt64?) async -> Bool { false }
 }
 
 public struct MeetingSessionInfo: Sendable, Equatable {
@@ -80,6 +85,8 @@ public actor MeetingSessionController {
         var timelineStart: Date
         /// When the recording's own time zero was, if there is one.
         var recordingStartedAt: Date?
+        /// The host time the recording counts from, when the sources share it.
+        var captureOrigin: UInt64?
         var startedLive = false
         var liveTranscriptID: TranscriptID?
         var bookmarks: [RecordingManifest.Bookmark] = []
@@ -235,10 +242,10 @@ public actor MeetingSessionController {
             }
         } else if transcribe, let live {
             do {
-                try await live.start(await liveConfig())
+                let sharesClock = try await startLive(live, origin: state.captureOrigin)
                 // Remember which live session is this meeting's, so stopping the meeting never touches another one.
                 state.startedLive = true
-                await noteLiveStart(&state)
+                await noteLiveStart(&state, sharesClock: sharesClock)
                 state.liveTranscriptID = await live.activeTranscriptID()
                 await adoptLiveTranscript(&state)
             } catch {
@@ -262,10 +269,24 @@ public actor MeetingSessionController {
         if endedWhileStarting { _ = await stopSession() }
     }
 
-    /// The live transcript's time zero on the recording's clock: the live session starts after the recorder does.
-    private func noteLiveStart(_ state: inout Active) async {
+    /// Starts live captions on the recording's clock when there is one. Returns whether they share it.
+    private func startLive(_ live: any LiveSessionControlling, origin: UInt64?) async throws -> Bool {
+        let config = await liveConfig()
+        var shares = false
+        if let origin { shares = await sources.shareCaptureOrigin(origin) }
+        do { try await live.start(config) } catch {
+            if shares { _ = await sources.shareCaptureOrigin(nil) }
+            throw error
+        }
+        if shares { _ = await sources.shareCaptureOrigin(nil) }
+        return shares
+    }
+
+    /// The live transcript's time zero on the recording's clock: nothing when they share it, else the live session
+    /// started that long after the recorder did.
+    private func noteLiveStart(_ state: inout Active, sharesClock: Bool) async {
         guard let began = state.recordingStartedAt else { return }
-        await state.recorder?.setLiveStartOffset(max(0, clock.now().timeIntervalSince(began)))
+        await state.recorder?.setLiveStartOffset(sharesClock ? 0 : max(0, clock.now().timeIntervalSince(began)))
     }
 
     private func liveConfig() async -> LiveSessionConfig {
@@ -284,7 +305,8 @@ public actor MeetingSessionController {
         let meetingID = state.info.meetingID
         if await Self.isBusy(live) { _ = await live.stop() }
         guard active?.info.meetingID == meetingID else { return false }
-        do { try await live.start(await liveConfig()) } catch {
+        let sharesClock: Bool
+        do { sharesClock = try await startLive(live, origin: state.captureOrigin) } catch {
             broadcaster.send(.liveTranscriptUnavailable(message: "Live transcription failed to start: \(error)"))
             return false
         }
@@ -294,7 +316,7 @@ public actor MeetingSessionController {
             return false
         }
         state.startedLive = true
-        await noteLiveStart(&state)
+        await noteLiveStart(&state, sharesClock: sharesClock)
         state.liveTranscriptID = await live.activeTranscriptID()
         await adoptLiveTranscript(&state)
         guard var current = active, current.info.meetingID == meetingID else { return false }
@@ -333,15 +355,21 @@ public actor MeetingSessionController {
         let folder = Self.recordingFolderName(app: app, startedAt: state.info.startedAt, meetingID: state.info.meetingID)
         let directory = root.appendingPathComponent(folder, isDirectory: true)
         startingDirectory = directory
+        // One origin for every track (and later the live lanes): a source that starts late keeps its place in time.
+        let origin = mach_absolute_time()
+        let originDate = clock.now()
+        let shared = await sources.shareCaptureOrigin(origin)
         let recorder = makeRecorder(
             RecordingSession(
                 meetingID: state.info.meetingID, app: app, startedAt: state.info.startedAt, relativeDirectory: folder,
-                videoTargetBundleID: sources.videoTargetBundleID(for: app)))
+                videoTargetBundleID: sources.videoTargetBundleID(for: app), originHostTime: shared ? origin : nil))
 
         let mic = await sources.makeMicSource()
         let remote = sources.remoteSource(for: app)
+        if shared { _ = await sources.shareCaptureOrigin(nil) }
         let micStream: AsyncStream<AudioChunk>
-        do { micStream = try await mic.start() } catch {
+        // Held from the start: the computer audio can be slow to start, and a source keeps only a few seconds itself.
+        do { micStream = Self.holding(try await mic.start()) } catch {
             broadcaster.send(.recordingFailed(reason: "Microphone unavailable: \(error)"))
             return
         }
@@ -402,8 +430,20 @@ public actor MeetingSessionController {
             }
         }
         state.recorder = recorder
-        state.recordingStartedAt = micStartedAt
+        state.recordingStartedAt = shared ? originDate : micStartedAt
+        state.captureOrigin = shared ? origin : nil
         state.directory = directory
+    }
+
+    /// Reads `source` at once and keeps up to five minutes of it for a consumer that starts later.
+    private static func holding(_ source: AsyncStream<AudioChunk>) -> AsyncStream<AudioChunk> {
+        let (stream, continuation) = AsyncStream.makeStream(of: AudioChunk.self, bufferingPolicy: .bufferingNewest(3_000))
+        let reader = Task {
+            for await chunk in source { continuation.yield(chunk) }
+            continuation.finish()
+        }
+        continuation.onTermination = { _ in reader.cancel() }
+        return stream
     }
 
     /// Stops capture, finalizes the recording and queues the post-meeting pass. Returns the queued job, if any.

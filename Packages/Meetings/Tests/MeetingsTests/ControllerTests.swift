@@ -32,12 +32,25 @@ private final class FakeSources: MeetingAudioSourceProviding {
     let log: CallLog
     let hold: Latch?
     let remoteHealth = AsyncStream.makeStream(of: AudioSourceHealth.self)
+    /// Whether these sources can share a clock, and what they were told.
+    let shares = Mutex(false)
+    let origins = Mutex<[UInt64?]>([])
+    /// Chunks the microphone has ready the moment it starts, and a remote source that is slow to start.
+    let micChunks = Mutex(0)
+    let remoteDelay = Mutex<Latch?>(nil)
+    func shareCaptureOrigin(_ hostTime: UInt64?) async -> Bool {
+        guard shares.withLock({ $0 }) else { return false }
+        origins.withLock { $0.append(hostTime) }
+        return true
+    }
     init(remoteFailure: AppError? = nil, log: CallLog, hold: Latch? = nil) {
         self.remoteFailure = remoteFailure
         self.log = log
         self.hold = hold
     }
-    func micSource(deviceUID: String?) -> any AudioSource { StubSource(tag: .mic(deviceUID: nil), failure: nil, name: "mic", log: log) }
+    func micSource(deviceUID: String?) -> any AudioSource {
+        StubSource(tag: .mic(deviceUID: nil), failure: nil, name: "mic", log: log, chunks: micChunks.withLock { $0 })
+    }
     /// The Meetings override from Settings > Audio.
     func preferredMicDeviceUID() async -> String? { "usb-meetings" }
     func makeMicSource() async -> any AudioSource {
@@ -47,7 +60,8 @@ private final class FakeSources: MeetingAudioSourceProviding {
     }
     func remoteSource(for app: MeetingApp) -> any AudioSource {
         StubSource(
-            tag: .app(bundleID: app.bundleIDs[0]), failure: remoteFailure, name: "remote", log: log, healthFeed: remoteHealth)
+            tag: .app(bundleID: app.bundleIDs[0]), failure: remoteFailure, name: "remote", log: log, healthFeed: remoteHealth,
+            hold: remoteDelay.withLock { $0 })
     }
 }
 
@@ -57,10 +71,15 @@ private final class StubSource: AudioSource {
     let name: String
     let log: CallLog
     let healthFeed: (stream: AsyncStream<AudioSourceHealth>, continuation: AsyncStream<AudioSourceHealth>.Continuation)?
-    init(
+    let chunks: Int
+    let hold: Latch?
+    fileprivate init(
         tag: AudioSourceTag, failure: AppError?, name: String, log: CallLog,
-        healthFeed: (stream: AsyncStream<AudioSourceHealth>, continuation: AsyncStream<AudioSourceHealth>.Continuation)? = nil
+        healthFeed: (stream: AsyncStream<AudioSourceHealth>, continuation: AsyncStream<AudioSourceHealth>.Continuation)? = nil,
+        chunks: Int = 0, hold: Latch? = nil
     ) {
+        self.chunks = chunks
+        self.hold = hold
         self.healthFeed = healthFeed
         self.tag = tag
         self.failure = failure
@@ -70,7 +89,20 @@ private final class StubSource: AudioSource {
     func start() async throws -> AsyncStream<AudioChunk> {
         if let failure { throw failure }
         await log.add("\(name).start")
-        return AsyncStream { _ in }
+        await hold?.wait()
+        let count = chunks
+        let tag = tag
+        // Like a real source, only a few seconds are kept for a consumer that is not reading.
+        return AsyncStream(bufferingPolicy: .bufferingNewest(64)) { continuation in
+            guard count > 0 else { return }
+            Task {
+                for index in 0..<count {
+                    continuation.yield(AudioChunk(samples: [0.1], startSeconds: Double(index) / 10, source: tag))
+                    try? await Task.sleep(for: .milliseconds(1))
+                }
+                continuation.finish()
+            }
+        }
     }
     func stop() async {
         healthFeed?.continuation.yield(.stopped)
@@ -88,7 +120,11 @@ private final class FakeRecorder: BookmarkingRecorder {
         self.log = log
         self.failStart = failStart
     }
+    let micStarts = Mutex<[TimeInterval]>([])
+    let micDrain = Mutex<Task<Void, Never>?>(nil)
     func start(config: RecordingConfig, mic: AsyncStream<AudioChunk>, remote: AsyncStream<AudioChunk>) async throws {
+        let reader = Task { for await chunk in mic { micStarts.withLock { $0.append(chunk.startSeconds) } } }
+        micDrain.withLock { $0 = reader }
         if failStart { throw RecorderError.insufficientDiskSpace(availableBytes: 1, requiredBytes: 2) }
         state.withLock { $0.started = true }
         await log.add("recorder.start:\(config.directory.lastPathComponent):video=\(config.includeVideo)")
@@ -289,6 +325,35 @@ struct ControllerTests {
         let rig = Rig()
         await rig.controller.startSession(app: .zoom, transcribe: true, record: true)
         #expect(rig.recorder.liveStart.withLock { $0 } == 0)
+        await rig.controller.stopSession()
+    }
+
+    @Test("sources and live captions count from the recording's origin")
+    func sharedOrigin() async throws {
+        let rig = Rig()
+        rig.sources.shares.withLock { $0 = true }
+        await rig.controller.startSession(app: .zoom, transcribe: true, record: true)
+        let origins = rig.sources.origins.withLock { $0 }
+        // Set and cleared for the sources, then again for the captions.
+        #expect(origins.map { $0 != nil } == [true, false, true, false])
+        #expect(origins[0] == origins[2])
+        #expect(rig.recorder.liveStart.withLock { $0 } == 0)
+        await rig.controller.stopSession()
+    }
+
+    @Test("a computer audio source that is slow to start does not cost the start of the microphone")
+    func slowRemoteStart() async throws {
+        let rig = Rig()
+        let latch = Latch()
+        rig.sources.micChunks.withLock { $0 = 200 }
+        rig.sources.remoteDelay.withLock { $0 = latch }
+        let starting = Task { await rig.controller.startSession(app: .zoom, transcribe: false, record: true) }
+        try await Task.sleep(for: .seconds(1))  // far more than the source itself keeps
+        await latch.open()
+        await starting.value
+        await rig.recorder.micDrain.withLock { $0 }?.value
+        #expect(rig.recorder.micStarts.withLock { $0.count } == 200)
+        #expect(rig.recorder.micStarts.withLock { $0.first } == 0)
         await rig.controller.stopSession()
     }
 

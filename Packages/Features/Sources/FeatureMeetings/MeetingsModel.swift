@@ -85,6 +85,8 @@ public final class MeetingsModel {
     /// False when the running capture has no live transcript of its own (the user's captions were already running), so
     /// their lines and transcript are never shown as the meeting's.
     public private(set) var showsLiveTranscript = true
+    /// The one-time headphone suggestion, shown on the card of the capture it first applied to.
+    public private(set) var headphoneHint: String?
     /// Problems with the running capture, shown on its card until it ends.
     public private(set) var captureNotices: [String] = []
     public private(set) var policies: [MeetingApp: MeetingPolicy] = [:]
@@ -113,6 +115,7 @@ public final class MeetingsModel {
     @ObservationIgnored private let scanner: (any MeetingScanning)?
     @ObservationIgnored private let prompter: (any MeetingPromptPresenting)?
     @ObservationIgnored private let live: any LiveSessionControlling
+    @ObservationIgnored private let audioDevices: any AudioDeviceProviding
     @ObservationIgnored private let settings: any SettingsStore
     /// Microphone and System Audio Recording, the two permissions a meeting capture needs (Screen Recording only adds video).
     @ObservationIgnored public let permissionGate: PermissionGateModel
@@ -154,6 +157,7 @@ public final class MeetingsModel {
         scanner = services.meetingScanner
         prompter = services.meetingPrompts
         live = services.live
+        audioDevices = services.audioDevices
         settings = services.settings
         consent = MeetingConsentModel(store: services.settings)
         permissionGate = PermissionGateModel(kinds: [.microphone, .systemAudioRecording], service: services.permissions)
@@ -325,6 +329,9 @@ public final class MeetingsModel {
         for await next in capture.state() {
             if case .capturing = next { showsLiveTranscript = await capture.ownsLiveSession() }
             apply(captureState: next)
+            if case .capturing = next, headphoneHint == nil {
+                headphoneHint = await HeadphoneHint.take(devices: audioDevices, settings: settings)
+            }
         }
     }
 
@@ -364,6 +371,7 @@ public final class MeetingsModel {
             lines = []
             usesLiveFallback = false
             captureNotices = []
+            headphoneHint = nil
         }
         switch next {
         case .idle, .failed:

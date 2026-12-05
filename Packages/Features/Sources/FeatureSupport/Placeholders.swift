@@ -110,6 +110,8 @@ public struct PlaceholderAudioDevices: AudioDeviceProviding {
     public func devices() async -> [AudioDevice] { [Self.systemDefault] }
     public func defaultInput() async -> AudioDevice? { Self.systemDefault }
     public func changes() -> AsyncStream<Void> { AsyncStream { _ in } }
+    /// Previews and UI tests have no speakers to warn about.
+    public func defaultOutputLooksLikeHeadphones() async -> Bool { true }
 }
 
 /// Fixed 18 GB profile for previews and tests.

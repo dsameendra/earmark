@@ -243,6 +243,10 @@ struct CurrentMeetingCard: View {
         VStack(alignment: .leading, spacing: DSSpacing.md) {
             header
             if let ending = model.ending { endingNotice(ending) }
+            if let hint = model.headphoneHint {
+                Text(hint).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                    .accessibilityIdentifier("meetings.current.headphoneHint")
+            }
             ForEach(model.captureNotices, id: \.self) { notice in
                 Label(notice, systemImage: "exclamationmark.triangle")  // stock-chrome: warning glyph
                     .font(DSTypography.caption)

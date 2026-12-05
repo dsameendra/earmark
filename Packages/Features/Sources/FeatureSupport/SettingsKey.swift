@@ -2,6 +2,8 @@ import AppCore
 
 /// `SettingsStore` keys shared by the shell, menu bar and Settings scene.
 public enum SettingsKey {
+    /// `Bool`; the one-time headphone hint has been shown (AUD-AC-12).
+    public static let headphoneHintShown = "capture.headphoneHintShown"
     /// `String` raw value of the last selected sidebar section (NAV-AC-15).
     public static let lastSection = "ui.lastSection"
     /// `Bool`; Dock icon visible (default `true`, MENU-AC-08).

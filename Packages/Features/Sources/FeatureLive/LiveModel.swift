@@ -305,6 +305,10 @@ public final class LiveModel {
             try await live.start(config)
         } catch {
             state = .failed(Self.describe(error))
+            return
+        }
+        if source == .micAndSystem, let hint = await HeadphoneHint.take(devices: audioDevices, settings: settings) {
+            notice = LiveNotice(kind: .info, message: hint)
         }
     }
 

@@ -392,3 +392,15 @@ struct RouterEngineProviderTests {
         }
     }
 }
+
+@Suite("Overlay click-through shortcut") @MainActor
+struct OverlayShortcutTests {
+    @Test("toggling before the overlay was ever shown flips the saved setting")
+    func togglesSavedValue() async {
+        let settings = InMemorySettings()
+        await settings.set(true, for: CaptionOverlayController.clickThroughKey)
+        let controller = CaptionOverlayController(settings: settings, displays: FixedDisplays(list: []))
+        await controller.toggleClickThrough()
+        #expect(await settings.value(for: CaptionOverlayController.clickThroughKey, as: Bool.self) == false)
+    }
+}

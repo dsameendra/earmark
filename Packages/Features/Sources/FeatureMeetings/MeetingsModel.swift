@@ -537,6 +537,24 @@ public final class MeetingsModel {
         await load()
     }
 
+    /// The "Start / stop meeting capture" shortcut: stops the running capture, else captures the detected meeting. It
+    /// records only for an app set to record automatically (consent still applies). With nothing detected it looks again
+    /// and shows Meetings; it never starts a capture nobody can name.
+    public func toggleCaptureFromShortcut() async {
+        if case .capturing = captureState {
+            await stopCapture()
+            return
+        }
+        guard !captureState.isActive else { return }
+        guard let detected = detections.values.min(by: { $0.startedAt < $1.startedAt }) else {
+            navigate?()
+            await detect()
+            return
+        }
+        let records = await loadPolicy(detected.app).behavior == .autoTranscribeAndRecord
+        await startCapture(detected.app, mode: records ? .transcribeAndRecord : .transcribeOnly)
+    }
+
     public func setBehavior(_ behavior: MeetingBehavior, for app: MeetingApp) async {
         var policy = await loadPolicy(app)
         policy.behavior = behavior

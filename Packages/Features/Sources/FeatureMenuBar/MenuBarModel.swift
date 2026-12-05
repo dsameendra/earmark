@@ -285,6 +285,18 @@ public final class MenuBarModel {
 
     public func stopLive() async { _ = await services.live.stop() }
 
+    /// The "Toggle live captions" shortcut: stops running captions, else starts them with the source last chosen in Live.
+    /// While a meeting owns the captions it does nothing, so a captions key never ends a recording.
+    public func toggleLiveFromShortcut() async {
+        if let capture = services.meetingCapture, await capture.ownsLiveSession() { return }
+        if await services.live.activeTranscriptID() != nil || isLiveRunning {
+            await stopLive()
+            return
+        }
+        let stored = await services.settings.value(for: SettingsKey.liveSource, as: String.self)
+        await startLive(stored.flatMap(LiveSourceChoice.init(rawValue:)) ?? .mic)
+    }
+
     public var isMeetingActive: Bool { inputs.isRecordingMeeting || inputs.isTranscribingMeeting }
     public func stopMeeting() async { _ = await services.meetingCapture?.stop() }
 

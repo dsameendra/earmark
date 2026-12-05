@@ -132,10 +132,23 @@ final class AppEnvironment {
             await meetings.detector.start()
         }
         MeetingRuntimeFactory.followConsent(settings: settings)
-        if let hotkeys = composition.dictation?.hotkeys {
-            let capture = meetings.capture
-            Task { await BookmarkHotkey.run(hotkeys: hotkeys, settings: settings) { await capture.addBookmark() } }
-        }
+        registerShortcuts(composition, capture: meetings.capture)
+    }
+
+    /// The global shortcuts Settings offers besides dictation (MTG-AC-14 bookmark, live captions, meeting capture,
+    /// overlay click-through).
+    private func registerShortcuts(_ composition: Composition, capture: MeetingCaptureAdapter) {
+        guard let hotkeys = composition.dictation?.hotkeys, let overlay = composition.live?.overlay else { return }
+        let settings = services.settings
+        let menuBar = menuBar
+        let meetingsModel = shell.meetings
+        let actions: [HotkeyAction: GlobalShortcuts.Action] = [
+            .bookmarkMoment: { await capture.addBookmark() },
+            .toggleLiveCaptions: { await menuBar.toggleLiveFromShortcut() },
+            .toggleMeetingCapture: { await meetingsModel.toggleCaptureFromShortcut() },
+            .toggleOverlayClickThrough: { await overlay.toggleClickThrough() },
+        ]
+        Task { await GlobalShortcuts.run(hotkeys: hotkeys, settings: settings, actions: actions) }
     }
 
     /// `true` when the debug mock flag is set.

@@ -735,3 +735,32 @@ private final class ManualSleep: Sendable {
         #expect(capture.stopCount == 1)
     }
 }
+
+/// A live session that is running and has a transcript, whoever owns it.
+private final class UsersOwnCaptions: LiveSessionControlling {
+    let id = TranscriptID()
+    func start(_ config: LiveSessionConfig) async throws {}
+    func stop() async -> TranscriptID? { id }
+    func state() -> AsyncStream<LiveSessionState> { AsyncStream { $0.finish() } }
+    func lines() -> AsyncStream<[CaptionLine]> { AsyncStream { $0.finish() } }
+    func activeTranscriptID() async -> TranscriptID? { id }
+}
+
+@Suite @MainActor struct MeetingForeignCaptionsTests {
+    /// The user's own captions are running: their transcript and lines are never presented as the meeting's.
+    @Test func foreignCaptionsAreNotOpenedFromTheMeetingCard() async throws {
+        let capture = FakeCapture()
+        var services = AppServices.preview()
+        services.settings = InMemorySettingsStore()
+        services.meetingCapture = capture
+        services.live = UsersOwnCaptions()
+        let model = MeetingsModel(services: services)
+        model.start()
+        _ = await following(capture: capture, prompter: nil)
+        await model.startCapture(.zoom, mode: .transcribeOnly)
+        #expect(await eventually { model.currentMeeting != nil && !model.showsLiveTranscript })
+        #expect(await model.liveTranscriptID() == nil)
+        capture.setOwnsLive(true)
+        #expect(await model.liveTranscriptID() != nil)
+    }
+}

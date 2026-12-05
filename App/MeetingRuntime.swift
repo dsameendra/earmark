@@ -283,6 +283,8 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
         case .remoteAudioUnavailable(let reason):
             log.error("remote audio unavailable: \(reason, privacy: .public)")
             notice("remote", "The meeting's audio could not be captured, so only your microphone is being used.")
+        case .liveTranscriptUnavailable(let message):
+            notice("captions", message)
         case .remoteAudioSilent:
             // Silence alone proves nothing: mention permission only when the system says it is denied.
             if await permissions.status(.systemAudioRecording) == .denied {

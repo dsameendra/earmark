@@ -44,6 +44,8 @@ public enum MeetingSessionEvent: Sendable, Equatable {
     /// Sound arrived again after ``remoteAudioSilent``.
     case remoteAudioResumed
     case recordingFailed(reason: String)
+    /// The recording runs without a live transcript (the user's own captions already have the session).
+    case liveTranscriptUnavailable(message: String)
     case recorder(RecorderEvent)
     /// A bookmark was added at `time` seconds on the recording / live transcript timeline (MTG-AC-14).
     case bookmarkAdded(time: TimeInterval, note: String)
@@ -209,7 +211,17 @@ public actor MeetingSessionController {
             info.recordsVideo = state.recorder != nil && video
             state.info = info
         }
-        if transcribe, let live {
+        if transcribe, let live, await Self.isBusy(live) {
+            // The user's captions keep their session: never adopted, never stopped. Nothing is recorded that was not
+            // asked for, so a transcribe-only meeting cannot start at all.
+            info.transcribing = false
+            state.info = info
+            if info.recording {
+                broadcaster.send(.liveTranscriptUnavailable(message: Self.captionsBusyRecording))
+            } else {
+                broadcaster.send(.failed(reason: Self.captionsBusyTranscribeOnly))
+            }
+        } else if transcribe, let live {
             do {
                 let captions = await captionSettings()
                 try await live.start(
@@ -238,6 +250,19 @@ public actor MeetingSessionController {
         if info.recording { broadcaster.send(.recordingIndicator(true)) }
         // The meeting ended while capture was still starting: finish it now instead of recording an empty room forever.
         if endedWhileStarting { _ = await stopSession() }
+    }
+
+    static let captionsBusyRecording =
+        "Live captions are already running, so this meeting has no live transcript. It is transcribed after you stop the recording."
+    static let captionsBusyTranscribeOnly = "Live captions are already running. Stop them, then transcribe this meeting."
+
+    /// Whether any live session holds the orchestrator, saved or not (an unsaved one has no transcript ID).
+    private static func isBusy(_ live: any LiveSessionControlling) async -> Bool {
+        var states = live.state().makeAsyncIterator()
+        switch await states.next() {
+        case .starting, .running, .stopping: return true
+        case .idle, .failed, nil: return false
+        }
     }
 
     /// "2026-11-26 19.13.06 Discord 8845C6FD": when, which service, and a short id that keeps two calls apart.

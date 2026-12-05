@@ -136,7 +136,14 @@ private final class FakeLive: LiveSessionControlling {
         await log.add("live.stop")
         return transcriptID
     }
-    func state() -> AsyncStream<LiveSessionState> { AsyncStream { $0.finish() } }
+    let reportedState = Mutex<LiveSessionState>(.idle)
+    func state() -> AsyncStream<LiveSessionState> {
+        let current = reportedState.withLock { $0 }
+        return AsyncStream {
+            $0.yield(current)
+            $0.finish()
+        }
+    }
     func lines() -> AsyncStream<[CaptionLine]> { AsyncStream { $0.finish() } }
 }
 
@@ -182,6 +189,35 @@ private struct Rig {
 
 @Suite("Meeting session controller", .timeLimit(.minutes(1)))
 struct ControllerTests {
+    @Test("captions already running: the meeting records without them and says so")
+    func captionsAlreadyRunningRecord() async throws {
+        let rig = Rig()
+        rig.live.reportedState.withLock { $0 = .running }  // an unsaved session: no transcript ID
+        await rig.controller.startSession(app: .zoom, transcribe: true, record: true)
+        #expect(await rig.controller.currentSession?.recording == true)
+        #expect(await rig.controller.currentSession?.transcribing == false)
+        #expect(await !rig.controller.ownsLiveSession())
+        let events = await rig.sessionEvents.settled()
+        #expect(events.contains(.liveTranscriptUnavailable(message: MeetingSessionController.captionsBusyRecording)))
+        _ = await rig.controller.stopSession()
+        let log = await rig.logRef.entries
+        #expect(!log.contains { $0.hasPrefix("live.") })
+        #expect(try await rig.meetings.meetings().first?.transcriptID == nil)
+    }
+
+    @Test("captions already running: a transcribe-only meeting does not start, and is not turned into a recording")
+    func captionsAlreadyRunningTranscribeOnly() async {
+        let rig = Rig()
+        rig.live.setActive(TranscriptID())
+        rig.live.reportedState.withLock { $0 = .running }
+        await rig.controller.startSession(app: .zoom, transcribe: true, record: false)
+        #expect(await rig.controller.currentSession == nil)
+        let events = await rig.sessionEvents.settled()
+        #expect(events.contains(.failed(reason: MeetingSessionController.captionsBusyTranscribeOnly)))
+        let log = await rig.logRef.entries
+        #expect(!log.contains { $0.hasPrefix("live.") || $0.hasPrefix("recorder.") })
+    }
+
     @Test("stopping a record-only meeting leaves the user's captions running")
     func recordOnlyDoesNotStopCaptions() async {
         let rig = Rig()

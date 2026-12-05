@@ -82,6 +82,9 @@ public final class MeetingsModel {
     public private(set) var detections: [MeetingApp: DetectedMeeting] = [:]
     public private(set) var captureState: MeetingCaptureState = .idle
     public private(set) var lines: [CaptionLine] = []
+    /// False when the running capture has no live transcript of its own (the user's captions were already running), so
+    /// their lines and transcript are never shown as the meeting's.
+    public private(set) var showsLiveTranscript = true
     /// Problems with the running capture, shown on its card until it ends.
     public private(set) var captureNotices: [String] = []
     public private(set) var policies: [MeetingApp: MeetingPolicy] = [:]
@@ -304,7 +307,10 @@ public final class MeetingsModel {
     public func dismissDetectResult() { detectFoundNothing = false }
 
     /// The transcript the running meeting is writing, so the workspace (notes, files, chat) can open next to it.
-    public func liveTranscriptID() async -> TranscriptID? { await live.activeTranscriptID() }
+    public func liveTranscriptID() async -> TranscriptID? {
+        if let capture, await !capture.ownsLiveSession() { return nil }
+        return await live.activeTranscriptID()
+    }
 
     /// Starts capture of a listed call. An explicit choice from the list is the consent to be asked, so the per-app behaviour
     /// ("Do nothing", an earlier Ignore) does not apply; recording still goes through the consent notice.
@@ -316,7 +322,10 @@ public final class MeetingsModel {
 
     private func watchCapture() async {
         guard let capture else { return }
-        for await next in capture.state() { apply(captureState: next) }
+        for await next in capture.state() {
+            if case .capturing = next { showsLiveTranscript = await capture.ownsLiveSession() }
+            apply(captureState: next)
+        }
     }
 
     private func watchNotices() async {

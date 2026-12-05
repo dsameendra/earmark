@@ -71,9 +71,12 @@ public struct Meeting: Codable, Sendable, Hashable, Identifiable {
     public var transcriptID: TranscriptID?
     public var recording: Recording?
     public var deletedAt: Date?
+    /// SCR-022: the audio sources asked of the capture; nil for meetings made before 1.2.4.
+    public var capturedAudio: CapturedAudioInfo?
     public init(
         id: MeetingID = MeetingID(), app: MeetingApp, startedAt: Date, endedAt: Date? = nil,
-        transcriptID: TranscriptID? = nil, recording: Recording? = nil, deletedAt: Date? = nil
+        transcriptID: TranscriptID? = nil, recording: Recording? = nil, deletedAt: Date? = nil,
+        capturedAudio: CapturedAudioInfo? = nil
     ) {
         self.id = id
         self.app = app
@@ -82,6 +85,7 @@ public struct Meeting: Codable, Sendable, Hashable, Identifiable {
         self.transcriptID = transcriptID
         self.recording = recording
         self.deletedAt = deletedAt
+        self.capturedAudio = capturedAudio
     }
 }
 

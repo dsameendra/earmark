@@ -7,6 +7,7 @@ public enum AudioSourceTag: Hashable, Codable, Sendable {
     case mic(deviceUID: String?)
     case system
     case app(bundleID: String)
+    case apps(bundleIDs: [String])  // SCR-022: several apps mixed into one lane
     case mixed
     case file
 }
@@ -68,8 +69,12 @@ public enum AudioSourceHealth: Sendable, Equatable {
     case silent  // all-zero buffers (possible silent permission denial)
     case deviceChanged(to: String?)  // route change / hot-plug, fell back to default
     case stopped
-    /// SCR-022, tap sources only: the capture could not be rebuilt and is being retried. `.running` follows when it is
-    /// back.
+    // SCR-022, tap sources only:
+    case waitingForApp  // no chosen app is running
+    case quiet  // running, nothing audible: not a warning
+    case reconnecting
+    case permissionSuspected  // macOS says denied, or audio should be arriving and never has
+    /// The capture could not be rebuilt and is being retried. `.running` follows when it is back.
     case interrupted
 }
 

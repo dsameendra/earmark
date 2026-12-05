@@ -37,10 +37,26 @@ public struct MeetingAppSignature: Sendable, Equatable {
         return bundleIDPrefixes.contains { lower.hasPrefix($0.lowercased()) }
     }
 
+    /// Whether an audio process counts for this signature. System web content (`com.apple.WebKit.*`) is shared by every
+    /// app, so it counts only for the app it is attributed to; without attribution it counts for none.
+    func owns(processBundleID: String, pid: Int32, attribution: any AudioProcessAttributing) -> Bool {
+        guard Self.isSharedWebContent(processBundleID) else { return matches(processBundleID) }
+        guard let app = attribution.appBundleID(forProcess: pid, bundleID: processBundleID) else { return false }
+        return matches(app)
+    }
+
+    static func isSharedWebContent(_ bundleID: String) -> Bool { bundleID.lowercased().hasPrefix("com.apple.webkit") }
+
     /// Executable names match exactly or as a prefix followed by a space (helper processes are named `MSTeams Helper ...`).
     public func matchesExecutable(_ name: String) -> Bool {
         executableNames.contains { name == $0 || name.hasPrefix($0 + " ") }
     }
+}
+
+/// Attributes nothing: used when the app injects no attribution, so shared web content counts for no app.
+public struct NoProcessAttribution: AudioProcessAttributing {
+    public init() {}
+    public func appBundleID(forProcess pid: Int32, bundleID: String) -> String? { nil }
 }
 
 /// Real probe: `NSWorkspace` running applications plus Core Audio per-process `IsRunningInput/Output` and the default
@@ -50,12 +66,14 @@ public final class CoreAudioMeetingProbe: MeetingProbe {
     private let signatures: [MeetingAppSignature]
     private let browsers: [BrowserSignature]
     private let context: any MeetingContextChecking
+    private let attribution: any AudioProcessAttributing
     private let hub: AudioListenerHub
 
     public init(
         signatures: [MeetingAppSignature] = MeetingAppSignature.defaults, browsers: [BrowserSignature] = BrowserSignature.defaults,
-        context: any MeetingContextChecking = NoMeetingContext()
+        context: any MeetingContextChecking = NoMeetingContext(), attribution: any AudioProcessAttributing = NoProcessAttribution()
     ) {
+        self.attribution = attribution
         self.signatures = signatures
         self.browsers = browsers
         self.context = context
@@ -66,10 +84,12 @@ public final class CoreAudioMeetingProbe: MeetingProbe {
 
     /// The browser that has the microphone open right now (the likely carrier of a call), for choosing what to capture when
     /// the user did not pick one. Prefers a browser Earmark detects automatically.
-    public static func browserUsingMicrophone(browsers: [BrowserSignature] = BrowserSignature.defaults) -> BrowserSignature? {
+    public static func browserUsingMicrophone(
+        browsers: [BrowserSignature] = BrowserSignature.defaults, attribution: any AudioProcessAttributing = NoProcessAttribution()
+    ) -> BrowserSignature? {
         let active = browsers.filter { browser in
             let signature = MeetingAppSignature(app: .browser, bundleIDPrefixes: browser.bundleIDPrefixes, executableNames: browser.executableNames)
-            return snapshot(signature).micInput
+            return snapshot(signature, attribution: attribution).micInput
         }
         return active.first(where: \.detectsAutomatically) ?? active.first
     }
@@ -80,7 +100,7 @@ public final class CoreAudioMeetingProbe: MeetingProbe {
         var readings: [BrowserReading] = []
         for browser in browsers {
             let signature = MeetingAppSignature(app: .browser, bundleIDPrefixes: browser.bundleIDPrefixes, executableNames: browser.executableNames)
-            let activity = Self.snapshot(signature)
+            let activity = Self.snapshot(signature, attribution: attribution)
             guard activity.isAppRunning else { continue }
             var meetOpen = false
             if activity.micInput, context.canReadTitles {
@@ -106,7 +126,7 @@ public final class CoreAudioMeetingProbe: MeetingProbe {
             return readings.isEmpty ? .inactive : AppAudioActivity(isAppRunning: true)
         }
         guard let signature = signatures.first(where: { $0.app == app }) else { return .inactive }
-        return Self.snapshot(signature)
+        return Self.snapshot(signature, attribution: attribution)
     }
 
     public func changes() -> AsyncStream<Void> { hub.changes() }
@@ -122,18 +142,18 @@ public final class CoreAudioMeetingProbe: MeetingProbe {
 
     // MARK: Reading
 
-    static func snapshot(_ signature: MeetingAppSignature) -> AppAudioActivity {
+    static func snapshot(_ signature: MeetingAppSignature, attribution: any AudioProcessAttributing) -> AppAudioActivity {
         var running = NSWorkspace.shared.runningApplications.contains { app in
-            if let id = app.bundleIdentifier, signature.matches(id) { return true }
+            if let id = app.bundleIdentifier, !MeetingAppSignature.isSharedWebContent(id), signature.matches(id) { return true }
             return app.executableURL.map { signature.matchesExecutable($0.lastPathComponent) } ?? false
         }
         var input = false
         var output = false
         var sawAudioProcess = false
         for process in CoreAudioReads.processObjects() {
-            guard let bundle = CoreAudioReads.string(process, selector: kAudioProcessPropertyBundleID), signature.matches(bundle) else {
-                continue
-            }
+            guard let bundle = CoreAudioReads.string(process, selector: kAudioProcessPropertyBundleID) else { continue }
+            let pid = Int32(bitPattern: CoreAudioReads.uint32(process, selector: kAudioProcessPropertyPID) ?? 0)
+            guard signature.owns(processBundleID: bundle, pid: pid, attribution: attribution) else { continue }
             sawAudioProcess = true
             if CoreAudioReads.uint32(process, selector: kAudioProcessPropertyIsRunningInput) == 1 { input = true }
             if CoreAudioReads.uint32(process, selector: kAudioProcessPropertyIsRunningOutput) == 1 { output = true }

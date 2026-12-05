@@ -66,7 +66,7 @@ public struct LiveView: View {
             if !model.isRunning {
                 PermissionGateBanner(
                     model: model.permissionGate, feature: "Live captions", identifier: "live.permissions",
-                    relevant: model.source.requiredPermissions
+                    relevant: model.selection.requiredPermissions
                 )
                 .padding([.horizontal, .top], DSSpacing.lg)
             }
@@ -135,13 +135,20 @@ public struct LiveView: View {
         }
     }
 
+    /// The segments by raw value, so their identifiers stay `live.source.mic` and so on. A per-app selection matches none.
+    private var sourceValue: Binding<String> {
+        Binding(
+            get: { model.source?.rawValue ?? "" },
+            set: { model.source = LiveSourceChoice(rawValue: $0) })
+    }
+
     /// Short labels let the toolbar size the segmented control itself, at any window width.
     private var sourcePicker: some View {
         DSSegmentedControl(
-            selection: $model.source,
+            selection: sourceValue,
             options: [
-                .init("Mic", value: LiveSourceChoice.mic), .init("System", value: LiveSourceChoice.system),
-                .init("Both", value: LiveSourceChoice.micAndSystem),
+                .init("Mic", value: LiveSourceChoice.mic.rawValue), .init("System", value: LiveSourceChoice.system.rawValue),
+                .init("Both", value: LiveSourceChoice.micAndSystem.rawValue),
             ],
             identifier: "live.source"
         )
@@ -243,7 +250,7 @@ public struct LiveView: View {
     }
 
     @ViewBuilder private var inputCard: some View {
-        if model.source.usesMicrophone {
+        if model.selection.microphone {
             labeled("Microphone") {
                 DSMenuField(value: model.devices.first { $0.id == model.deviceUID }?.name ?? "System Default") {
                     Picker("Microphone", selection: $model.deviceUID) {

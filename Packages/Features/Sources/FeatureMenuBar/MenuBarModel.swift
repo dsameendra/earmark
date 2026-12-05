@@ -241,7 +241,11 @@ public final class MenuBarModel {
     }
 
     /// Starts live captions with `choice` (MENU-AC-03).
-    public func startLive(_ choice: LiveSourceChoice) async {
+    public func startLive(_ choice: LiveSourceChoice) async { await startLive(choice.selection) }
+
+    /// Starts live captions with the microphone, computer audio or both.
+    public func startLive(_ selection: LiveSourceSelection) async {
+        let usesComputer = selection.computerAudio != nil
         // Same defaults as the Live screen: "Save as transcript" and speaker labels for system audio.
         let save = await services.settings.value(for: SettingsKey.liveSaveAsTranscript, as: Bool.self) ?? false
         let preset = await services.liveExtras?.activePreset()
@@ -251,25 +255,21 @@ public final class MenuBarModel {
             errorMessage = message
             return
         }
-        var config = LiveSessionConfig(
-            source: choice.captureSource, languageMode: language.mode, diarize: choice != .mic,
-            translateTo: translation.isEnabled ? translation.target : nil, saveAsTranscript: save)
         let uid = await effectiveInputDeviceUID()
-        switch choice {
-        case .mic: config.source = .mic(deviceUID: uid)
-        case .micAndSystem: config.source = .micAndSystem(deviceUID: uid, lanes: true)
-        case .system: break
-        }
+        guard let source = selection.captureSource(deviceUID: uid) else { return }
+        let config = LiveSessionConfig(
+            source: source, languageMode: language.mode, diarize: usesComputer,
+            translateTo: translation.isEnabled ? translation.target : nil, saveAsTranscript: save)
         do {
             try await services.live.start(config)
             errorMessage = nil
             permissionBlocked = false
-            if choice == .micAndSystem {
+            if selection.microphone, usesComputer {
                 headphoneHint = await HeadphoneHint.take(devices: services.audioDevices, settings: services.settings)
             }
         } catch {
             errorMessage = CaptureErrorText.message(
-                for: error, microphone: choice.usesMicrophone, computerAudio: choice != .mic)
+                for: error, microphone: selection.microphone, computerAudio: usesComputer)
             if case .permissionDenied = error as? AppError { permissionBlocked = true }
         }
     }
@@ -300,8 +300,7 @@ public final class MenuBarModel {
             await stopLive()
             return
         }
-        let stored = await services.settings.value(for: SettingsKey.liveSource, as: String.self)
-        await startLive(stored.flatMap(LiveSourceChoice.init(rawValue:)) ?? .mic)
+        await startLive(await LiveSourceSelection.stored(in: services.settings) ?? .microphoneOnly)
     }
 
     public var isMeetingActive: Bool { inputs.isRecordingMeeting || inputs.isTranscribingMeeting }

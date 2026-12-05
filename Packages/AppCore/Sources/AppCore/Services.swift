@@ -135,6 +135,27 @@ public enum CaptureSource: Hashable, Codable, Sendable {
     case app(bundleID: String)
     /// Mic + system, shown as labelled lanes ("You" / "Them") or mixed.
     case micAndSystem(deviceUID: String?, lanes: Bool)
+    /// SCR-022: computer audio, with the microphone as a second lane when given. With both, the lanes are always labelled.
+    case computer(ComputerAudio, microphone: MicrophoneChoice?)
+}
+
+extension CaptureSource {
+    /// The two independent parts every case describes, so consumers switch in one place.
+    public var microphone: MicrophoneChoice? {
+        switch self {
+        case .mic(let uid), .micAndSystem(let uid, _): MicrophoneChoice(deviceUID: uid)
+        case .system, .app: nil
+        case .computer(_, let microphone): microphone
+        }
+    }
+    public var computerAudio: ComputerAudio? {
+        switch self {
+        case .mic: nil
+        case .system, .micAndSystem: .allApps
+        case .app(let id): .chosen([CapturedApp(bundleID: id, name: id)])
+        case .computer(let audio, _): audio
+        }
+    }
 }
 
 public struct LiveSessionConfig: Sendable {
@@ -194,10 +215,15 @@ public protocol LiveSessionControlling: Sendable {
     func lines() -> AsyncStream<[CaptionLine]>
     /// The transcript the running session is writing, or nil when none is running (SCR-021: the workspace opens next to it).
     func activeTranscriptID() async -> TranscriptID?
+    /// SCR-022: changes what the running session's computer lane hears. Throws if there is no such lane.
+    func changeComputerAudio(to audio: ComputerAudio) async throws
 }
 
 extension LiveSessionControlling {
     public func activeTranscriptID() async -> TranscriptID? { nil }
+    public func changeComputerAudio(to audio: ComputerAudio) async throws {
+        throw AppError.other("The audio source cannot be changed in this session.")
+    }
 }
 
 public protocol OverlayControlling: Sendable {

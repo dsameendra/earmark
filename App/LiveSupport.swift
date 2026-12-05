@@ -6,8 +6,8 @@ import LiveCaptions
 import Permissions
 import os
 
-/// Builds the capture lanes for a live session over the `AudioCapture` sources (LIVE-AC-04): Mic, System, one app, or
-/// Mic + System as two labelled lanes ("You" mic, "Them" system). Sources are single use, so each session gets new ones.
+/// Builds the capture lanes for a live session over the `AudioCapture` sources (LIVE-AC-04): the mic, computer audio
+/// (all of it or chosen apps), or both as two labelled lanes ("You" mic, "Them" computer). Sources are single use, so each session gets new ones.
 /// Also fans the level of every running lane into one meter stream for the Live screen.
 final class LiveAudioProvider: LiveAudioProviding, Sendable {
     private let permissions: any PermissionsServicing
@@ -38,7 +38,7 @@ final class LiveAudioProvider: LiveAudioProviding, Sendable {
         let voiceProcessing = await settings.value(for: SettingsKey.voiceProcessing, as: Bool.self) ?? false
         // Two lanes count from one host time, so a lane that starts later keeps its place.
         var origin = sharedOrigin.withLock { $0 }
-        if origin == nil, case .micAndSystem = source { origin = mach_absolute_time() }
+        if origin == nil, source.microphone != nil, source.computerAudio != nil { origin = mach_absolute_time() }
         let configuration = CaptureConfiguration(originHostTime: origin)
         func mic(_ uid: String?) -> MicrophoneSource {
             MicrophoneSource(
@@ -63,6 +63,13 @@ final class LiveAudioProvider: LiveAudioProviding, Sendable {
                 LiveAudioLane(label: labelled ? "You" : nil, source: mic(uid), diarize: false),
                 LiveAudioLane(label: labelled ? "Them" : nil, source: computer(.system)),
             ]
+        case .computer(let audio, let microphone):
+            let others = LiveAudioLane(label: microphone == nil ? nil : "Them", source: computer(try SystemAudioTarget(audio)))
+            if let microphone {
+                lanes = [LiveAudioLane(label: "You", source: mic(microphone.deviceUID), diarize: false), others]
+            } else {
+                lanes = [others]
+            }
         }
         laneLevels.withLock { $0 = [:] }
         for (index, lane) in lanes.enumerated() {

@@ -361,6 +361,11 @@ struct RecorderTests {
         var mic: AsyncStream<AudioChunk>.Continuation!
         let micStream = AsyncStream<AudioChunk> { mic = $0 }
         try await rec.start(config: RecordingConfig(directory: dir, includeVideo: true), mic: micStream, remote: stream([]))
+        // Video starts beside the audio: fill the disk only once it is being recorded.
+        for _ in 0..<500 {
+            if (try? RecordingManifest.read(from: dir))?.includesVideo == true { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
         disk.set(100)
         mic.yield(tone(seconds: 1, start: 0))
         for _ in 0..<500 {
@@ -551,7 +556,7 @@ struct VideoWindowTests {
     @Test("a browser call records only the chosen browser")
     func chosenBrowser() {
         let windows = [window("com.google.Chrome", "News", 1600), window("com.apple.Safari", "Call", 900)]
-        #expect(choose(windows, .browser, "com.apple.WebKit") == 1)
+        #expect(choose(windows, .browser, "com.apple.Safari") == 1)
         #expect(choose(windows, .browser, "com.google.Chrome") == 0)
         #expect(choose(windows, .browser, "org.mozilla.firefox") == nil)
         #expect(choose(windows, .browser, nil) == 0)

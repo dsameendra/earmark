@@ -417,6 +417,23 @@ To check on hardware for the timeline items: after output switches the tracks st
 
 Waiting for the owner at the Mac: the UI test run (UI automation prompt), real-meeting checks, and the spikes that record audio or prompt for permission.
 
+### Stage 2, parts that do not depend on gate G0
+
+On `feature/1.2.4-audio`, 2026-12-05. **Gate G0 has not run**, so Stage 2 is not entered: these parts hold whatever it says, except that a "stop" fork removes the per-app contract cases again (SCR-022). No tap was created, nothing was recorded and the app was not launched.
+
+| Task | State |
+|---|---|
+| 2.1 Spikes | E14 only, as a [listing of idle processes](../../research/1.2.4/e14-process-attribution.md) on macOS 27.2. Which processes carry audio, macOS 26.x, Teams and FaceTime still need the owner. E1-E4, E7, E9-E12 not run |
+| 2.2 Contracts and resolver | SCR-022 types in `AppCore` (behaviour only as its file says). Resolver and app directory in `AudioCapture`, used by the tap, the quiet check, the ScreenCaptureKit filter and meeting detection of shared web content; Safari's target is `com.apple.Safari`. The directory polls once a second instead of listening; nothing shows it yet. **Not done:** ADR-010, the audio and meetings feature specs |
+| 2.3 Engine | Not started (no reconciler, health monitor or retargeting). A tap still takes the processes present when it starts, so of several chosen apps one opened later is not heard |
+| Source model | Microphone plus computer audio (Off, All apps, Chosen apps, All apps except) stored as in section 7; the three old choices behave as before. Chosen apps reach a tap; excluding apps is refused until E2 and the reconciler. No interface offers a per-app choice, so the Live control shows no segment for a stored one |
+| 2.4 Fan-out | `SharedAudioSource` built and tested with a hand-driven source, **not wired**: the App still captures a meeting twice, and the meeting transcript still hears the global tap (N7 waits for the resolver to be proven) |
+| 2.5 Interface, 2.6 Verify | Not started |
+
+Register items: B-02, B-03 and B-21 have code and unit tests; B-02 and B-03 are not proven on audio. B-01, B-16, B-22, B-23, B-24, B-25, B-26 and B-28 are open.
+
+Package tests for AppCore, AudioCapture, LiveCaptions, Meetings, Persistence and Features pass locally and the app builds (Xcode 27; `SeekLatencyTests` and `EditorRenderTests` skipped). Not compiled with Xcode 26; no UI test run.
+
 ## Appendix: bug register
 
 Status: **code** from the audits; **code\*** also re-read while planning; **reported** or **inferred** need the named spike; **owner** reported by the owner. Paths are shortened; full lines are in the audits. "Ref" points to audit capture bug (A), meetings audit section (M), research finding (N, V) or planning (P).

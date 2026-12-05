@@ -426,7 +426,7 @@ public actor MeetingFinalizer {
             languages: languages.isEmpty ? Self.languages(of: config.languageMode) : languages, speakers: assembly.speakers,
             mediaAssetID: assetID, meetingID: meeting.id,
             revisionOf: input.live?.transcriptID.flatMap { $0 == finalID ? nil : $0 }, createdAt: meeting.startedAt, modifiedAt: Date())
-        // Title, pins, folder and tags set on the live draft (or on an earlier pass) stay with the meeting.
+        // Title, pins, folder, tags and deletion set on the live draft (or on an earlier pass) stay with the meeting.
         var organised = try await deps.transcripts.transcript(finalID)
         if organised == nil, let draft = input.live?.transcriptID { organised = try await deps.transcripts.transcript(draft) }
         if let organised {
@@ -434,6 +434,8 @@ public actor MeetingFinalizer {
             transcript.folderID = organised.folderID
             transcript.pinOrder = organised.pinOrder
             transcript.tags = organised.tags
+            // Moved to Recently Deleted while it was being written: it stays there.
+            transcript.deletedAt = organised.deletedAt
         }
         try await deps.transcripts.save(transcript)
         try await deps.transcripts.replaceSegments(assembly.segments, for: finalID)

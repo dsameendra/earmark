@@ -199,6 +199,19 @@ struct FinalizerTests {
         #expect(moves.first?.0 == liveID && moves.first?.1 == result.transcriptID)
     }
 
+    @Test("a meeting deleted while it was live stays deleted after finalization")
+    func deletedDraftStaysDeleted() async throws {
+        let rig = Rig()
+        let liveID = TranscriptID()
+        let deleted = Date(timeIntervalSince1970: 1_700_000_500)
+        try await rig.transcripts.save(Transcript(id: liveID, title: "Standup", source: .meeting, deletedAt: deleted))
+        var input = rig.input
+        input.live = LiveContext(transcriptID: liveID)
+        let result = try await rig.finalizer().finalize(input)
+        let header = try #require(await rig.transcripts.transcript(result.transcriptID))
+        #expect(header.deletedAt == deleted)
+    }
+
     @Test("one failing track still produces a transcript from the other")
     func oneTrackFails() async throws {
         let rig = Rig()

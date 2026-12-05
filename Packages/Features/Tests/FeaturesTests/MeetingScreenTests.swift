@@ -1,0 +1,92 @@
+import AppCore
+@testable import FeatureMeetings
+import FeatureSupport
+import Foundation
+import Testing
+import os
+
+/// Records what the screen asked of the capture.
+private final class ScreenCapture: MeetingCapturing {
+    private let bus = Broadcaster<MeetingCaptureState>()
+    let titles = OSAllocatedUnfairLock<[String?]>(initialState: [])
+    let draft = TranscriptID()
+    func start(app: MeetingApp, mode: MeetingCaptureMode) async throws {
+        bus.send(.capturing(app, mode: mode, since: Date()))
+    }
+    func stop() async -> TranscriptID? {
+        bus.send(.idle)
+        return draft
+    }
+    let subscribed = OSAllocatedUnfairLock(initialState: false)
+    func state() -> AsyncStream<MeetingCaptureState> {
+        let stream = bus.stream(initial: .idle)
+        subscribed.withLock { $0 = true }
+        return stream
+    }
+    func lines() -> AsyncStream<[CaptionLine]> { AsyncStream { _ in } }
+    func ownsLiveSession() async -> Bool { true }
+    func setTitle(_ title: String?) async { titles.withLock { $0.append(title) } }
+}
+
+@MainActor @Suite("Meeting screen", .timeLimit(.minutes(1)))
+struct MeetingScreenTests {
+    private func model(_ capture: ScreenCapture, settings: InMemorySettingsStore = InMemorySettingsStore()) -> MeetingsModel {
+        var services = AppServices.preview()
+        services.meetingCapture = capture
+        services.settings = settings
+        return MeetingsModel(services: services)
+    }
+
+    private func settle(_ condition: @MainActor () -> Bool) async {
+        for _ in 0..<200 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    @Test("the source choices are saved per app, and video is the policy Settings shows")
+    func sources() async {
+        let settings = InMemorySettingsStore()
+        let model = model(ScreenCapture(), settings: settings)
+        await model.load()
+        #expect(model.sourceChoice(for: .zoom).computerAudio == .meetingApp)
+        model.chooseComputerAudio(.allApps, for: .zoom)
+        model.chooseVideo(true, for: .browser)
+        await model.loadSources()
+        let stored = await settings.value(for: SettingsKey.meetingSources("zoom"), as: MeetingSourceChoice.self)
+        #expect(stored?.computerAudio == .allApps)
+        let policy = await settings.value(for: SettingsKey.meetingPolicy("browser"), as: MeetingPolicy.self)
+        #expect(policy?.recordVideo == true)
+        #expect(model.sourceChoice(for: .teams).computerAudio == .meetingApp)
+    }
+
+    @Test("a planned name goes to the capture, the screen opens, and Back keeps the meeting running")
+    func nameAndScreen() async {
+        let capture = ScreenCapture()
+        let model = model(capture)
+        model.start()
+        defer { model.stopFollowing() }
+        await settle { capture.subscribed.withLock { $0 } }
+        model.planTitle("  Release planning ", for: .zoom)
+        await model.startCapture(.zoom, mode: .transcribeOnly)
+        await settle { model.showsMeetingScreen }
+        #expect(capture.titles.withLock { $0 } == ["Release planning"])
+        #expect(model.meetingTitle == "Release planning")
+        #expect(model.showsMeetingScreen)
+        model.leaveMeetingScreen()
+        #expect(!model.showsMeetingScreen && model.isCapturing)
+        model.showMeetingScreen()
+        #expect(model.showsMeetingScreen)
+        model.rename("Roadmap")
+        await model.stopCapture()
+        #expect(capture.titles.withLock { $0 }.last == "Roadmap")
+        #expect(!model.showsMeetingScreen && model.meetingTitle.isEmpty)
+    }
+
+    @Test("the words never claim more than the capture does")
+    func words() {
+        let note = MeetingSourceText.computerAudioNote(.meetingApp, app: .zoom, targetBundleID: nil)
+        #expect(note == "The recording captures Zoom. The live transcript hears all computer audio.")
+        #expect(MeetingSourceText.meetingAppName(.meet, targetBundleID: "com.apple.Safari") == "Safari")
+        #expect(MeetingSourceText.meetingAppName(.meet, targetBundleID: nil) == "Meeting browser")
+        #expect(MeetingSourceText.captureState(recording: true, video: true) == "Recording audio and video")
+        #expect(MeetingSourceText.captureState(recording: false, video: false) == "Transcribing only")
+    }
+}

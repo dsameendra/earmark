@@ -36,6 +36,11 @@ public struct ShellView: View {
                     detail
                 }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if model.openedTranscript != nil && model.meetings.isCapturing {
+                        MeetingReturnBar(model: model.meetings) { model.returnToMeeting() }
+                            .padding(EdgeInsets(top: 0, leading: DSSpacing.md, bottom: DSSpacing.md, trailing: DSSpacing.md))
+                            .dsTransition(.settle)
+                    }
                     if model.showsMiniPlayer {
                         MiniPlayerView(center: model.playback) { model.openTranscript($0) }
                             // The screen above already ends with its own bottom inset, so no extra top padding: the gap to

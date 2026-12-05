@@ -40,7 +40,7 @@ let package = Package(
         .target(name: "FeatureHome", dependencies: base, swiftSettings: strict),
         .target(name: "FeatureQueue", dependencies: base, swiftSettings: strict),
         .target(name: "FeatureLibrary", dependencies: base, swiftSettings: strict),
-        .target(name: "FeatureMeetings", dependencies: base, swiftSettings: strict),
+        .target(name: "FeatureMeetings", dependencies: base + ["FeatureWorkspace"], swiftSettings: strict),
         .target(name: "FeatureLive", dependencies: base + [.product(name: "LiveCaptions", package: "LiveCaptions")], swiftSettings: strict),
         .target(name: "FeatureMenuBar", dependencies: base + ["FeatureLive"], swiftSettings: strict),
         .target(

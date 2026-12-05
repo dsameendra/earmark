@@ -73,6 +73,17 @@ public enum MeetingCaptureState: Sendable, Equatable {
     }
 }
 
+/// What a meeting capture listens to, remembered per app. Video is not here: it is the app policy's `recordVideo`, so
+/// Settings and the Meetings screen always show the same value.
+public struct MeetingSourceChoice: Codable, Sendable, Equatable {
+    /// Only the choices proven to work today. Several apps wait for per-app audio (plan Stage 2).
+    public enum ComputerAudio: String, Codable, Sendable, CaseIterable {
+        case meetingApp, allApps
+    }
+    public var computerAudio: ComputerAudio
+    public init(computerAudio: ComputerAudio = .meetingApp) { self.computerAudio = computerAudio }
+}
+
 /// Starts and stops a meeting capture: dual-track audio (mic = "You", remote diarized), live transcript, optional
 /// recording, and the finalization pass on stop. Implemented by the Meetings runtime (T23).
 public protocol MeetingCapturing: Sendable {
@@ -94,6 +105,12 @@ public protocol MeetingCapturing: Sendable {
     func activeMeetingID() async -> MeetingID?
     /// Gives a recording that has no live transcript one, stopping the captions that held the live session.
     func attachLiveTranscript() async -> Bool
+    /// Names the running meeting, or the one about to start (SCR-023). `nil` leaves the naming to Earmark.
+    func setTitle(_ title: String?) async
+    /// Window video is being recorded right now.
+    func recordsVideo() async -> Bool
+    /// A bookmark at the current time of the running capture.
+    func bookmarkMoment() async
 }
 
 extension MeetingCapturing {
@@ -101,6 +118,9 @@ extension MeetingCapturing {
     public func ownsLiveSession() async -> Bool { false }
     public func activeMeetingID() async -> MeetingID? { nil }
     public func attachLiveTranscript() async -> Bool { false }
+    public func setTitle(_ title: String?) async {}
+    public func recordsVideo() async -> Bool { false }
+    public func bookmarkMoment() async {}
 
     public func start(app: MeetingApp, mode: MeetingCaptureMode, targetBundleID: String?) async throws {
         try await start(app: app, mode: mode)

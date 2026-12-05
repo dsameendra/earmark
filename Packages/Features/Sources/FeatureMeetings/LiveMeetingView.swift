@@ -1,0 +1,457 @@
+import AppCore
+import DesignSystem
+import FeatureSupport
+import FeatureWorkspace
+import SwiftUI
+
+// MARK: - Shared meeting pieces
+
+/// "Recording audio", "Recording audio and video" or "Transcribing only", never by colour alone.
+struct MeetingStateLabel: View {
+    let mode: MeetingCaptureMode
+    let video: Bool
+
+    var body: some View {
+        let words = MeetingSourceText.captureState(recording: mode.recordsAudio, video: video)
+        HStack(spacing: DSSpacing.xs) {
+            if mode.recordsAudio {
+                RecordingIndicator(label: LocalizedStringKey(words))
+            } else {
+                Text(words).font(DSTypography.badge)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(words)
+        .accessibilityIdentifier("meetings.current.state")
+    }
+}
+
+struct MeetingTimer: View {
+    let since: Date
+
+    var body: some View {
+        TimelineView(.periodic(from: since, by: 1)) { context in
+            Text(Duration.seconds(max(0, context.date.timeIntervalSince(since))), format: .time(pattern: .hourMinuteSecond))
+                .font(DSTypography.timestamp).foregroundStyle(DSColor.secondaryText)
+        }
+        .accessibilityIdentifier("meetings.current.elapsed")
+    }
+}
+
+/// The ending countdown, the headphone hint and everything wrong with the running capture.
+struct MeetingWarnings: View {
+    let model: MeetingsModel
+
+    var body: some View {
+        if let ending = model.ending { endingNotice(ending) }
+        if let hint = model.headphoneHint {
+            Text(hint).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("meetings.current.headphoneHint")
+        }
+        ForEach(model.captureNotices, id: \.self) { CaptureNoticeRow(notice: $0) }
+        if model.captionsRunning && !model.showsLiveTranscript { CaptionTakeoverButton(model: model) }
+    }
+
+    private func endingNotice(_ ending: MeetingsModel.EndingCountdown) -> some View {
+        HStack(spacing: DSSpacing.md) {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let left = max(0, Int(ending.deadline.timeIntervalSince(context.date).rounded()))
+                Text("Meeting ended, stopping in \(left) s").font(DSTypography.body).monospacedDigit()
+            }
+            Spacer(minLength: DSSpacing.sm)
+            Button("Keep recording") { model.keepRecordingAfterEnd() }
+                .accessibilityIdentifier("meetings.current.keepRecording")
+        }
+        .padding(DSSpacing.md)
+        .background(DSColor.accentTint, in: RoundedRectangle(cornerRadius: DSRadius.medium))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("meetings.current.ending")
+    }
+}
+
+/// The user's own captions hold the live session, so this meeting has no live transcript until they say so.
+struct CaptionTakeoverButton: View {
+    let model: MeetingsModel
+
+    var body: some View {
+        Button("Stop captions and transcribe this meeting") { Task { await model.stopCaptionsAndTranscribe() } }
+            .accessibilityIdentifier("meetings.current.takeOverCaptions")
+    }
+}
+
+/// The floating caption overlay. Hiding it never stops transcription or recording.
+struct OverlayToggle: View {
+    let model: MeetingsModel
+    let identifier: String
+
+    var body: some View {
+        Toggle(
+            "Floating overlay",
+            isOn: Binding(get: { model.overlayEnabled ?? false }, set: { value in Task { await model.setOverlay(value) } })
+        )
+        .toggleStyle(.switch).controlSize(.small)
+        .disabled(model.overlayEnabled == nil)
+        .help(model.overlayEnabled == nil ? "The floating overlay is not available here" : "Captions over other windows")
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+// MARK: - Running meeting screen
+
+/// The running meeting: name, timer and Stop on top, notes in the middle, the transcript beside them.
+struct LiveMeetingView: View {
+    let model: MeetingsModel
+    let onOpenTranscript: (TranscriptID) -> Void
+    /// Held here so Stop and Transcript view can save what is being typed first.
+    @State private var notes: WorkspaceModel?
+    @State private var width: CGFloat = 1000
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DSSpacing.md) {
+            if let current = model.currentMeeting {
+                LiveMeetingHeader(
+                    model: model, current: current,
+                    openTranscript: { Task { await openTranscript() } }, stop: { Task { await stop() } })
+                MeetingMessages(model: model)
+                LiveMeetingSources(model: model, current: current)
+                MeetingWarnings(model: model)
+                HStack(alignment: .top, spacing: DSSpacing.md) {
+                    MeetingNotesColumn(model: model, notes: $notes)
+                        .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
+                    if model.showsTranscriptPanel {
+                        MeetingTranscriptInspector(model: model, openTranscript: { Task { await openTranscript() } })
+                            .frame(width: inspectorWidth)
+                            .frame(maxHeight: .infinity)
+                    }
+                }
+                .frame(minHeight: 240, maxHeight: .infinity)
+            }
+        }
+        .padding(DSSpacing.lg)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Current meeting")
+        .accessibilityIdentifier("meetings.current")
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+
+    /// Notes stay central: the inspector gives way first in a narrow window.
+    private var inspectorWidth: CGFloat { width < 900 ? 240 : 300 }
+
+    private func openTranscript() async {
+        await notes?.notes.flush()
+        if let id = model.liveDraftID { onOpenTranscript(id) }
+    }
+
+    private func stop() async {
+        await notes?.notes.flush()
+        await model.stopCapture()
+    }
+}
+
+struct LiveMeetingHeader: View {
+    let model: MeetingsModel
+    let current: CurrentMeeting
+    let openTranscript: () -> Void
+    let stop: () -> Void
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: DSSpacing.md) {
+                back
+                MeetingTitleField(model: model, app: current.app).frame(minWidth: 160, maxWidth: 360)
+                Spacer(minLength: DSSpacing.sm)
+                state
+                actions
+            }
+            VStack(alignment: .leading, spacing: DSSpacing.sm) {
+                HStack(spacing: DSSpacing.md) {
+                    back
+                    MeetingTitleField(model: model, app: current.app)
+                }
+                HStack(spacing: DSSpacing.md) {
+                    state
+                    Spacer(minLength: DSSpacing.sm)
+                    actions
+                }
+            }
+        }
+    }
+
+    private var back: some View {
+        Button { model.leaveMeetingScreen() } label: {
+            Image(systemName: "chevron.backward").frame(width: 22, height: 22)  // stock-chrome: back chevron
+        }
+        .buttonStyle(.dsHoverIcon)
+        .help("Back to Meetings. The meeting keeps running.")
+        .accessibilityLabel("Back to Meetings")
+        .accessibilityIdentifier("meetings.current.home")
+    }
+
+    @ViewBuilder private var state: some View {
+        switch current.phase {
+        case .capturing(let mode, let since):
+            HStack(spacing: DSSpacing.sm) {
+                MeetingStateLabel(mode: mode, video: model.isRecordingVideo)
+                MeetingTimer(since: since)
+            }
+        case .stopping:
+            HStack(spacing: DSSpacing.sm) {
+                ProgressView().controlSize(.small)
+                Text("Finishing…").font(DSTypography.caption)
+            }
+        case .detected, .starting, .failed:
+            EmptyView()
+        }
+    }
+
+    private var actions: some View {
+        HStack(spacing: DSSpacing.sm) {
+            if case .capturing = current.phase {
+                Button("Bookmark", systemImage: "bookmark") { Task { await model.bookmark() } }  // stock-chrome: bookmark glyph
+                    .labelStyle(.iconOnly)
+                    .help("Bookmark this moment")
+                    .accessibilityIdentifier("meetings.current.bookmark")
+                if model.liveDraftID != nil {
+                    Button("Transcript view", symbol: MeetingsSymbol.openTranscript, action: openTranscript)
+                        .help("The full transcript, with chat and slides, while the meeting runs")
+                        .accessibilityIdentifier("meetings.current.workspace")
+                }
+                Button("Stop", systemImage: MeetingsSymbol.stop, action: stop)
+                    .dsProminentButton().tint(DSColor.recording)
+                    .accessibilityIdentifier("meetings.current.stop")
+            }
+        }
+        .fixedSize()
+    }
+}
+
+/// The meeting's name. Saved on Return and when the field loses focus; Escape puts the old name back.
+struct MeetingTitleField: View {
+    let model: MeetingsModel
+    let app: MeetingApp
+    @State private var text = ""
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        TextField(app.occurrenceName, text: $text)
+            .textFieldStyle(.roundedBorder)
+            .font(DSTypography.headline)
+            .focused($isFocused)
+            .disabled(!model.isCapturing)
+            .onSubmit { model.rename(text) }
+            .onExitCommand {
+                text = model.meetingTitle
+                isFocused = false
+            }
+            .onChange(of: isFocused) { if !isFocused { model.rename(text) } }
+            .onChange(of: model.meetingTitle) { if !isFocused { text = model.meetingTitle } }
+            .onAppear { text = model.meetingTitle }
+            .onDisappear { model.rename(text) }
+            .accessibilityLabel("Meeting name")
+            .accessibilityIdentifier("meetings.current.title")
+    }
+}
+
+/// What is being heard and recorded, and the two caption switches. Sources are chosen before the start.
+struct LiveMeetingSources: View {
+    let model: MeetingsModel
+    let current: CurrentMeeting
+
+    private var records: Bool {
+        if case .capturing(let mode, _) = current.phase { return mode.recordsAudio }
+        return false
+    }
+
+    private var audio: MeetingSourceChoice.ComputerAudio { model.sourceChoice(for: current.app).computerAudio }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DSSpacing.sm) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: DSSpacing.xl) {
+                    sources
+                    Spacer(minLength: DSSpacing.sm)
+                    captions
+                }
+                VStack(alignment: .leading, spacing: DSSpacing.sm) {
+                    sources
+                    captions
+                }
+            }
+            Text(note).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(DSSpacing.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .dsSolidSurface(.sheet, radius: DSRadius.large)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("meetings.current.sources")
+    }
+
+    private var sources: some View {
+        HStack(alignment: .top, spacing: DSSpacing.xl) {
+            fact("Microphone", model.microphoneName, id: "microphone")
+            fact("Computer audio", computerAudio, id: "computer")
+            fact("Video", model.isRecordingVideo ? "Meeting window" : "Off", id: "video")
+        }
+    }
+
+    private var computerAudio: String {
+        // A transcribe-only meeting has the live transcript alone, which hears everything.
+        guard records else { return "All apps" }
+        return MeetingSourceText.computerAudioName(audio, app: current.app, targetBundleID: model.captureTargetBundleID)
+    }
+
+    private var note: String {
+        let heard =
+            records
+            ? MeetingSourceText.computerAudioNote(audio, app: current.app, targetBundleID: model.captureTargetBundleID)
+            : "Everything the Mac plays is transcribed. Nothing is recorded."
+        return heard + " Sources are chosen before the meeting starts."
+    }
+
+    private var captions: some View {
+        VStack(alignment: .leading, spacing: DSSpacing.xs) {
+            Toggle(
+                "Show transcript",
+                isOn: Binding(get: { model.showsTranscriptPanel }, set: { model.setShowsTranscriptPanel($0) })
+            )
+            .toggleStyle(.switch).controlSize(.small)
+            .accessibilityIdentifier("meetings.current.showTranscript")
+            OverlayToggle(model: model, identifier: "meetings.current.overlay")
+        }
+    }
+
+    private func fact(_ title: String, _ value: String, id: String) -> some View {
+        VStack(alignment: .leading, spacing: DSSpacing.xxs) {
+            Text(title).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+            Text(value).font(DSTypography.body.weight(.medium)).lineLimit(1)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("meetings.current.source.\(id)")
+    }
+}
+
+/// The notes of the running meeting's transcript, the same page the transcript view shows.
+struct MeetingNotesColumn: View {
+    let model: MeetingsModel
+    @Binding var notes: WorkspaceModel?
+
+    var body: some View {
+        Group {
+            if let notes, notes.transcriptID == model.liveDraftID {
+                WorkspaceNotesPage(workspace: notes)
+            } else if model.liveDraftID == nil {
+                EmptyState(
+                    systemImage: "note.text", title: "No notes for this meeting yet",
+                    message: "Notes belong to the live transcript, and this meeting has none.")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityIdentifier("meetings.current.noNotes")
+            } else {
+                Color.clear
+            }
+        }
+        .dsSolidSurface(.sheet, radius: DSRadius.panel)
+        .task(id: model.liveDraftID) { await open(model.liveDraftID) }
+        .onDisappear {
+            let page = notes
+            Task { await page?.stop() }
+        }
+    }
+
+    private func open(_ id: TranscriptID?) async {
+        await notes?.stop()
+        notes = nil
+        guard let id else { return }
+        let page = WorkspaceModel(transcriptID: id, services: model.services)
+        // The live page's clock: time since the draft began (Insert time).
+        let began = (try? await model.services.transcripts.transcript(id))?.createdAt
+        page.currentTime = { began.map { max(0, Date().timeIntervalSince($0)) } }
+        page.hasClock = { began != nil }
+        guard !Task.isCancelled else { return }
+        notes = page
+        await page.start()
+    }
+}
+
+/// What has been said so far. Chat and slides are in the transcript view for now.
+struct MeetingTranscriptInspector: View {
+    let model: MeetingsModel
+    let openTranscript: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DSSpacing.sm) {
+            Text("Transcript").font(DSTypography.headline).accessibilityAddTraits(.isHeader)
+            if model.showsLiveTranscript {
+                LiveTranscriptView(lines: model.lines)
+            } else {
+                Text("This meeting has no live transcript.").font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                Spacer(minLength: 0)
+            }
+            if model.liveDraftID != nil {
+                Divider()
+                Button("Chat and slides in the transcript view", action: openTranscript)
+                    .buttonStyle(DSLinkButtonStyle())
+                    .accessibilityIdentifier("meetings.current.chatAndSlides")
+            }
+        }
+        .padding(DSSpacing.md)
+        .dsSolidSurface(.sheet, radius: DSRadius.panel)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("meetings.current.inspector")
+    }
+}
+
+// MARK: - Back to the meeting
+
+/// Shown under the transcript view while a meeting runs: what is happening, the way back, and Stop.
+public struct MeetingReturnBar: View {
+    private let model: MeetingsModel
+    private let onReturn: () -> Void
+
+    public init(model: MeetingsModel, onReturn: @escaping () -> Void) {
+        self.model = model
+        self.onReturn = onReturn
+    }
+
+    public var body: some View {
+        if case .capturing(_, let mode, let since) = model.captureState {
+            VStack(alignment: .leading, spacing: DSSpacing.sm) {
+                MeetingWarnings(model: model)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: DSSpacing.md) {
+                        state(mode, since)
+                        Spacer(minLength: DSSpacing.sm)
+                        controls
+                    }
+                    VStack(alignment: .leading, spacing: DSSpacing.sm) {
+                        state(mode, since)
+                        controls
+                    }
+                }
+            }
+            .padding(DSSpacing.md)
+            .dsSolidSurface(.sheet, radius: DSRadius.large)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("meetings.return")
+        }
+    }
+
+    private func state(_ mode: MeetingCaptureMode, _ since: Date) -> some View {
+        HStack(spacing: DSSpacing.sm) {
+            MeetingStateLabel(mode: mode, video: model.isRecordingVideo)
+            MeetingTimer(since: since)
+        }
+    }
+
+    private var controls: some View {
+        HStack(spacing: DSSpacing.md) {
+            OverlayToggle(model: model, identifier: "meetings.return.overlay")
+            Button("Back to meeting", action: onReturn).accessibilityIdentifier("meetings.return.back")
+            Button("Stop", systemImage: MeetingsSymbol.stop) { Task { await model.stopCapture() } }
+                .dsProminentButton().tint(DSColor.recording)
+                .accessibilityIdentifier("meetings.return.stop")
+        }
+    }
+}

@@ -1,0 +1,137 @@
+import AppCore
+import DesignSystem
+import FeatureSupport
+import SwiftUI
+
+/// Microphone, Computer audio and Video for the next capture of one app.
+struct MeetingSourceControls: View {
+    let model: MeetingsModel
+    let app: MeetingApp
+    let targetBundleID: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DSSpacing.sm) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: DSSpacing.sm)], alignment: .leading, spacing: DSSpacing.sm) {
+                SourceField(title: "Microphone") { microphone }
+                SourceField(title: "Computer audio") { ComputerAudioControl(model: model, app: app, targetBundleID: targetBundleID) }
+                SourceField(title: "Video") { video }
+            }
+            note(MeetingSourceText.computerAudioNote(model.sourceChoice(for: app).computerAudio, app: app, targetBundleID: targetBundleID))
+            if model.policy(for: app).recordVideo { note(MeetingSourceText.videoOnNote) }
+        }
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var microphone: some View {
+        DSMenuField(value: model.microphoneName) {
+            Picker("Microphone", selection: Binding(get: { model.microphoneUID }, set: { model.chooseMicrophone($0) })) {
+                Text("System Default").tag("")
+                ForEach(model.microphones) { Text($0.name).tag($0.id) }
+            }
+            .pickerStyle(.inline).labelsHidden()
+        }
+        .accessibilityLabel("Microphone")
+        .accessibilityValue(model.microphoneName)
+        .accessibilityIdentifier("meetings.sources.microphone")
+    }
+
+    private var video: some View {
+        let on = model.policy(for: app).recordVideo
+        return DSMenuField(value: on ? "Meeting window" : "Off") {
+            Picker("Video", selection: Binding(get: { model.policy(for: app).recordVideo }, set: { model.chooseVideo($0, for: app) })) {
+                Text("Off").tag(false)
+                Text("Meeting window").tag(true)
+            }
+            .pickerStyle(.inline).labelsHidden()
+        }
+        .accessibilityLabel("Video")
+        .accessibilityValue(on ? "Meeting window" : "Off")
+        .accessibilityIdentifier("meetings.sources.video")
+    }
+}
+
+/// A small caption above a control.
+struct SourceField<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DSSpacing.xxs) {
+            Text(title).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText).accessibilityHidden(true)
+            content
+        }
+    }
+}
+
+/// The source picker in a popover: the meeting app (default) or all apps.
+struct ComputerAudioControl: View {
+    let model: MeetingsModel
+    let app: MeetingApp
+    let targetBundleID: String?
+    @State private var isPresented = false
+
+    private var selected: MeetingSourceChoice.ComputerAudio { model.sourceChoice(for: app).computerAudio }
+
+    var body: some View {
+        let name = MeetingSourceText.computerAudioName(selected, app: app, targetBundleID: targetBundleID)
+        Button {
+            isPresented.toggle()
+        } label: {
+            HStack(spacing: DSSpacing.sm) {
+                Text(name).font(DSTypography.body).foregroundStyle(DSColor.primaryText).lineLimit(1)
+                Spacer(minLength: DSSpacing.xs)
+                Image(systemName: "chevron.up.chevron.down")  // stock-chrome: disclosure indicator
+                    .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+            }
+            .padding(.horizontal, DSSpacing.md)
+            .frame(maxWidth: .infinity, minHeight: DSLayout.prominentControlHeight, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: DSRadius.medium).fill(DSColor.contentBackground))
+            .overlay(RoundedRectangle(cornerRadius: DSRadius.medium).strokeBorder(DSColor.hairline))
+            .contentShape(RoundedRectangle(cornerRadius: DSRadius.medium))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Computer audio")
+        .accessibilityValue(name)
+        .accessibilityIdentifier("meetings.sources.computer")
+        .popover(isPresented: $isPresented, arrowEdge: .bottom) { choices }
+    }
+
+    private var choices: some View {
+        VStack(alignment: .leading, spacing: DSSpacing.sm) {
+            Text("Computer audio").font(DSTypography.headline).accessibilityAddTraits(.isHeader)
+            choice(.meetingApp, MeetingSourceText.meetingAppName(app, targetBundleID: targetBundleID))
+            choice(.allApps, "All apps")
+            Divider()
+            Text(MeetingSourceText.computerAudioNote(selected, app: app, targetBundleID: targetBundleID))
+                .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(DSSpacing.md)
+        .frame(width: 280, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("meetings.sources.computer.picker")
+    }
+
+    private func choice(_ value: MeetingSourceChoice.ComputerAudio, _ title: String) -> some View {
+        Button {
+            model.chooseComputerAudio(value, for: app)
+            isPresented = false
+        } label: {
+            HStack(spacing: DSSpacing.sm) {
+                Image(systemName: selected == value ? "largecircle.fill.circle" : "circle")  // stock-chrome: radio indicator
+                    .foregroundStyle(selected == value ? DSColor.accent : DSColor.secondaryText)
+                Text(title).font(DSTypography.body)
+                Spacer(minLength: 0)
+            }
+            .frame(minHeight: DSLayout.minControlHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.dsHover(shape: .rounded(DSRadius.small)))
+        .accessibilityAddTraits(selected == value ? .isSelected : [])
+        .accessibilityIdentifier("meetings.sources.computer.\(value.rawValue)")
+    }
+}

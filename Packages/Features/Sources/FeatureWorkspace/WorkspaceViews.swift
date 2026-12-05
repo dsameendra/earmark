@@ -4,6 +4,13 @@ import FeatureSupport
 import SwiftUI
 
 /// The Video / Slides switch. Shown only once a slide deck is attached.
+/// The notes page on its own, for the running meeting screen (the transcript page has it as a tab).
+public struct WorkspaceNotesPage: View {
+    private let workspace: WorkspaceModel
+    public init(workspace: WorkspaceModel) { self.workspace = workspace }
+    public var body: some View { NotesView(workspace: workspace) }
+}
+
 public struct WorkspaceStageSwitch: View {
     private let workspace: WorkspaceModel
     private let mediaTitle: String

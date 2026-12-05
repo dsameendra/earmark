@@ -179,6 +179,12 @@ public final class ShellModel {
         }
     }
 
+    /// From the transcript view back to the running meeting's own screen.
+    public func returnToMeeting() {
+        meetings.showMeetingScreen()
+        select(.meetings)
+    }
+
     /// Closes the editor and returns to the selected section.
     public func closeTranscript() { openedTranscript = nil }
 

@@ -84,9 +84,13 @@ public protocol MeetingCapturing: Sendable {
     func state() -> AsyncStream<MeetingCaptureState>
     /// Live caption lines with speaker labels (mic is "You", remote speakers are provisional slots).
     func lines() -> AsyncStream<[CaptionLine]>
+    /// Things that went wrong while capture carries on (no computer audio, video failed, disk full), worded for the user.
+    func notices() -> AsyncStream<String>
 }
 
 extension MeetingCapturing {
+    public func notices() -> AsyncStream<String> { AsyncStream { $0.finish() } }
+
     public func start(app: MeetingApp, mode: MeetingCaptureMode, targetBundleID: String?) async throws {
         try await start(app: app, mode: mode)
     }

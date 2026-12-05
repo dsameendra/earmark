@@ -82,6 +82,8 @@ public final class MeetingsModel {
     public private(set) var detections: [MeetingApp: DetectedMeeting] = [:]
     public private(set) var captureState: MeetingCaptureState = .idle
     public private(set) var lines: [CaptionLine] = []
+    /// Problems with the running capture, shown on its card until it ends.
+    public private(set) var captureNotices: [String] = []
     public private(set) var policies: [MeetingApp: MeetingPolicy] = [:]
     /// Set when Record was chosen before the consent notice was acknowledged.
     public private(set) var pendingRecording: PendingRecording?
@@ -229,6 +231,7 @@ public final class MeetingsModel {
             group.addTask { await self.watchDetector() }
             group.addTask { await self.watchResponses() }
             group.addTask { await self.watchCapture() }
+            group.addTask { await self.watchNotices() }
             group.addTask { await self.watchLines() }
             group.addTask { await self.watchLive() }
             group.addTask { await self.watchScans() }
@@ -316,6 +319,11 @@ public final class MeetingsModel {
         for await next in capture.state() { apply(captureState: next) }
     }
 
+    private func watchNotices() async {
+        guard let capture else { return }
+        for await notice in capture.notices() where !captureNotices.contains(notice) { captureNotices.append(notice) }
+    }
+
     private func watchLines() async {
         let stream = capture?.lines() ?? live.lines()
         for await next in stream where captureState.isActive || !next.isEmpty { lines = next }
@@ -346,6 +354,7 @@ public final class MeetingsModel {
         if next == .idle {
             lines = []
             usesLiveFallback = false
+            captureNotices = []
         }
         switch next {
         case .idle, .failed:

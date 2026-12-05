@@ -264,6 +264,12 @@ public actor MeetingSessionController {
         } catch {
             broadcaster.send(.remoteAudioUnavailable(reason: String(describing: error)))
         }
+        // Subscribed before `start`: a video that fails while starting would otherwise go unreported.
+        if let rec = recorder as? MeetingRecorder {
+            let events = rec.events()
+            let notify = broadcaster
+            state.helpers.append(Task { for await e in events { notify.send(.recorder(e)) } })
+        }
         do {
             try await recorder.start(
                 config: RecordingConfig(directory: directory, separateTracks: true, mixTrack: true, includeVideo: video), mic: micStream,
@@ -274,11 +280,6 @@ public actor MeetingSessionController {
             state.remote = nil
             broadcaster.send(.recordingFailed(reason: String(describing: error)))
             return
-        }
-        if let rec = recorder as? MeetingRecorder {
-            let events = rec.events()
-            let notify = broadcaster
-            state.helpers.append(Task { for await e in events { notify.send(.recorder(e)) } })
         }
         state.mic = mic
         state.recorder = recorder

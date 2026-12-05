@@ -240,6 +240,12 @@ struct CurrentMeetingCard: View {
         VStack(alignment: .leading, spacing: DSSpacing.md) {
             header
             if let ending = model.ending { endingNotice(ending) }
+            ForEach(model.captureNotices, id: \.self) { notice in
+                Label(notice, systemImage: "exclamationmark.triangle")  // stock-chrome: warning glyph
+                    .font(DSTypography.caption)
+                    .foregroundStyle(DSColor.danger)
+                    .accessibilityIdentifier("meetings.current.notice")
+            }
             if case .capturing = current.phase { LiveTranscriptView(lines: model.lines) }
             if let id = model.finishedTranscriptID, current.phase == .detected {
                 Button("Open last transcript", symbol: MeetingsSymbol.openTranscript) { onOpenTranscript(id) }

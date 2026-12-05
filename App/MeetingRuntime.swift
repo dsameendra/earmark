@@ -180,6 +180,7 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
     private let prompts: (any MeetingPromptPresenting)?
     private let states = FeatureSupport.Broadcaster<MeetingCaptureState>()
     private let lastFailure = OSAllocatedUnfairLock<String?>(initialState: nil)
+    private let noticeBus = FeatureSupport.Broadcaster<String>()
     private let current = OSAllocatedUnfairLock<MeetingCaptureState>(initialState: .idle)
     private let log = AppLog.logger("meetings.capture")
 
@@ -229,6 +230,7 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
 
     func state() -> AsyncStream<MeetingCaptureState> { states.stream(initial: current.withLock { $0 }) }
     func lines() -> AsyncStream<[CaptionLine]> { live.lines() }
+    func notices() -> AsyncStream<String> { noticeBus.stream() }
 
     /// `HotkeyAction.bookmarkMoment` (MTG-AC-14): a bookmark at the current time of the running capture.
     func addBookmark(note: String = "") async { await controller.addBookmark(note: note) }
@@ -250,14 +252,33 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
             // `MeetingsModel` owns the consent gate (blocking notice for a manual Record, one-time reminder for an automatic
             // one), so the controller's event is only logged here.
             log.info("recording started before the consent notice was acknowledged")
-        case .recordingFailed(let reason), .failed(let reason):
-            lastFailure.withLock { $0 = reason }
-            log.error("meeting capture problem: \(reason, privacy: .public)")
+        case .recordingFailed(let reason):
+            report("Recording failed: \(reason)")
+        case .failed(let reason):
+            report(reason)
         case .remoteAudioUnavailable(let reason):
-            // Mic-only still works; the Meetings screen shows the capture as running, the log keeps the reason.
             log.error("remote audio unavailable: \(reason, privacy: .public)")
+            noticeBus.send("The meeting's audio could not be captured, so only your microphone is being used.")
+        case .remoteAudioSilent:
+            noticeBus.send("No sound from the meeting yet. Earmark may not have permission to record audio.")
+        case .recorder(.videoFailed(let reason)):
+            log.error("video failed: \(reason, privacy: .public)")
+            noticeBus.send("Video is not being recorded. Audio continues.")
+        case .recorder(.stoppedLowDisk):
+            noticeBus.send("Recording stopped: the disk is almost full. What was recorded is kept.")
+        case .recorder(.writeFailed(let reason)):
+            report("Recording stopped, the file could not be written: \(reason)")
+        case .recorder(.mixFailed(let reason)):
+            log.error("mix failed: \(reason, privacy: .public)")
         default: break
         }
+    }
+
+    /// A failure while starting becomes the start error; one during capture is shown on the meeting card.
+    private func report(_ reason: String) {
+        lastFailure.withLock { $0 = reason }
+        log.error("meeting capture problem: \(reason, privacy: .public)")
+        noticeBus.send(reason)
     }
 }
 

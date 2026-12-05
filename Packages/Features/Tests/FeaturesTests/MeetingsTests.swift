@@ -46,6 +46,14 @@ final class FakeCapture: MeetingCapturing {
     }
     func emit(_ lines: [CaptionLine]) { lineBus.send(lines) }
     func emit(_ state: MeetingCaptureState) { stateBus.send(state) }
+    private let noticeBus = Broadcaster<String>()
+    let noticeSubscriptions = SubscriptionCount()
+    func notices() -> AsyncStream<String> {
+        let stream = noticeBus.stream()
+        noticeSubscriptions.hit()
+        return stream
+    }
+    func report(_ notice: String) { noticeBus.send(notice) }
 }
 
 final class FakePrompter: MeetingPromptPresenting {
@@ -685,5 +693,20 @@ private final class ManualSleep: Sendable {
                 let saved = await store.value(for: SettingsKey.meetingPolicy(MeetingApp.zoom.rawValue), as: MeetingPolicy.self)
                 return saved?.behavior == .autoTranscribe && saved?.recordVideo == true
             })
+    }
+}
+
+@Suite @MainActor struct MeetingCaptureNoticeTests {
+    @Test func problemsShowOnceAndClearWhenCaptureEnds() async {
+        let (model, capture, prompter, _) = make()
+        model.start()
+        _ = await following(capture: capture, prompter: prompter)
+        _ = await eventually { (capture?.noticeSubscriptions.value ?? 0) > 0 }
+        await model.startCapture(.zoom, mode: .transcribeOnly)
+        capture?.report("Video is not being recorded. Audio continues.")
+        capture?.report("Video is not being recorded. Audio continues.")
+        #expect(await eventually { model.captureNotices.count == 1 })
+        await model.stopCapture()
+        #expect(model.captureNotices.isEmpty)
     }
 }

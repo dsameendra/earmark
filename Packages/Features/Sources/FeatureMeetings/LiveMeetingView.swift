@@ -99,6 +99,51 @@ struct VideoProblemRow: View {
     }
 }
 
+/// How loud one side is, as a bar and a spoken value.
+struct MeetingLevelMeter: View {
+    let title: String
+    let value: Double
+    let identifier: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DSSpacing.xxs) {
+            Text(title).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+            ProgressView(value: value).progressViewStyle(.linear)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title + " level")
+        .accessibilityValue("\(Int(value * 100)) percent")
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+/// The running recording's meters. Its own view: the levels change many times a second and must not re-evaluate the
+/// meeting screen. Nothing is shown while levels are unknown (nothing is being recorded).
+struct MeetingLevelMeters: View {
+    let model: MeetingsModel
+    /// Prefix of the identifiers: `<prefix>.microphone` and `<prefix>.computer`.
+    let identifier: String
+    var stacked = false
+    @State private var levels: MeetingLevels?
+
+    var body: some View {
+        let layout = stacked ? AnyLayout(VStackLayout(spacing: DSSpacing.sm)) : AnyLayout(HStackLayout(spacing: DSSpacing.lg))
+        layout {
+            if let levels {
+                MeetingLevelMeter(title: "Microphone", value: levels.microphone, identifier: identifier + ".microphone")
+                MeetingLevelMeter(title: "Computer audio", value: levels.computer, identifier: identifier + ".computer")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .task {
+            while !Task.isCancelled {
+                levels = await model.levels()
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+        }
+    }
+}
+
 /// Off or the meeting window, changeable while the meeting records.
 struct LiveVideoControl: View {
     let model: MeetingsModel
@@ -326,6 +371,7 @@ struct LiveMeetingSources: View {
                     captions
                 }
             }
+            if records { MeetingLevelMeters(model: model, identifier: "meetings.current.level").frame(maxWidth: 420) }
             Text(note).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
         }

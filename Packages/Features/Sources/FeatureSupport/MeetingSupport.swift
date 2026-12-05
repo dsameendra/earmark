@@ -157,6 +157,21 @@ public enum MeetingVideoQuality: String, Codable, Sendable, CaseIterable {
         case .sharp: "Estimate: up to about 1.8 GB per hour"
         }
     }
+    /// What the free space means for video at this quality. The thresholds are the recorder's (200 MB plus a quarter of
+    /// an hour of video is kept back); the hours are an estimate from the bit rate.
+    public func roomNote(freeBytes: Int64) -> String {
+        let hourly: Int64 = Int64(bitRate / 8) * 3600
+        let margin: Int64 = 200_000_000
+        let free = freeBytes.formatted(.byteCount(style: .file))
+        let needed: Int64 = margin + hourly / 4
+        guard freeBytes >= needed else {
+            return "\(free) free: not enough for video. Audio still records if there is room."
+        }
+        let hours: Int64 = (freeBytes - margin) / hourly
+        if hours < 1 { return "\(free) free: less than an hour of video at this quality." }
+        let unit = hours == 1 ? "hour" : "hours"
+        return "\(free) free: room for about \(hours) \(unit) of video at this quality."
+    }
     /// Small on a Mac with 8 GB of memory or less, otherwise Standard.
     public static func suggested(physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) -> MeetingVideoQuality {
         physicalMemory <= 8 * 1_073_741_824 ? .small : .standard
@@ -215,6 +230,8 @@ public protocol MeetingCapturing: Sendable {
     func levels() async -> MeetingLevels?
     /// A bookmark at the current time of the running capture.
     func bookmarkMoment() async
+    /// Free space on the disk recordings are written to; `nil` when it cannot be read.
+    func recordingFreeBytes() async -> Int64?
 }
 
 extension MeetingCapturing {
@@ -227,6 +244,7 @@ extension MeetingCapturing {
     public func setVideo(_ on: Bool) async {}
     public func levels() async -> MeetingLevels? { nil }
     public func bookmarkMoment() async {}
+    public func recordingFreeBytes() async -> Int64? { nil }
 
     public func start(app: MeetingApp, mode: MeetingCaptureMode, targetBundleID: String?) async throws {
         try await start(app: app, mode: mode)

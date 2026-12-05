@@ -93,16 +93,11 @@ public final class MeetingCompanionController {
 /// Timer, levels, captions, video state, bookmark, a quick note, Stop and Open.
 struct CompanionView: View {
     let model: MeetingsModel
-    @State private var levels: MeetingLevels?
-
     var body: some View {
         VStack(alignment: .leading, spacing: DSSpacing.sm) {
             header
             state
-            if let levels {
-                meter("Microphone", levels.microphone, id: "companion.level.microphone")
-                meter("Computer audio", levels.computer, id: "companion.level.computer")
-            }
+            MeetingLevelMeters(model: model, identifier: "companion.level", stacked: true)
             MeetingWarnings(model: model)
             Divider()
             Toggle(
@@ -118,12 +113,6 @@ struct CompanionView: View {
         .padding(DSSpacing.md)
         .frame(width: 280)
         .dsGlass(.regular, radius: DSRadius.panel)
-        .task {
-            while !Task.isCancelled {
-                levels = await model.levels()
-                try? await Task.sleep(for: .milliseconds(200))
-            }
-        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Earmark meeting controls")
         .accessibilityIdentifier("companion")
@@ -153,17 +142,6 @@ struct CompanionView: View {
                     .accessibilityIdentifier("companion.video")
             }
         }
-    }
-
-    private func meter(_ title: String, _ value: Double, id: String) -> some View {
-        VStack(alignment: .leading, spacing: DSSpacing.xxs) {
-            Text(title).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
-            ProgressView(value: value).progressViewStyle(.linear)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(title + " level")
-        .accessibilityValue("\(Int(value * 100)) percent")
-        .accessibilityIdentifier(id)
     }
 
     @ViewBuilder private var note: some View {

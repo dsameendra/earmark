@@ -159,6 +159,8 @@ public final class MeetingsModel {
     public private(set) var videoState = MeetingVideoState.off
     public var isRecordingVideo: Bool { videoState == .recording }
     public private(set) var videoQuality = MeetingVideoQuality.suggested()
+    /// Free space where recordings go, read with the source choices; `nil` when unknown.
+    public private(set) var recordingFreeBytes: Int64?
     /// Notes, chat and slides of the running meeting's transcript. Held here, not by the page, so they carry on when the
     /// page is left.
     public private(set) var workspace: WorkspaceModel?
@@ -402,6 +404,7 @@ public final class MeetingsModel {
         videoQuality =
             await settings.value(for: SettingsKey.meetingVideoQuality, as: MeetingVideoQuality.self) ?? .suggested()
         if let extras { overlayEnabled = await extras.isOverlayEnabled() }
+        recordingFreeBytes = await capture?.recordingFreeBytes()
     }
 
     /// The microphone capture will use: the Meetings override, else the one in Settings > Audio, else the system default.

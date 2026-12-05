@@ -58,7 +58,7 @@ enum MeetingRuntimeFactory {
             })
         let capture = MeetingCaptureAdapter(
             controller: controller, policies: policies, meetings: database.meetings, live: live, prompts: prompts, targets: targets,
-            permissions: permissions, settings: settings)
+            permissions: permissions, settings: settings, recordingsRoot: root)
         return MeetingRuntime(detector: detector, controller: controller, capture: capture, recordingsRoot: root)
     }
 
@@ -242,6 +242,7 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
     private let noticeState = OSAllocatedUnfairLock<[(kind: String, text: String)]>(initialState: [])
     private let permissions: any PermissionsServicing
     private let settings: any SettingsStore
+    private let recordingsRoot: @Sendable () async -> URL
     private let videoBus = FeatureSupport.Broadcaster<MeetingVideoState>()
     private let video = OSAllocatedUnfairLock(initialState: MeetingVideoState.off)
     private let current = OSAllocatedUnfairLock<MeetingCaptureState>(initialState: .idle)
@@ -250,8 +251,10 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
     init(
         controller: MeetingSessionController, policies: MeetingPolicyStore, meetings: any MeetingRepository,
         live: LiveSessionOrchestrator, prompts: (any MeetingPromptPresenting)?, targets: MeetingCaptureTargets,
-        permissions: any PermissionsServicing, settings: any SettingsStore
+        permissions: any PermissionsServicing, settings: any SettingsStore,
+        recordingsRoot: @escaping @Sendable () async -> URL
     ) {
+        self.recordingsRoot = recordingsRoot
         self.settings = settings
         self.permissions = permissions
         self.targets = targets
@@ -354,6 +357,11 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
         videoBus.send(state)
     }
     func bookmarkMoment() async { await controller.addBookmark() }
+
+    func recordingFreeBytes() async -> Int64? {
+        let free = SystemDiskSpace().availableBytes(at: await recordingsRoot())
+        return free > 0 ? free : nil
+    }
 
     /// `HotkeyAction.bookmarkMoment` (MTG-AC-14): a bookmark at the current time of the running capture.
     func addBookmark(note: String = "") async { await controller.addBookmark(note: note) }

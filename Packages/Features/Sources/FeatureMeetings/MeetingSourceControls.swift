@@ -17,7 +17,13 @@ struct MeetingSourceControls: View {
                 SourceField(title: "Video") { video }
             }
             note(MeetingSourceText.computerAudioNote(model.sourceChoice(for: app).computerAudio, app: app, targetBundleID: targetBundleID))
-            if model.policy(for: app).recordVideo { note(MeetingSourceText.videoOnNote(model.videoQuality)) }
+            if model.policy(for: app).recordVideo {
+                note(MeetingSourceText.videoOnNote(model.videoQuality))
+                if let free = model.recordingFreeBytes {
+                    note(model.videoQuality.roomNote(freeBytes: free))
+                        .accessibilityIdentifier("meetings.sources.video.freeSpace")
+                }
+            }
         }
     }
 

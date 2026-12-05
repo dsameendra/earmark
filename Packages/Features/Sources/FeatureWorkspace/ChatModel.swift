@@ -99,6 +99,7 @@ public final class ChatModel {
             guard current == generation else { return }
             partial = ""
             isAnswering = false
+            discardIfClosed()
         }
         task = next
         sessions.generation = next
@@ -125,6 +126,22 @@ public final class ChatModel {
         task?.cancel()
         partial = ""
         isAnswering = false
+    }
+
+    /// The last page may have closed. Without kept history the conversation ends with it, once nothing is being answered.
+    func pageClosed() async {
+        keepHistory = await services.settings.value(for: SettingsKey.intelligenceKeepChat, as: Bool.self) ?? true
+        discardIfClosed()
+    }
+
+    private func discardIfClosed() {
+        guard !keepHistory, !isAnswering, !services.workspace.sessions.isShown(transcriptID) else { return }
+        services.workspace.sessions.discard(transcriptID)
+        // A page that comes back may still hold this object.
+        messages = []
+        draft = ""
+        errorMessage = nil
+        answeredUpTo = nil
     }
 
     public func clear() async {

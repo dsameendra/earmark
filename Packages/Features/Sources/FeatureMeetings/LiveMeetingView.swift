@@ -281,24 +281,21 @@ struct LiveMeetingHeader: View {
 struct MeetingTitleField: View {
     let model: MeetingsModel
     let app: MeetingApp
-    @State private var text = ""
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        TextField(app.occurrenceName, text: $text)
+        TextField(app.occurrenceName, text: Binding(get: { model.titleDraft }, set: { model.titleDraft = $0 }))
             .textFieldStyle(.roundedBorder)
             .font(DSTypography.headline)
             .focused($isFocused)
             .disabled(!model.isCapturing)
-            .onSubmit { model.rename(text) }
+            .onSubmit { model.rename(model.titleDraft) }
             .onExitCommand {
-                text = model.meetingTitle
+                model.titleDraft = model.meetingTitle
                 isFocused = false
             }
-            .onChange(of: isFocused) { if !isFocused { model.rename(text) } }
-            .onChange(of: model.meetingTitle) { if !isFocused { text = model.meetingTitle } }
-            .onAppear { text = model.meetingTitle }
-            .onDisappear { model.rename(text) }
+            .onChange(of: isFocused) { if !isFocused { model.rename(model.titleDraft) } }
+            .onDisappear { model.rename(model.titleDraft) }
             .accessibilityLabel("Meeting name")
             .accessibilityIdentifier("meetings.current.title")
     }

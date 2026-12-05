@@ -8,6 +8,7 @@ import FeatureSupport
 import Foundation
 import Jobs
 import LiveCaptions
+import FeatureMeetings
 import Meetings
 import ModelStore
 import Persistence
@@ -162,6 +163,13 @@ struct SystemMeetingSources: MeetingAudioSourceProviding {
         MicrophoneSource(
             deviceUID: await preferredMicDeviceUID(), voiceProcessing: await MicrophonePreference.voiceProcessing(store: settings),
             configuration: configuration, permissions: permissions)
+    }
+
+    func capturedAudio(for app: MeetingApp) -> CapturedAudioInfo? {
+        guard !targets.wantsAllApps(app) else { return CapturedAudioInfo(microphone: true, computerAudio: .allApps) }
+        let id = Self.bundleID(for: app, chosen: targets.target(for: app))
+        let name = MeetingSourceText.meetingAppName(app, targetBundleID: id)
+        return CapturedAudioInfo(microphone: true, computerAudio: .chosen([CapturedApp(bundleID: id, name: name)]))
     }
 
     func videoTargetBundleID(for app: MeetingApp) -> String? {

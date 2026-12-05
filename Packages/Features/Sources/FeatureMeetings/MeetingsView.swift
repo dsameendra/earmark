@@ -103,12 +103,14 @@ struct MeetingPolicyMenu: View {
 // MARK: - Notices
 
 struct ConsentReminder: View {
+    var detail: String?
     let onDismiss: () -> Void
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: DSSpacing.md) {
             VStack(alignment: .leading, spacing: DSSpacing.xxs) {
                 Text(MeetingConsentModel.headline).font(DSTypography.headline)
                 Text(MeetingConsentModel.message).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                if let detail { Text(detail).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText) }
             }
             Spacer()
             Button(MeetingConsentModel.acknowledgeTitle, action: onDismiss).accessibilityIdentifier("meetings.consentReminder.dismiss")

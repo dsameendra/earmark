@@ -659,6 +659,50 @@ struct VideoControlTests {
         _ = try await rec.stop()
     }
 
+    @Test("turning off video that never got a frame is not a failure, and leaves no empty file listed")
+    func emptySegmentTurnedOff() async throws {
+        let (rec, dir, mic, events) = try await running(FakeVideo(log: CallLog(), failStop: true), includeVideo: true)
+        #expect(await saw(events, .videoStarted))
+        await rec.setVideo(false)
+        let seen = await events.settled()
+        #expect(!seen.contains { if case .videoFailed = $0 { true } else { false } })
+        let manifest = try RecordingManifest.read(from: dir)
+        #expect(!manifest.includesVideo)
+        #expect(manifest.videoSegments?.isEmpty != false)
+        #expect(!manifest.tracks.contains { $0.role == .video })
+        mic.yield(tone(seconds: 1))
+        mic.finish()
+        _ = try await rec.stop()
+    }
+
+    @Test("a video with frames that cannot be closed is still reported")
+    func brokenSegmentTurnedOff() async throws {
+        let video = FakeVideo(log: CallLog(), failStop: true, firstFrame: 12)
+        let (rec, dir, mic, events) = try await running(video, includeVideo: true)
+        #expect(await saw(events, .videoStarted))
+        await rec.setVideo(false)
+        #expect(await events.settled().contains { if case .videoFailed = $0 { true } else { false } })
+        #expect(try RecordingManifest.read(from: dir).videoSegments?.count == 1)
+        mic.finish()
+        _ = try await rec.stop()
+    }
+
+    @Test("a retry keeps the same free space as running video does, so it does not start only to stop")
+    func retryKeepsTheRunningFloor() async throws {
+        let log = CallLog()
+        let disk = FakeDisk(10_000)
+        let (rec, _, mic, events) = try await running(
+            FakeVideo(reserve: 1_000, log: log, bytes: 2_000), disk: disk, includeVideo: true)
+        #expect(await saw(events, .videoStarted))
+        await rec.setVideo(false)
+        disk.set(2_000)  // above the reserve, below what the written video needs for joining (500 + 2000)
+        await rec.setVideo(true)
+        #expect(await saw(events, .videoDiskLow))
+        #expect(await log.entries == ["video.start", "video.stop"])
+        mic.finish()
+        _ = try await rec.stop()
+    }
+
     @Test("the latest level of each track is reported")
     func levels() async throws {
         let (rec, _, mic, _) = try await running(FakeVideo(log: CallLog()))

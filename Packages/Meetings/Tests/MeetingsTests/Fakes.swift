@@ -307,8 +307,16 @@ final class FakeVideo: MeetingVideoRecording {
     let fail: Bool
     let log: CallLog
     let reserve: Int64
+    /// How much each file takes.
+    let bytes: Int
+    /// `stop()` fails, as ScreenCaptureKit's writer does for a movie with no complete frame.
+    let failStop: Bool
+    let firstFrame: Double?
     private let changes = Broadcaster<VideoStreamEvent>()
-    init(fail: Bool = false, reserve: Int64 = 0, log: CallLog) {
+    init(fail: Bool = false, reserve: Int64 = 0, log: CallLog, bytes: Int = 3, failStop: Bool = false, firstFrame: Double? = nil) {
+        self.bytes = bytes
+        self.failStop = failStop
+        self.firstFrame = firstFrame
         self.fail = fail
         self.reserve = reserve
         self.log = log
@@ -321,9 +329,13 @@ final class FakeVideo: MeetingVideoRecording {
     func start(app: MeetingApp, to url: URL) async throws {
         await log.add("video.start")
         if fail { throw AppError.permissionDenied(.screenRecording) }
-        FileManager.default.createFile(atPath: url.path, contents: Data([1, 2, 3]))
+        FileManager.default.createFile(atPath: url.path, contents: Data(repeating: 1, count: bytes))
     }
-    func stop() async throws { await log.add("video.stop") }
+    func stop() async throws {
+        await log.add("video.stop")
+        if failStop { throw VideoRecordingError.noMeetingWindow }
+    }
+    func firstFrameHostSeconds() async -> Double? { firstFrame }
 }
 
 func segment(_ start: Double, _ end: Double, _ text: String) -> Segment {

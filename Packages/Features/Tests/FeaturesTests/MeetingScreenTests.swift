@@ -27,6 +27,11 @@ private final class ScreenCapture: MeetingCapturing {
     func lines() -> AsyncStream<[CaptionLine]> { AsyncStream { _ in } }
     func ownsLiveSession() async -> Bool { true }
     func setTitle(_ title: String?) async { titles.withLock { $0.append(title) } }
+    /// A stop from the menu bar or Live: the model only sees the states.
+    func stoppedElsewhere() {
+        bus.send(.stopping)
+        bus.send(.idle)
+    }
 }
 
 @MainActor @Suite("Meeting screen", .timeLimit(.minutes(1)))
@@ -98,6 +103,70 @@ struct MeetingScreenTests {
         await model.stopCapture()
         #expect(capture.titles.withLock { $0 }.last == "Roadmap")
         #expect(!model.showsMeetingScreen && model.meetingTitle.isEmpty)
+    }
+
+    @Test("a name still being typed is committed on Stop, from the meeting screen or from elsewhere")
+    func typedNameSurvivesStop() async {
+        for elsewhere in [false, true] {
+            let capture = ScreenCapture()
+            let model = model(capture)
+            model.start()
+            await settle { capture.subscribed.withLock { $0 } }
+            await model.startCapture(.zoom, mode: .transcribeOnly)
+            await settle { model.isCapturing }
+            model.titleDraft = "Typed, no Return"
+            if elsewhere { capture.stoppedElsewhere() } else { await model.stopCapture() }
+            await settle { capture.titles.withLock { $0.last == "Typed, no Return" } && model.captureState == .idle }
+            #expect(capture.titles.withLock { $0 }.last == "Typed, no Return")
+            #expect(model.titleDraft.isEmpty)
+            model.stopFollowing()
+        }
+    }
+
+    @Test("a planned name survives detection flapping, not the next meeting")
+    func plannedNameSurvivesFlapping() async {
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        var services = AppServices.preview()
+        services.settings = InMemorySettingsStore()
+        let model = MeetingsModel(services: services, clock: { start.addingTimeInterval(60) })
+        await model.handle(.started(.zoom, at: start))
+        model.planTitle("Planning", for: .zoom)
+        await model.handle(.ended(.zoom, at: start.addingTimeInterval(20)))
+        await model.handle(.started(.zoom, at: start.addingTimeInterval(40)))
+        #expect(model.plannedTitle(for: .zoom) == "Planning")
+        await model.handle(.ended(.zoom, at: start.addingTimeInterval(50)))
+        await model.handle(.started(.zoom, at: start.addingTimeInterval(3_600)))
+        #expect(model.plannedTitle(for: .zoom).isEmpty)
+    }
+
+    @Test("the reminder after an automatic recording says video is recorded too")
+    func reminderNamesVideo() async {
+        for video in [true, false] {
+            let settings = InMemorySettingsStore()
+            await settings.set(
+                MeetingPolicy(app: .zoom, behavior: .autoTranscribeAndRecord, recordVideo: video),
+                for: SettingsKey.meetingPolicy("zoom"))
+            let model = model(ScreenCapture(), settings: settings)
+            await model.startCapture(.zoom, mode: .transcribeAndRecord, automatic: true)
+            #expect(model.consentReminder == .zoom)
+            #expect(model.consentReminderDetail == (video ? MeetingSourceText.videoConsentNote : nil))
+        }
+    }
+
+    @Test("a past meeting says which computer audio it asked for")
+    func capturedAudioDescription() {
+        let recording = Recording(tracks: [
+            RecordingTrack(role: .mic, relativePath: "mic.caf"), RecordingTrack(role: .remote, relativePath: "remote.caf"),
+        ])
+        var meeting = Meeting(app: .zoom, startedAt: Date(), recording: recording)
+        func description() -> String { MeetingRowInfo(meeting: meeting, title: "x").capturesDescription }
+        #expect(description() == "Mic + system audio")
+        meeting.capturedAudio = CapturedAudioInfo(microphone: true, computerAudio: .chosen([CapturedApp(bundleID: "z", name: "Zoom")]))
+        #expect(description() == "Mic + Zoom audio")
+        meeting.capturedAudio = CapturedAudioInfo(microphone: true, computerAudio: .allApps)
+        #expect(description() == "Mic + all system audio")
+        meeting.recording = Recording(tracks: [RecordingTrack(role: .mic, relativePath: "mic.caf")])
+        #expect(description() == "Mic only")
     }
 
     @Test("the words never claim more than the capture does")

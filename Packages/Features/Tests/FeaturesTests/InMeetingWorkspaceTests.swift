@@ -62,6 +62,11 @@ private final class DraftCapture: MeetingCapturing {
     }
     func lines() -> AsyncStream<[CaptionLine]> { AsyncStream { _ in } }
     func ownsLiveSession() async -> Bool { true }
+    /// A stop from the menu bar or Live: the model only sees the states.
+    func stoppedElsewhere() {
+        bus.send(.stopping)
+        bus.send(.idle)
+    }
 }
 
 private struct DraftLive: LiveSessionControlling {
@@ -109,6 +114,43 @@ struct InMeetingWorkspaceTests {
         await settle { !second.chat.isAnswering }
         #expect(second.chat.messages.last?.text == "Ship on Thursday.")
         #expect(try await services.workspace.chat.messages(for: header.id).count == 2)
+    }
+
+    @Test("without kept history the conversation ends when its last page closes and nothing is being answered")
+    func historyOffDropsTheSession() async {
+        let held = HeldIntelligence()
+        let header = Transcript(title: "Sync", source: .meeting)
+        var services = services(held, [header])
+        let settings = InMemorySettingsStore()
+        await settings.set(false, for: SettingsKey.intelligenceKeepChat)
+        services.settings = settings
+        let first = WorkspaceModel(transcriptID: header.id, services: services)
+        let other = WorkspaceModel(transcriptID: header.id, services: services)
+        await first.start()
+        await other.start()
+        first.chat.ask("What was decided?")
+        await settle { held.asked == 1 }
+        await first.stop()
+        await other.stop()
+        // Still answering: kept.
+        #expect(ChatModel.shared(for: header.id, services: services) === first.chat)
+        held.release(0, "Ship on Thursday.")
+        await settle { !first.chat.isAnswering && first.chat.messages.isEmpty }
+        let next = WorkspaceModel(transcriptID: header.id, services: services)
+        #expect(next.chat !== first.chat && next.chat.messages.isEmpty)
+
+        await next.start()
+        let beside = WorkspaceModel(transcriptID: header.id, services: services)
+        await beside.start()
+        next.chat.ask("And then?")
+        await settle { held.asked == 2 }
+        held.release(1, "Review.")
+        await settle { !next.chat.isAnswering }
+        await next.stop()
+        #expect(beside.chat.messages.count == 2, "another page still shows it")
+        await beside.stop()
+        #expect(beside.chat.messages.isEmpty)
+        #expect(ChatModel.shared(for: header.id, services: services) !== beside.chat)
     }
 
     @Test("one answer is written at a time")
@@ -216,6 +258,32 @@ struct InMeetingWorkspaceTests {
         #expect(model.workspace == nil)
         #expect(!model.isCompanionClosed)
         #expect(try await services.workspace.notes.notes(for: header.id)?.markdown == "typed just before Stop")
+    }
+}
+
+@MainActor @Suite("Unsent quick note", .timeLimit(.minutes(1)))
+struct UnsentQuickNoteTests {
+    @Test("a quick note not sent yet is saved on Stop, once, from the panel or from elsewhere", arguments: [false, true])
+    func savedOnStop(elsewhere: Bool) async throws {
+        let header = Transcript(title: "Zoom meeting", source: .meeting, createdAt: Date(timeIntervalSinceNow: -100))
+        var services = AppServices.preview()
+        services.transcripts = InMemoryTranscripts(items: [header], segments: [:])
+        services.workspace = .inMemory(intelligence: ScriptedIntelligence(), files: nil)
+        let capture = DraftCapture()
+        services.meetingCapture = capture
+        services.live = DraftLive(draft: header.id)
+        let model = MeetingsModel(services: services)
+        let following = Task { await model.run() }
+        defer { following.cancel() }
+        await settle { capture.subscribed.withLock { $0 } }
+        await model.startCapture(.zoom, mode: .transcribeOnly)
+        await settle { model.workspace?.notes.isLoaded == true }
+        model.quickNoteDraft = "ask Priya"
+        if elsewhere { capture.stoppedElsewhere() } else { await model.stopCapture() }
+        await settle { model.workspace == nil }
+        let noted = try await services.workspace.notes.notes(for: header.id)?.markdown ?? ""
+        #expect(noted.components(separatedBy: "ask Priya").count == 2)
+        #expect(model.quickNoteDraft.isEmpty)
     }
 }
 

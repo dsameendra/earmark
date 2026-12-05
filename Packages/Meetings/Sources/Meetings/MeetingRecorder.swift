@@ -167,7 +167,7 @@ public actor MeetingRecorder: BookmarkingRecorder {
             return
         }
         broadcaster.send(.videoStopped)
-        await closeVideoSegment()
+        await closeVideoSegment(turnedOff: true)
     }
 
     public func levels() async -> TrackLevels? {
@@ -191,7 +191,8 @@ public actor MeetingRecorder: BookmarkingRecorder {
         defer { videoStarting = false }
         await videoClosing?.value
         videoReserve = await video.reserveBytes()
-        if videoReserve > 0, diskSpace.availableBytes(at: dir) < videoReserve {
+        // The same floor as while running, or a retry would start and be stopped at the next flush.
+        if videoReserve > 0, diskSpace.availableBytes(at: dir) < videoFloor(in: dir) {
             videoWanted = false
             broadcaster.send(.videoDiskLow)
             return
@@ -279,29 +280,42 @@ public actor MeetingRecorder: BookmarkingRecorder {
         }
     }
 
-    private func closeVideoSegment(reportingErrors: Bool = true) async {
+    private func closeVideoSegment(reportingErrors: Bool = true, turnedOff: Bool = false) async {
         guard videoRunning else {
             await videoClosing?.value
             return
         }
-        let closing = Task { await self.stopVideo(reportingErrors: reportingErrors) }
+        let closing = Task { await self.stopVideo(reportingErrors: reportingErrors, turnedOff: turnedOff) }
         videoClosing = closing
         await closing.value
     }
 
     /// Saves the movie's start anchor and closes it. Does nothing when no video is running.
-    private func stopVideo(reportingErrors: Bool = true) async {
+    private func stopVideo(reportingErrors: Bool = true, turnedOff: Bool = false) async {
         guard videoRunning, let video else { return }
         videoRunning = false
         videoFollower?.cancel()
         let name = videoName
-        if let firstFrame = await video.firstFrameHostSeconds(), let audioStart = audioStartHostSeconds() {
+        let firstFrame = await video.firstFrameHostSeconds()
+        if let firstFrame, let audioStart = audioStartHostSeconds() {
             setVideoOffset(firstFrame - audioStart, for: name)
         }
         do { try await video.stop() } catch {
-            if reportingErrors { broadcaster.send(.videoFailed(reason: String(describing: error))) }
+            if turnedOff, firstFrame == nil {
+                // Turned off before the window gave a complete frame: there is nothing to keep and nothing failed.
+                discardVideoSegment(name)
+            } else if reportingErrors {
+                broadcaster.send(.videoFailed(reason: String(describing: error)))
+            }
         }
         if let manifest, let directory, state != .finished { try? manifest.write(to: directory) }
+    }
+
+    private func discardVideoSegment(_ name: String) {
+        if let directory { try? FileManager.default.removeItem(at: directory.appendingPathComponent(name)) }
+        manifest?.tracks.removeAll { $0.role == .video && $0.relativePath == name }
+        manifest?.videoSegments?.removeAll { $0.file == name }
+        if manifest?.videoSegments?.isEmpty == true { manifest?.includesVideo = false }
     }
 
     private func setVideoOffset(_ offset: TimeInterval, for name: String) {

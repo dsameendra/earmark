@@ -197,7 +197,7 @@ enum ChatRoute: Equatable, Sendable {
             self = .decisions
         } else if text == "action items so far" {
             self = .actions
-        } else if let minutes = Self.minutes(in: words) {
+        } else if let minutes = Self.minutes(in: words, hyphenated: question.lowercased().contains("last-minute")) {
             self = .recent(seconds: TimeInterval(minutes * 60), summary: false)
         } else {
             self = .search
@@ -205,16 +205,30 @@ enum ChatRoute: Equatable, Sendable {
     }
 
     /// "the last five minutes", "past 10 minutes", "last few minutes", "last minute".
-    private static func minutes(in words: [String]) -> Int? {
+    private static func minutes(in words: [String], hyphenated: Bool) -> Int? {
         for (index, word) in words.enumerated() where word == "last" || word == "past" {
             var rest = Array(words.dropFirst(index + 1).prefix(4))
-            if rest.first == "minute" { return 1 }
+            if rest.first == "minute" {
+                if !hyphenated, Self.namesAWindow(words, at: index) { return 1 }
+                continue
+            }
             guard let unit = rest.firstIndex(where: { $0 == "minutes" || $0 == "minute" || $0 == "mins" }) else { continue }
             rest = rest.prefix(unit).filter { $0 != "of" && $0 != "a" }
             guard rest.count == 1, let count = Int(rest[0]) ?? spelled[rest[0]], count > 0 else { continue }
             return min(count, 600)
         }
         return nil
+    }
+
+    /// "last minute" is also an adjective ("a last minute change") and an idiom ("at the last minute"). It means a stretch
+    /// of the recording only after "in", "during", "over" or "within", before "of", or at the end of the question.
+    private static func namesAWindow(_ words: [String], at index: Int) -> Bool {
+        var before = Array(words.prefix(index))
+        if before.last == "the" { before.removeLast() }
+        if before.last == "at" { return false }
+        if ["in", "during", "over", "within"].contains(before.last ?? "") { return true }
+        let after = words.dropFirst(index + 2).first
+        return after == nil || after == "of"
     }
 
     var isQuickAction: Bool {

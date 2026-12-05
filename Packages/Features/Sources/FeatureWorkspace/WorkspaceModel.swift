@@ -55,6 +55,8 @@ public final class WorkspaceModel {
     @ObservationIgnored public var onOpenSource: @MainActor (ChatSource) -> Void = { _ in }
     @ObservationIgnored private var trackedJobs: Set<JobID> = []
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
+    /// Counted as showing the conversation, from `start` to `stop`.
+    @ObservationIgnored private var holdsChat = false
 
     public init(transcriptID: TranscriptID, services: AppServices) {
         self.transcriptID = transcriptID
@@ -71,6 +73,10 @@ public final class WorkspaceModel {
     // MARK: Lifecycle
 
     public func start() async {
+        if !holdsChat {
+            holdsChat = true
+            services.workspace.sessions.retain(chat, for: transcriptID)
+        }
         let events = services.workspace.events.stream()
         let liveStates = services.live.state()
         let jobEvents = services.jobQueue.events()
@@ -108,7 +114,12 @@ public final class WorkspaceModel {
     public func stop() async {
         tasks.forEach { $0.cancel() }
         tasks = []
-        // The chat is left alone: an answer being written is finished and kept (B-82).
+        // An answer being written is finished and kept (B-82).
+        if holdsChat {
+            holdsChat = false
+            services.workspace.sessions.release(transcriptID)
+            await chat.pageClosed()
+        }
         await notes.flush()
     }
 

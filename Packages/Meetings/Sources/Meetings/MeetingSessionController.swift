@@ -17,6 +17,8 @@ public protocol MeetingAudioSourceProviding: Sendable {
     /// Until the next call, new sources and new live-caption lanes count their time from this host time
     /// (`mach_absolute_time` units); nil ends that. Returns false when they cannot.
     func shareCaptureOrigin(_ hostTime: UInt64?) async -> Bool
+    /// What a recording of `app` is asked to hear (SCR-022); nil when these sources cannot say.
+    func capturedAudio(for app: MeetingApp) -> CapturedAudioInfo?
 }
 
 extension MeetingAudioSourceProviding {
@@ -24,6 +26,7 @@ extension MeetingAudioSourceProviding {
     public func makeMicSource() async -> any AudioSource { micSource(deviceUID: await preferredMicDeviceUID()) }
     public func videoTargetBundleID(for app: MeetingApp) -> String? { nil }
     public func shareCaptureOrigin(_ hostTime: UInt64?) async -> Bool { false }
+    public func capturedAudio(for app: MeetingApp) -> CapturedAudioInfo? { nil }
 }
 
 public struct MeetingSessionInfo: Sendable, Equatable {
@@ -120,6 +123,8 @@ public actor MeetingSessionController {
     private var attaching = false
     /// Stops in flight. `active` is already nil while the recorder is being closed.
     private var stops = 0
+    /// The meeting being stopped, so a name committed during the stop still reaches it.
+    private var stopping: Meeting?
     /// The meeting's live session is starting and not yet recorded on `active`; it already belongs to the meeting.
     private var liveStartPending = false
     private var startingMeetingID: MeetingID?
@@ -177,17 +182,28 @@ public actor MeetingSessionController {
     public func rename(_ title: String?) async {
         let name = title?.trimmingCharacters(in: .whitespacesAndNewlines)
         let given = (name?.isEmpty ?? true) ? nil : name
+        // A name that arrives during a stop belongs to the meeting being stopped, never to the next one.
+        if active == nil, !starting, var meeting = stopping {
+            meeting.title = given
+            stopping = meeting
+            try? await meetings.save(meeting)
+            await retitle(meeting.transcriptID) { self.stopping }
+            return
+        }
         requestedTitle = given
         guard var state = active else { return }
         state.meeting.title = given
         active = state
         try? await meetings.save(state.meeting)
-        guard let id = state.liveTranscriptID ?? state.meeting.transcriptID, let transcripts,
-            var header = try? await transcripts.transcript(id),
-            // Read again: a later rename may have landed meanwhile, and the latest one wins.
-            let latest = active?.meeting, latest.id == state.meeting.id
-        else { return }
-        header.title = MeetingFinalizer.title(for: latest)
+        await retitle(state.liveTranscriptID ?? state.meeting.transcriptID) {
+            active?.meeting.id == state.meeting.id ? active?.meeting : nil
+        }
+    }
+
+    /// `latest` is read after the header: a later rename may have landed meanwhile, and the latest one wins.
+    private func retitle(_ id: TranscriptID?, latest: () -> Meeting?) async {
+        guard let id, let transcripts, var header = try? await transcripts.transcript(id), let meeting = latest() else { return }
+        header.title = MeetingFinalizer.title(for: meeting)
         try? await transcripts.save(header)
     }
     public var hasUnfinishedWork: Bool { active != nil || isBusy }
@@ -278,7 +294,9 @@ public actor MeetingSessionController {
         }
         pendingPrompts[app] = nil
         let started = startedAt ?? clock.now()
-        var meeting = Meeting(app: app, startedAt: started, title: requestedTitle)
+        // A transcribe-only meeting has the live transcript alone, which hears everything.
+        let heard = record ? sources.capturedAudio(for: app) : CapturedAudioInfo(microphone: true, computerAudio: .allApps)
+        var meeting = Meeting(app: app, startedAt: started, capturedAudio: heard, title: requestedTitle)
         startingMeetingID = meeting.id
         try? await meetings.save(meeting)
         var info = MeetingSessionInfo(
@@ -536,8 +554,12 @@ public actor MeetingSessionController {
         }
         active = nil
         requestedTitle = nil
+        stopping = state.meeting
         stops += 1
-        defer { stops -= 1 }
+        defer {
+            stops -= 1
+            if stops == 0 { stopping = nil }
+        }
         state.micWatcher?.cancel()
         state.remoteWatcher?.cancel()
         await state.mic?.stop()
@@ -549,6 +571,11 @@ public actor MeetingSessionController {
             }
         }
         let liveID = await stopOwnLiveSession(state)
+        // Renamed while the capture was closing.
+        if let renamed = stopping, renamed.id == state.meeting.id, renamed.title != state.meeting.title {
+            state.meeting.title = renamed.title
+            if recording != nil { await retitle(liveID) { self.stopping } }
+        }
         if recording == nil, let liveID, let transcripts {
             // A transcribe-only meeting has no finalization pass, so its live transcript is the meeting: name it as one.
             if var header = try? await transcripts.transcript(liveID) {
@@ -568,6 +595,9 @@ public actor MeetingSessionController {
         state.meeting.endedAt = clock.now()
         state.meeting.recording = recording
         state.meeting.transcriptID = liveID
+        // No suspension between reading the latest name and saving; a later rename starts from this finished meeting.
+        if let renamed = stopping, renamed.id == state.meeting.id { state.meeting.title = renamed.title }
+        stopping = state.meeting
         try? await meetings.save(state.meeting)
         if state.info.recording { broadcaster.send(.recordingIndicator(false)) }
         var jobID: JobID?

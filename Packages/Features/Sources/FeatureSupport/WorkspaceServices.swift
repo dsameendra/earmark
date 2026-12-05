@@ -26,6 +26,23 @@ public final class WorkspaceSessions {
     /// The answer being written now, by whichever page asked. The on-device model writes one at a time.
     public var generation: Task<Void, Never>?
     public nonisolated init() {}
+    /// How many open pages show each conversation.
+    private var pages: [TranscriptID: Int] = [:]
+
+    /// A page showing `value` opened.
+    public func retain<Value: AnyObject>(_ value: Value, for id: TranscriptID) {
+        pages[id, default: 0] += 1
+        if values[id] == nil { values[id] = value }
+    }
+
+    public func release(_ id: TranscriptID) {
+        let left = (pages[id] ?? 0) - 1
+        pages[id] = left > 0 ? left : nil
+    }
+
+    public func isShown(_ id: TranscriptID) -> Bool { pages[id] != nil }
+
+    public func discard(_ id: TranscriptID) { values[id] = nil }
 
     public func value<Value: AnyObject>(for id: TranscriptID, make: () -> Value) -> Value {
         if let existing = values[id] as? Value { return existing }

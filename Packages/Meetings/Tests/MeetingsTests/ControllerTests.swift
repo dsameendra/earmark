@@ -769,3 +769,33 @@ struct ControllerTests {
         await rig.controller.shutdown()
     }
 }
+
+@Suite("Stopping and what was captured", .timeLimit(.minutes(1)))
+struct StopAndCaptureTests {
+    @Test("a name committed while the meeting is being stopped still reaches it, and not the next one")
+    func renameDuringStop() async throws {
+        let rig = Rig()
+        let latch = Latch()
+        #expect(await rig.controller.startSession(app: .zoom, transcribe: false, record: true))
+        rig.recorder.stopHold.withLock { $0 = latch }
+        let stopping = Task { await rig.controller.stopSession() }
+        for _ in 0..<500 where await !rig.logRef.entries.contains("recorder.stop") { try await Task.sleep(for: .milliseconds(5)) }
+        await rig.controller.rename("Roadmap")
+        await latch.open()
+        _ = await stopping.value
+        #expect(try await rig.meetings.meetings().map(\.title) == ["Roadmap"])
+        #expect(try await rig.meetings.meetings().first?.recording != nil)
+        #expect(await rig.controller.meetingTitle == nil)
+    }
+
+    @Test("a meeting records which audio was asked for")
+    func capturedAudio() async throws {
+        let rig = Rig()
+        #expect(await rig.controller.startSession(app: .zoom, transcribe: true, record: false))
+        #expect(
+            try await rig.meetings.meetings().first?.capturedAudio
+                == CapturedAudioInfo(microphone: true, computerAudio: .allApps))
+        _ = await rig.controller.stopSession()
+        #expect(try await rig.meetings.meetings().first?.capturedAudio != nil)
+    }
+}

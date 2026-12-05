@@ -362,6 +362,11 @@ struct RecorderTests {
         var mic: AsyncStream<AudioChunk>.Continuation!
         let micStream = AsyncStream<AudioChunk> { mic = $0 }
         try await rec.start(config: RecordingConfig(directory: dir, includeVideo: true), mic: micStream, remote: stream([]))
+        // Video starts beside the audio: fill the disk only once it is being recorded.
+        for _ in 0..<500 {
+            if (try? RecordingManifest.read(from: dir))?.includesVideo == true { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
         disk.set(100)
         mic.yield(tone(seconds: 1, start: 0))
         for _ in 0..<500 {

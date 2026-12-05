@@ -175,8 +175,9 @@ public final class WorkspaceModel {
         // Everything still on the draft was written on the live clock.
         let offset = await services.settings.value(for: SettingsKey.meetingLiveStartOffset(transcriptID), as: TimeInterval.self) ?? 0
         let asked = (try? await services.workspace.chat.messages(for: transcriptID)) ?? []
-        // Listed before the move: only what is still on the draft has slide times on the live clock.
-        let leftFiles = (try? await services.workspace.attachments.attachments(for: transcriptID)) ?? []
+        // Read before the move: only what is still on the draft is on the live clock, and a second hand-over running at the
+        // same time must write the same times, not shift them again.
+        let leftLinks = await slideLinks(of: transcriptID)
         if var late = try? await repository.notes(for: transcriptID) {
             late.markdown = LiveClock.shifting(late.markdown, by: offset)
             let current = try? await repository.notes(for: final)
@@ -198,7 +199,7 @@ public final class WorkspaceModel {
                 moved.transcriptID = final
                 try? await services.workspace.chat.save(moved)
             }
-            if offset > 0 { await shiftSlideLinks(of: leftFiles, by: offset) }
+            if offset > 0 { await shift(leftLinks, by: offset) }
         } catch {
             // The draft keeps what it has; the final transcript says where it is.
             var notice = await finalizationNotice(of: final)
@@ -209,12 +210,20 @@ public final class WorkspaceModel {
         onSuperseded(final)
     }
 
-    private func shiftSlideLinks(of files: [Attachment], by offset: TimeInterval) async {
+    private func slideLinks(of id: TranscriptID) async -> [AttachmentID: [SlideLink]] {
         let attachments = services.workspace.attachments
-        for file in files {
-            guard let links = try? await attachments.links(for: file.id), !links.isEmpty else { continue }
+        var found: [AttachmentID: [SlideLink]] = [:]
+        for file in (try? await attachments.attachments(for: id)) ?? [] {
+            if let links = try? await attachments.links(for: file.id), !links.isEmpty { found[file.id] = links }
+        }
+        return found
+    }
+
+    private func shift(_ snapshot: [AttachmentID: [SlideLink]], by offset: TimeInterval) async {
+        let attachments = services.workspace.attachments
+        for (id, links) in snapshot {
             let moved = links.map { SlideLink(attachmentID: $0.attachmentID, page: $0.page, time: $0.time + offset) }
-            try? await attachments.replaceLinks(moved, for: file.id)
+            try? await attachments.replaceLinks(moved, for: id)
         }
     }
 

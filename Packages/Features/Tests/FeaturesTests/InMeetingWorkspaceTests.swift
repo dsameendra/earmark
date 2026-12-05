@@ -99,6 +99,24 @@ private struct UnmovableNotes: NotesRepository {
     func moveWorkspace(from: TranscriptID, to: TranscriptID) async throws { throw AppError.other("busy") }
 }
 
+/// Moves nothing until two callers are waiting, so both hand-overs have read the draft first.
+private actor PairedMoveNotes: NotesRepository {
+    private let base = InMemoryNotes()
+    private var waiting: CheckedContinuation<Void, Never>?
+    func notes(for transcript: TranscriptID) async throws -> TranscriptNotes? { try await base.notes(for: transcript) }
+    func save(_ notes: TranscriptNotes) async throws { try await base.save(notes) }
+    func versions(for transcript: TranscriptID) async throws -> [NotesVersion] { try await base.versions(for: transcript) }
+    func save(_ version: NotesVersion) async throws { try await base.save(version) }
+    func moveWorkspace(from: TranscriptID, to: TranscriptID) async throws {
+        if let first = waiting {
+            waiting = nil
+            first.resume()
+        } else {
+            await withCheckedContinuation { waiting = $0 }
+        }
+    }
+}
+
 @MainActor
 private func settle(_ condition: @MainActor () async -> Bool) async {
     for _ in 0..<300 {
@@ -249,6 +267,31 @@ struct InMeetingWorkspaceTests {
         // The in-memory notes repository moves nothing for attachments, so only the times are checked.
         #expect(try await attachments.links(for: deck.id).map(\.time) == [23])
         await page.stop()
+    }
+
+    @Test("two hand-overs at once shift slide times once")
+    func concurrentHandOvers() async throws {
+        let meetingID = MeetingID()
+        let draft = Transcript(title: "Draft", source: .meeting, meetingID: meetingID)
+        let final = Transcript(title: "Final", source: .meeting, meetingID: meetingID, revisionOf: draft.id)
+        var services = services(ScriptedIntelligence(), [draft, final])
+        services.meetings = InMemoryMeetings(items: [Meeting(id: meetingID, app: .zoom, startedAt: Date(), transcriptID: final.id)])
+        services.workspace = WorkspaceServices(
+            folders: InMemoryFolders(), notes: PairedMoveNotes(), attachments: InMemoryAttachments(), chat: InMemoryChat())
+        await services.settings.set(3.0, for: SettingsKey.meetingLiveStartOffset(draft.id))
+        let deck = AppCore.Attachment(
+            transcriptID: draft.id, role: .slides, kind: .images, title: "Captured slides", relativePath: "captured", pageCount: 1)
+        let attachments = services.workspace.attachments
+        try await attachments.save(deck)
+        try await attachments.replaceLinks([SlideLink(attachmentID: deck.id, page: 0, time: 20)], for: deck.id)
+        let first = WorkspaceModel(transcriptID: draft.id, services: services)
+        let second = WorkspaceModel(transcriptID: draft.id, services: services)
+        async let one: Void = first.start()
+        async let two: Void = second.start()
+        _ = await (one, two)
+        #expect(try await attachments.links(for: deck.id).map(\.time) == [23])
+        await first.stop()
+        await second.stop()
     }
 
     @Test("a live draft whose notes cannot be moved can still be opened")

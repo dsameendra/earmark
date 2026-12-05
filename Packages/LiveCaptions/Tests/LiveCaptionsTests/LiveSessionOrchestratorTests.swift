@@ -840,7 +840,8 @@ extension TranscriptionBacklogTests {
             transcripts: InMemoryTranscriptRepository(), postProcessor: StubPostProcessor(), options: testOptions())
         let behind = Recorder(orchestrator.transcriptionBehind())
         try await orchestrator.start(LiveSessionConfig(source: .mic(deviceUID: nil)))
-        for index in 0..<30 { source.send(chunk(Double(index) * 0.1)) }
+        // Exactly two seconds: the last chunk flips the answer, and none is left to report afterwards.
+        for index in 0..<20 { source.send(chunk(Double(index) * 0.1)) }
         #expect(await waitUntil { behind.last == true })
         source.report(.interrupted)
         #expect(await waitUntil { behind.last == false })

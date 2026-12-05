@@ -548,6 +548,9 @@ public actor MeetingFinalizer {
         let files = (try? await deps.attachments?.attachments(for: draft)) ?? []
         let written = try? await workspace.notes(for: draft)
         let asked = (try? await deps.chat?.messages(for: draft)) ?? []
+        // The times as they were on the draft, so a page handing over at the same moment cannot make them shift twice.
+        var timed: [AttachmentID: [SlideLink]] = [:]
+        for file in files { timed[file.id] = try? await deps.attachments?.links(for: file.id) }
         do {
             do { try await workspace.moveWorkspace(from: draft, to: final) } catch {
                 try await workspace.moveWorkspace(from: draft, to: final)  // one retry: usually a busy database
@@ -572,10 +575,9 @@ public actor MeetingFinalizer {
             }
         }
         guard let attachments = deps.attachments else { return nil }
-        for file in files {
-            guard let links = try? await attachments.links(for: file.id), !links.isEmpty else { continue }
+        for (id, links) in timed where !links.isEmpty {
             let moved = links.map { SlideLink(attachmentID: $0.attachmentID, page: $0.page, time: $0.time + offset) }
-            try? await attachments.replaceLinks(moved, for: file.id)
+            try? await attachments.replaceLinks(moved, for: id)
         }
         return nil
     }

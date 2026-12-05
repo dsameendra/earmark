@@ -42,6 +42,9 @@ public struct RecordingManifest: Codable, Sendable, Equatable {
     public var relativeDirectory: String?
     /// How long after the audio began the first video frame arrived. Nil in older recordings and until video stops.
     public var videoStartOffset: TimeInterval? = nil
+    /// How long after the recording began the live transcript did. Notes, slides and bookmarks made during the meeting
+    /// are on the live clock and move by this much. Nil without live transcription and in older recordings.
+    public var liveStartOffset: TimeInterval? = nil
 
     public func write(to directory: URL) throws {
         let encoder = JSONEncoder()

@@ -130,3 +130,26 @@ public struct TextHighlight: Codable, Sendable, Hashable, Identifiable {
         self.time = time
     }
 }
+
+/// Highlights made on a live draft, moved to the transcript that replaces it.
+public enum HighlightCarry {
+    /// Keeps a highlight whose segment survived; otherwise puts it on the line that was said at the same time (`offset`
+    /// moves the draft's clock onto the final one). The word range is kept only while the words are the same.
+    public static func remap(
+        _ highlights: [TextHighlight], from draft: [Segment], to final: [Segment], offset: TimeInterval = 0
+    ) -> [TextHighlight] {
+        highlights.compactMap { highlight in
+            if final.contains(where: { $0.id == highlight.segmentID }) { return highlight }
+            guard let old = draft.first(where: { $0.id == highlight.segmentID }) else { return nil }
+            let start = old.start + offset
+            let end = old.end + offset
+            func overlap(_ segment: Segment) -> TimeInterval { min(segment.end, end) - max(segment.start, start) }
+            guard let match = final.max(by: { overlap($0) < overlap($1) }), overlap(match) > 0 else { return nil }
+            var moved = highlight
+            moved.segmentID = match.id
+            moved.time = match.start
+            if match.text != old.text { moved.wordRange = nil }
+            return moved
+        }
+    }
+}

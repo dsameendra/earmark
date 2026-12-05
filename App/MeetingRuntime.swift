@@ -3,6 +3,7 @@ import EarmarkIntelligence
 import AppKit
 import AudioCapture
 import Diarization
+import FeatureEditor
 import FeatureSupport
 import Foundation
 import Jobs
@@ -355,19 +356,42 @@ struct MeetingFinalization: Sendable {
                 dependencies: FinalizerDependencies(
                     engine: engine, diarizer: diarizer, embeddings: embeddings, matcher: DiarizationVoiceMatcher(),
                     transcripts: database.transcripts, meetings: database.meetings, media: database.media,
-                    voiceProfiles: database.voiceProfiles, models: models, workspace: database.notes),
+                    voiceProfiles: database.voiceProfiles, models: models, workspace: database.notes,
+                    attachments: database.attachments),
                 config: config)
             let progress = finalizer.progress()
             let follower = Task {
                 for await step in progress { await context.progress(step.fraction) }
             }
             defer { follower.cancel() }
+            // Read first: a pass that keeps the live lines moves them off the draft.
+            let draftID = context.job.transcriptID
+            var draftLines: [Segment] = []
+            if let draftID { draftLines = (try? await database.transcripts.segments(for: draftID)) ?? [] }
             let result = try await finalizer.run(job: context.job)
+            if let draftID, draftID != result.transcriptID {
+                await carryHighlights(from: draftID, lines: draftLines, to: result.transcriptID, directory: context.job.input)
+            }
             let draft = result.meeting.transcriptID
             Task { await autoSummarize(result.transcriptID, draft: draft) }
             return JobHandlerResult(
                 transcriptID: result.transcriptID, title: MeetingFinalizer.title(for: result.meeting))
         }
+    }
+
+    /// Highlights are the editor's own data (kept in settings), so they are moved here.
+    private func carryHighlights(from draft: TranscriptID, lines: [Segment], to final: TranscriptID, directory: URL?) async {
+        let key = EditorSettingsKey.highlights(draft)
+        guard let highlights = await settings.value(for: key, as: [TextHighlight].self), !highlights.isEmpty,
+            let finalLines = try? await database.transcripts.segments(for: final)
+        else { return }
+        var offset: TimeInterval = 0
+        if let directory { offset = (try? RecordingManifest.read(from: directory))?.liveStartOffset ?? 0 }
+        let moved = HighlightCarry.remap(highlights, from: lines, to: finalLines, offset: offset)
+        let finalKey = EditorSettingsKey.highlights(final)
+        let existing = await settings.value(for: finalKey, as: [TextHighlight].self) ?? []
+        let added = moved.filter { highlight in !existing.contains { $0.id == highlight.id } }
+        if !added.isEmpty { await settings.set(existing + added, for: finalKey) }
     }
 
     /// "Summarise automatically when a meeting finishes" (off by default): writes the summary into the notes, keeping whatever

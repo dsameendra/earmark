@@ -378,6 +378,24 @@ struct LiveSessionOrchestratorTests {
         _ = await orchestrator.stop()
     }
 
+    @Test("the microphone lane's saved segments are the user's, shown as You")
+    func youIsSaved() async throws {
+        let mic = ManualAudioSource(tag: .mic(deviceUID: nil))
+        let transcripts = InMemoryTranscriptRepository()
+        let orchestrator = LiveSessionOrchestrator(
+            audio: StubAudio(lanes: [LiveAudioLane(label: "You", source: mic, diarize: false)]),
+            engines: StubEngines([ScriptedEngine([.events([.final(segment("from me", 0, 1))])])]), transcripts: transcripts,
+            postProcessor: StubPostProcessor(), options: testOptions())
+        let lines = Recorder(orchestrator.lines())
+        try await orchestrator.start(LiveSessionConfig(source: .micAndSystem(deviceUID: nil, lanes: true), saveAsTranscript: true))
+        mic.send(chunk(0))
+        #expect(await waitUntil { lines.last?.isEmpty == false })
+        let id = try #require(await orchestrator.stop())
+        let header = try #require(try await transcripts.transcript(id))
+        #expect(header.speakers.map(\.name) == ["You"])
+        #expect(try await transcripts.segments(for: id).map(\.speakerID) == [header.speakers.first?.id])
+    }
+
     // MARK: health (LIVE-AC-05, LIVE-AC-15)
 
     @Test("Silent capture and device fallback are relayed as events; the session continues")

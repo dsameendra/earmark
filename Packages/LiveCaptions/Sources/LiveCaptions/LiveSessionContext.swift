@@ -36,6 +36,8 @@ final class SessionContext {
     var finalIndex: [SegmentID: Int] = [:]
     var dirty: Set<SegmentID> = []
     var speakers: [Int: Speaker] = [:]
+    /// The user's own speaker, when the microphone has a lane of its own.
+    var you: Speaker?
 
     // Tasks
     var pumpTasks: [Task<Void, Never>] = []
@@ -71,6 +73,16 @@ final class SessionContext {
     }
 
     func laneLabel(_ lane: Int) -> String? { lanes.indices.contains(lane) ? lanes[lane].label : nil }
+
+    static let youLabel = "You"
+
+    /// Persisted speaker of the "You" lane (created lazily).
+    func youSpeaker() -> Speaker {
+        if let you { return you }
+        let made = Speaker(name: Self.youLabel, colorHex: "#0A84FF")
+        you = made
+        return made
+    }
 
     /// Persisted speaker for a live display index (created lazily; stable ids for the session).
     func speaker(forIndex index: Int) -> Speaker {

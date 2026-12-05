@@ -99,6 +99,8 @@ private final class FakeRecorder: BookmarkingRecorder {
     }
     var isRecording: Bool { state.withLock { $0.started } }
     func addBookmark(at time: TimeInterval, note: String) async { state.withLock { $0.bookmarks.append((time, note)) } }
+    let liveStart = Mutex<TimeInterval?>(nil)
+    func setLiveStartOffset(_ seconds: TimeInterval) async { liveStart.withLock { $0 = seconds } }
 }
 
 private actor FakeJobs: JobQueue {
@@ -266,6 +268,14 @@ struct ControllerTests {
     }
 
     // MTG-AC-03 / -04
+    @Test("a recorded meeting saves where the live clock started on the recording's")
+    func liveStartOffsetSaved() async {
+        let rig = Rig()
+        await rig.controller.startSession(app: .zoom, transcribe: true, record: true)
+        #expect(rig.recorder.liveStart.withLock { $0 } == 0)
+        await rig.controller.stopSession()
+    }
+
     @Test("default policy prompts instead of starting")
     func askFirstPrompts() async {
         let rig = Rig()

@@ -28,7 +28,8 @@ private struct Rig {
 
     func finalizer(
         engine: ScriptedEngine? = nil, diarizer: FakeDiarizer? = nil, embeddings: FakeEmbeddings? = nil, profiles: [VoiceProfile] = [],
-        models: (any ModelManaging)? = nil, config: FinalizationConfig = FinalizationConfig(), workspace: (any NotesRepository)? = nil
+        models: (any ModelManaging)? = nil, config: FinalizationConfig = FinalizationConfig(), workspace: (any NotesRepository)? = nil,
+        attachments: (any AttachmentRepository)? = nil
     ) -> MeetingFinalizer {
         let eng =
             engine
@@ -38,7 +39,7 @@ private struct Rig {
         return MeetingFinalizer(
             dependencies: FinalizerDependencies(
                 engine: eng, diarizer: diarizer, embeddings: embeddings, transcripts: transcripts, meetings: meetings, media: media,
-                voiceProfiles: InMemoryProfiles(profiles), models: models, workspace: workspace),
+                voiceProfiles: InMemoryProfiles(profiles), models: models, workspace: workspace, attachments: attachments),
             config: config)
     }
 
@@ -465,9 +466,98 @@ struct FinalizationHelperTests {
 
 private actor MovingNotes: NotesRepository {
     var moves: [(TranscriptID, TranscriptID)] = []
+    private let fails: Bool
+    init(fails: Bool = false) { self.fails = fails }
     func notes(for transcript: TranscriptID) async throws -> TranscriptNotes? { nil }
     func save(_ notes: TranscriptNotes) async throws {}
     func versions(for transcript: TranscriptID) async throws -> [NotesVersion] { [] }
     func save(_ version: NotesVersion) async throws {}
-    func moveWorkspace(from: TranscriptID, to: TranscriptID) async throws { moves.append((from, to)) }
+    func moveWorkspace(from: TranscriptID, to: TranscriptID) async throws {
+        if fails { throw AppError.other("busy") }
+        moves.append((from, to))
+    }
 }
+
+/// 1.2.4: what the user did on the live draft arrives on the final transcript, on the recording's clock.
+@Suite("Carried over from the live draft", .timeLimit(.minutes(1)))
+struct LiveCarryOverTests {
+    @Test("bookmarks and slide times move by where the live clock started, once")
+    func bookmarksAndSlides() async throws {
+        let rig = Rig()
+        let draft = TranscriptID()
+        await rig.transcripts.seed(draft, segments: [segment(0, 2, "live words")])
+        try await rig.transcripts.save(TranscriptBookmark(transcriptID: draft, time: 4, note: "from the page"))
+        let notes = MovingNotes()
+        let slides = SlideStore(draft: draft)
+        var input = rig.input
+        input.live = LiveContext(transcriptID: draft)
+        input.liveStartOffset = 3
+        input.bookmarks = [RecordingManifest.Bookmark(time: 9, note: "hotkey")]
+        let result = try await rig.finalizer(workspace: notes, attachments: slides).finalize(input)
+        let bookmarks = try await rig.transcripts.bookmarks(for: result.transcriptID)
+        #expect(bookmarks.map(\.note).sorted() == ["from the page", "hotkey"])
+        #expect(bookmarks.first { $0.note == "from the page" }?.time == 7)
+        #expect(bookmarks.first { $0.note == "hotkey" }?.time == 9)
+        #expect(await slides.saved.map(\.time) == [8])
+
+        var again = input
+        again.meeting = result.meeting
+        await slides.movedAway()
+        _ = try await rig.finalizer(workspace: notes, attachments: slides).finalize(again)
+        #expect(try await rig.transcripts.bookmarks(for: result.transcriptID).count == 2)
+        #expect(await slides.saved.map(\.time) == [8])
+    }
+
+    @Test("names given to speakers and to the user are kept")
+    func speakerNames() async throws {
+        let rig = Rig()
+        let draft = TranscriptID()
+        let me = Speaker(name: "Dana", colorHex: "#0A84FF")
+        let them = Speaker(name: "Priya", colorHex: "#30D158")
+        try await rig.transcripts.save(Transcript(id: draft, title: "Standup", source: .meeting, speakers: [me, them]))
+        var heard = segment(0, 3, "their live words")
+        heard.speakerID = them.id
+        await rig.transcripts.seed(draft, segments: [heard])
+        var input = rig.input
+        input.live = LiveContext(transcriptID: draft)
+        input.liveStartOffset = 3
+        let diarizer = FakeDiarizer(log: rig.log, result: .success([SpeakerTurn(range: TimeRange(start: 3, end: 6), slot: 0)]))
+        let result = try await rig.finalizer(diarizer: diarizer).finalize(input)
+        let header = try #require(await rig.transcripts.transcript(result.transcriptID))
+        #expect(header.speakers.map(\.name) == ["Dana", "Priya"])
+    }
+
+    @Test("notes that cannot be moved leave the draft listed and are reported")
+    func failedMove() async throws {
+        let rig = Rig()
+        let draft = TranscriptID()
+        var input = rig.input
+        input.live = LiveContext(transcriptID: draft)
+        let result = try await rig.finalizer(workspace: MovingNotes(fails: true)).finalize(input)
+        let header = try #require(await rig.transcripts.transcript(result.transcriptID))
+        #expect(header.revisionOf == nil)
+        #expect(result.warnings.contains { if case .notesNotMoved = $0 { true } else { false } })
+    }
+}
+
+/// One slide file with one link on the draft.
+private actor SlideStore: AttachmentRepository {
+    let file: AppCore.Attachment
+    var saved = [SlideLink]()
+    private var onDraft = true
+    private let draft: TranscriptID
+    init(draft: TranscriptID) {
+        self.draft = draft
+        file = AppCore.Attachment(transcriptID: draft, role: .slides, kind: .pdf, title: "Deck", relativePath: "deck.pdf", pageCount: 3)
+        saved = [SlideLink(attachmentID: file.id, page: 1, time: 5)]
+    }
+    func movedAway() { onDraft = false }
+    func attachments(for transcript: TranscriptID) async throws -> [AppCore.Attachment] { transcript == draft && onDraft ? [file] : [] }
+    func save(_ attachment: AppCore.Attachment) async throws {}
+    func softDelete(_ id: AttachmentID) async throws {}
+    func pages(for attachment: AttachmentID) async throws -> [AttachmentPage] { [] }
+    func replacePages(_ pages: [AttachmentPage], for attachment: AttachmentID) async throws {}
+    func links(for attachment: AttachmentID) async throws -> [SlideLink] { saved }
+    func replaceLinks(_ links: [SlideLink], for attachment: AttachmentID) async throws { saved = links }
+}
+

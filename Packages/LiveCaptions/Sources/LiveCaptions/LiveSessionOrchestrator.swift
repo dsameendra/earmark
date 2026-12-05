@@ -419,6 +419,8 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
             p.languageCode = Self.knownLanguage(p.languageCode) ?? Self.knownLanguage(ctx.detectedLanguage) ?? Self.knownLanguage(ctx.fixedLanguage)
             let label = ctx.diarizedLanes.contains(lane) ? ctx.timeline.label(for: p.range) : nil
             if let index = label?.index { p.speakerID = ctx.speaker(forIndex: index).id }
+            // The microphone's own lane is the user, in the saved transcript as on screen.
+            if !ctx.diarizedLanes.contains(lane), ctx.laneLabel(lane) == SessionContext.youLabel { p.speakerID = ctx.youSpeaker().id }
             let isRevision = ctx.finalIndex[p.id] != nil
             ctx.record(p)
             let hidden = p.isIgnored || p.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -632,7 +634,8 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
         let batch = ctx.dirty.compactMap { sid in ctx.finalIndex[sid].map { ctx.finals[$0] } }.sorted { $0.start < $1.start }
         var languages = Set(ctx.finals.compactMap(\.languageCode))
         if let fixed = ctx.fixedLanguage { languages.insert(fixed) }
-        let usedSpeakers = ctx.speakers.keys.sorted().compactMap { ctx.speakers[$0] }
+        var usedSpeakers = ctx.speakers.keys.sorted().compactMap { ctx.speakers[$0] }
+        if let you = ctx.you { usedSpeakers.insert(you, at: 0) }
         var header = Transcript(
             id: id, title: ctx.transcriptTitle, source: .liveCaptions, duration: ctx.clock.now, languages: languages,
             speakers: usedSpeakers, createdAt: ctx.createdAt, modifiedAt: options.now())

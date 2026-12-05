@@ -6,6 +6,12 @@ import Foundation
 /// A recorder that can also persist bookmarks into the crash-safe manifest (MTG-AC-14).
 public protocol BookmarkingRecorder: Recorder {
     func addBookmark(at time: TimeInterval, note: String) async
+    /// Saves where the live transcript's clock starts on the recording's.
+    func setLiveStartOffset(_ seconds: TimeInterval) async
+}
+
+extension BookmarkingRecorder {
+    public func setLiveStartOffset(_ seconds: TimeInterval) async {}
 }
 
 public struct MeetingRecorderConfig: Sendable {
@@ -189,6 +195,13 @@ public actor MeetingRecorder: BookmarkingRecorder {
     public func addBookmark(at time: TimeInterval, note: String) async {
         guard var manifest, let directory, state == .recording || state == .halted else { return }
         manifest.bookmarks.append(RecordingManifest.Bookmark(time: time, note: note))
+        self.manifest = manifest
+        try? manifest.write(to: directory)
+    }
+
+    public func setLiveStartOffset(_ seconds: TimeInterval) async {
+        guard var manifest, let directory, state == .recording || state == .halted else { return }
+        manifest.liveStartOffset = seconds
         self.manifest = manifest
         try? manifest.write(to: directory)
     }

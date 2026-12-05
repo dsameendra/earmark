@@ -71,6 +71,8 @@ public actor MeetingSessionController {
         /// When capture actually began; bookmark times and the recording timeline are measured from here, not from the
         /// detector's (earlier) meeting start.
         var timelineStart: Date
+        /// When the recording's own time zero was, if there is one.
+        var recordingStartedAt: Date?
         var startedLive = false
         var liveTranscriptID: TranscriptID?
         var bookmarks: [RecordingManifest.Bookmark] = []
@@ -230,6 +232,7 @@ public actor MeetingSessionController {
                         languageMode: captions.language, diarize: true, translateTo: captions.translateTo, saveAsTranscript: true))
                 // Remember which live session is this meeting's, so stopping the meeting never touches another one.
                 state.startedLive = true
+                await noteLiveStart(&state)
                 state.liveTranscriptID = await live.activeTranscriptID()
                 await adoptLiveTranscript(&state)
             } catch {
@@ -244,12 +247,19 @@ public actor MeetingSessionController {
             try? await meetings.save(meeting)
             return
         }
-        state.timelineStart = clock.now()
+        // Bookmarks count on the recording's clock; without a recording, on the live transcript's.
+        state.timelineStart = state.recordingStartedAt ?? clock.now()
         active = state
         broadcaster.send(.sessionStarted(info))
         if info.recording { broadcaster.send(.recordingIndicator(true)) }
         // The meeting ended while capture was still starting: finish it now instead of recording an empty room forever.
         if endedWhileStarting { _ = await stopSession() }
+    }
+
+    /// The live transcript's time zero on the recording's clock: the live session starts after the recorder does.
+    private func noteLiveStart(_ state: inout Active) async {
+        guard let began = state.recordingStartedAt else { return }
+        await state.recorder?.setLiveStartOffset(max(0, clock.now().timeIntervalSince(began)))
     }
 
     static let captionsBusyRecording =
@@ -288,6 +298,7 @@ public actor MeetingSessionController {
             broadcaster.send(.recordingFailed(reason: "Microphone unavailable: \(error)"))
             return
         }
+        let micStartedAt = clock.now()
         var remoteStream = AsyncStream<AudioChunk> { $0.finish() }
         do {
             remoteStream = try await remote.start()
@@ -332,6 +343,7 @@ public actor MeetingSessionController {
         }
         state.mic = mic
         state.recorder = recorder
+        state.recordingStartedAt = micStartedAt
         state.directory = directory
     }
 

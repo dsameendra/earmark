@@ -71,4 +71,16 @@ struct LiveEditorTests {
         #expect(stored.duration == 300)
         #expect(stored.speakers == [Fixtures.alice])
     }
+
+    @Test func highlightsFollowTheLineSaidAtTheSameTime() {
+        let draft = [Segment(start: 0, end: 4, text: "ship it friday"), Segment(start: 20, end: 24, text: "gone")]
+        let final = [Segment(start: 1, end: 3, text: "Other"), Segment(start: 3, end: 8, text: "Ship it Friday.")]
+        let kept = TextHighlight(segmentID: draft[0].id, wordRange: 0...1, note: "deadline", time: 0)
+        let lost = TextHighlight(segmentID: draft[1].id, time: 20)
+        let moved = HighlightCarry.remap([kept, lost], from: draft, to: final, offset: 3)
+        #expect(moved.map(\.segmentID) == [final[1].id])
+        #expect(moved.first?.note == "deadline")
+        #expect(moved.first?.wordRange == nil)
+        #expect(moved.first?.time == 3)
+    }
 }

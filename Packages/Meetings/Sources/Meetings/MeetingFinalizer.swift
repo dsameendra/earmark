@@ -19,6 +19,8 @@ public enum FinalizationWarning: Sendable, Equatable {
     case voiceMatchingFailed(reason: String)
     /// The window video could not be joined to the audio; the transcript keeps the audio and the video file stays on disk.
     case videoNotAttached(reason: String)
+    /// Notes, files and chat could not be moved; the live draft stays visible so they are not lost.
+    case notesNotMoved(reason: String)
 }
 
 public enum FinalizationError: Error, Equatable, Sendable {
@@ -83,10 +85,13 @@ public struct FinalizationInput: Sendable {
     public var recording: Recording
     public var live: LiveContext?
     public var bookmarks: [RecordingManifest.Bookmark]
+    /// Where the live transcript's clock starts on the recording's.
+    public var liveStartOffset: TimeInterval
     public init(
         meeting: Meeting, recordingDirectory: URL, recording: Recording, live: LiveContext? = nil,
-        bookmarks: [RecordingManifest.Bookmark] = []
+        bookmarks: [RecordingManifest.Bookmark] = [], liveStartOffset: TimeInterval = 0
     ) {
+        self.liveStartOffset = liveStartOffset
         self.meeting = meeting
         self.recordingDirectory = recordingDirectory
         self.recording = recording
@@ -115,12 +120,15 @@ public struct FinalizerDependencies: Sendable {
     public var models: (any ModelManaging)?
     /// Notes, files and chat a user added to the live draft move to the final transcript (SCR-019).
     public var workspace: (any NotesRepository)?
+    /// Slide times recorded during the meeting move onto the recording's clock.
+    public var attachments: (any AttachmentRepository)?
     public init(
         engine: any TranscriptionEngine, diarizer: (any Diarizer)? = nil, embeddings: (any SpeakerEmbeddingProvider)? = nil,
         matcher: any VoiceProfileMatching = DistanceVoiceProfileMatcher(), transcripts: any TranscriptRepository,
         meetings: any MeetingRepository, media: any MediaRepository, voiceProfiles: (any VoiceProfileRepository)? = nil,
-        models: (any ModelManaging)? = nil, workspace: (any NotesRepository)? = nil
+        models: (any ModelManaging)? = nil, workspace: (any NotesRepository)? = nil, attachments: (any AttachmentRepository)? = nil
     ) {
+        self.attachments = attachments
         self.workspace = workspace
         self.engine = engine
         self.diarizer = diarizer
@@ -180,7 +188,8 @@ public actor MeetingFinalizer {
         return try await finalize(
             FinalizationInput(
                 meeting: meeting, recordingDirectory: directory, recording: published,
-                live: LiveContext(transcriptID: queued.transcriptID), bookmarks: manifest.bookmarks),
+                live: LiveContext(transcriptID: queued.transcriptID), bookmarks: manifest.bookmarks,
+                liveStartOffset: manifest.liveStartOffset ?? 0),
             jobID: queued.id)
     }
 
@@ -283,13 +292,15 @@ public actor MeetingFinalizer {
                 warnings.append(.diarizationFailed(reason: String(describing: error)))
             }
         }
-        if !offlineTurns, let live = input.live, !live.liveTurns.isEmpty { turns = live.liveTurns }
         try Task.checkCancellation()
+        // What the user saw and named during the meeting, read late so a name given during the slow passes counts.
+        let live = await liveContext(input)
+        if !offlineTurns, let live, !live.liveTurns.isEmpty { turns = live.liveTurns }
 
         // 4. Reconcile live slots with the offline pass and build the speakers.
-        let reconciled = offlineTurns ? SpeakerReconciler.mapLiveSlots(live: input.live?.liveTurns ?? [], offline: turns) : [:]
+        let reconciled = offlineTurns ? SpeakerReconciler.mapLiveSlots(live: live?.liveTurns ?? [], offline: turns) : [:]
         var slotSpeakers = buildSpeakers(
-            turns: turns, live: input.live,
+            turns: turns, live: live,
             liveToSlot: offlineTurns ? reconciled : Dictionary(uniqueKeysWithValues: Set(turns.map(\.slot)).map { ($0, $0) }))
 
         // 5. Voice profiles for speakers nobody has named yet.
@@ -306,17 +317,18 @@ public actor MeetingFinalizer {
         try Task.checkCancellation()
 
         // 6. Assemble: label by track, drop echo, order by time.
-        let you = input.live?.youSpeaker ?? Speaker(name: config.userSpeakerName, colorHex: Self.youColor)
+        let you = live?.youSpeaker ?? Speaker(name: config.userSpeakerName, colorHex: Self.youColor)
         var assembly = assemble(
             mic: micSegments, remote: remoteSegments, liveFallback: liveFallback, turns: turns, slotSpeakers: &slotSpeakers, you: you)
         if liveFallback != nil, let liveID = input.live?.transcriptID {
             assembly.speakers = (try? await deps.transcripts.transcript(liveID))?.speakers ?? []
+            assembly.segments = assembly.segments.map { Self.shifted($0, by: input.liveStartOffset) }
         }
 
         // 7. Save: media, transcript header, segments, bookmarks, then link the meeting.
         report(.saving, 0.92)
         let movie = await attachableMovie(&meeting, input: input, warnings: &warnings)
-        let finalID = try await persist(&meeting, input: input, assembly: assembly, movie: movie)
+        let finalID = try await persist(&meeting, input: input, assembly: assembly, movie: movie, warnings: &warnings)
         return FinalizationResult(
             meeting: meeting, transcriptID: finalID, warnings: warnings, voiceSuggestions: suggestions,
             droppedEchoSegments: assembly.droppedEcho)
@@ -407,7 +419,8 @@ public actor MeetingFinalizer {
     }
 
     private func persist(
-        _ meeting: inout Meeting, input: FinalizationInput, assembly: Assembly, movie: RecordingTrack?
+        _ meeting: inout Meeting, input: FinalizationInput, assembly: Assembly, movie: RecordingTrack?,
+        warnings: inout [FinalizationWarning]
     ) async throws -> TranscriptID {
         let finalID = Self.finalTranscriptID(meeting: meeting, live: input.live)
         let audioTrack = [RecordingTrack.Role.mix, .remote, .mic].lazy
@@ -440,13 +453,91 @@ public actor MeetingFinalizer {
         try await deps.transcripts.save(transcript)
         try await deps.transcripts.replaceSegments(assembly.segments, for: finalID)
         // Notes, slides and chat written during the meeting belong to the final transcript now; the live draft is hidden.
-        if let draft = input.live?.transcriptID, draft != finalID { try? await deps.workspace?.moveWorkspace(from: draft, to: finalID) }
-        for bookmark in input.bookmarks {
-            try await deps.transcripts.save(TranscriptBookmark(transcriptID: finalID, time: bookmark.time, note: bookmark.note))
+        let draft = input.live?.transcriptID.flatMap { $0 == finalID ? nil : $0 }
+        if let draft, let reason = await moveWorkspace(from: draft, to: finalID, offset: input.liveStartOffset) {
+            warnings.append(.notesNotMoved(reason: reason))
+            transcript.revisionOf = nil  // the draft stays listed, with what was written on it
+            try await deps.transcripts.save(transcript)
         }
+        try await carryBookmarks(input, draft: draft, to: finalID)
         meeting.transcriptID = finalID
         try await deps.meetings.save(meeting)
         return finalID
+    }
+
+    // MARK: Carried over from the live draft
+
+    static func shifted(_ segment: Segment, by offset: TimeInterval) -> Segment {
+        var moved = segment
+        moved.start += offset
+        moved.end += offset
+        moved.words = segment.words.map { word in
+            var later = word
+            later.start += offset
+            later.end += offset
+            return later
+        }
+        return moved
+    }
+
+    /// The caller's live context, or one rebuilt from the saved draft (the only thing a queued or recovered job has):
+    /// who was heard when, on the recording's clock, with the names the user gave them.
+    private func liveContext(_ input: FinalizationInput) async -> LiveContext? {
+        guard var live = input.live, live.liveTurns.isEmpty, live.liveSpeakers.isEmpty, let id = live.transcriptID,
+            let header = try? await deps.transcripts.transcript(id),
+            let segments = try? await deps.transcripts.segments(for: id)
+        else { return input.live }
+        var slot = 0
+        for speaker in header.speakers {
+            if speaker.name == config.userSpeakerName || speaker.colorHex == Self.youColor {
+                live.youSpeaker = speaker
+                continue
+            }
+            let spoken = segments.filter { $0.speakerID == speaker.id }
+            live.liveTurns += spoken.map {
+                SpeakerTurn(range: TimeRange(start: $0.start + input.liveStartOffset, end: $0.end + input.liveStartOffset), slot: slot)
+            }
+            live.liveSpeakers[slot] = speaker
+            slot += 1
+        }
+        live.liveTurns.sort { $0.range.start < $1.range.start }
+        return live
+    }
+
+    /// Notes, files and chat, then the slide times of the files that moved. Returns why the move failed, if it did.
+    private func moveWorkspace(from draft: TranscriptID, to final: TranscriptID, offset: TimeInterval) async -> String? {
+        guard let workspace = deps.workspace else { return nil }
+        // Listed before the move, so a second pass (which finds nothing on the draft) never shifts a slide twice.
+        let files = (try? await deps.attachments?.attachments(for: draft)) ?? []
+        do {
+            do { try await workspace.moveWorkspace(from: draft, to: final) } catch {
+                try await workspace.moveWorkspace(from: draft, to: final)  // one retry: usually a busy database
+            }
+        } catch {
+            log.error("could not move notes: \(String(describing: error), privacy: .public)")
+            return String(describing: error)
+        }
+        guard offset > 0, let attachments = deps.attachments else { return nil }
+        for file in files {
+            guard let links = try? await attachments.links(for: file.id), !links.isEmpty else { continue }
+            let moved = links.map { SlideLink(attachmentID: $0.attachmentID, page: $0.page, time: $0.time + offset) }
+            try? await attachments.replaceLinks(moved, for: file.id)
+        }
+        return nil
+    }
+
+    /// The hotkey's bookmarks (already on the recording's clock) and the ones added on the draft (on the live clock).
+    private func carryBookmarks(_ input: FinalizationInput, draft: TranscriptID?, to final: TranscriptID) async throws {
+        var wanted = input.bookmarks
+        if let draft {
+            let added = try await deps.transcripts.bookmarks(for: draft).filter { $0.deletedAt == nil }
+            wanted += added.map { RecordingManifest.Bookmark(time: $0.time + input.liveStartOffset, note: $0.note) }
+        }
+        var present = try await deps.transcripts.bookmarks(for: final).map { RecordingManifest.Bookmark(time: $0.time, note: $0.note) }
+        for bookmark in wanted where !present.contains(where: { $0.note == bookmark.note && abs($0.time - bookmark.time) < 0.01 }) {
+            try await deps.transcripts.save(TranscriptBookmark(transcriptID: final, time: bookmark.time, note: bookmark.note))
+            present.append(bookmark)
+        }
     }
 
     // MARK: Pieces

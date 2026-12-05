@@ -1,5 +1,6 @@
 import AppCore
-import FeatureMeetings
+import FeatureLive
+@testable import FeatureMeetings
 import FeatureSettings
 import FeatureSupport
 import Foundation
@@ -18,6 +19,8 @@ final class FakeCapture: MeetingCapturing {
     let transcriptID: TranscriptID? = TranscriptID()
     init(failure: AppError? = nil) { self.failure = failure }
     var starts: [(MeetingApp, MeetingCaptureMode)] { lock.withLock { $0 } }
+    /// Set to keep `start` suspended until it returns false.
+    let holding = OSAllocatedUnfairLock(initialState: false)
     private let targetLock = OSAllocatedUnfairLock<[String?]>(initialState: [])
     /// The source passed with each start (nil when none was chosen).
     var targets: [String?] { targetLock.withLock { $0 } }
@@ -29,10 +32,12 @@ final class FakeCapture: MeetingCapturing {
 
     func start(app: MeetingApp, mode: MeetingCaptureMode) async throws {
         if let failure { throw failure }
+        while holding.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
         lock.withLock { $0.append((app, mode)) }
         stateBus.send(.capturing(app, mode: mode, since: Date()))
     }
     func stop() async -> TranscriptID? {
+        stops.withLock { $0 += 1 }
         stateBus.send(.idle)
         return transcriptID
     }
@@ -46,6 +51,19 @@ final class FakeCapture: MeetingCapturing {
     }
     func emit(_ lines: [CaptionLine]) { lineBus.send(lines) }
     func emit(_ state: MeetingCaptureState) { stateBus.send(state) }
+    private let noticeBus = Broadcaster<[String]>()
+    let noticeSubscriptions = SubscriptionCount()
+    func notices() -> AsyncStream<[String]> {
+        let stream = noticeBus.stream()
+        noticeSubscriptions.hit()
+        return stream
+    }
+    func report(_ notices: [String]) { noticeBus.send(notices) }
+    private let ownsLive = OSAllocatedUnfairLock(initialState: false)
+    private let stops = OSAllocatedUnfairLock(initialState: 0)
+    var stopCount: Int { stops.withLock { $0 } }
+    func setOwnsLive(_ value: Bool) { ownsLive.withLock { $0 = value } }
+    func ownsLiveSession() async -> Bool { ownsLive.withLock { $0 } }
 }
 
 final class FakePrompter: MeetingPromptPresenting {
@@ -572,3 +590,226 @@ private func following(
         #expect(MeetingBehavior.askFirst.title == "Ask first" && MeetingApp.teams.title == "Microsoft Teams")
     }
 }
+
+// MARK: - Auto-stop (MTG-AC-07)
+
+/// A countdown the test finishes by hand.
+private final class ManualSleep: Sendable {
+    private let waiting = OSAllocatedUnfairLock<[CheckedContinuation<Void, Never>]>(initialState: [])
+    var count: Int { waiting.withLock { $0.count } }
+    func sleep() async throws {
+        await withCheckedContinuation { continuation in waiting.withLock { $0.append(continuation) } }
+        try Task.checkCancellation()
+    }
+    func fire() {
+        let all = waiting.withLock { list in
+            let all = list
+            list = []
+            return all
+        }
+        for continuation in all { continuation.resume() }
+    }
+}
+
+@Suite @MainActor struct MeetingAutoStopTests {
+    private func rig() async -> (MeetingsModel, FakeCapture, FakePrompter, ManualSleep) {
+        let capture = FakeCapture()
+        let prompter = FakePrompter()
+        let sleep = ManualSleep()
+        var services = AppServices.preview()
+        services.settings = InMemorySettingsStore()
+        services.meetingCapture = capture
+        services.meetingPrompts = prompter
+        let model = MeetingsModel(services: services, sleep: { _ in try await sleep.sleep() })
+        model.start()
+        _ = await following(capture: capture, prompter: prompter)
+        return (model, capture, prompter, sleep)
+    }
+
+    private func capturing(_ model: MeetingsModel, _ app: MeetingApp = .zoom) async {
+        await model.handle(started(app))
+        await model.startCapture(app, mode: .transcribeOnly)
+        _ = await eventually { if case .capturing = model.captureState { true } else { false } }
+    }
+
+    @Test func endedMeetingStopsAfterTheCountdown() async {
+        let (model, _, _, sleep) = await rig()
+        await capturing(model)
+        await model.handle(ended())
+        #expect(model.ending?.app == .zoom)
+        #expect(await eventually { sleep.count == 1 })
+        sleep.fire()
+        #expect(await eventually { model.captureState == .idle })
+        #expect(model.finishedTranscriptID != nil)
+        #expect(model.ending == nil)
+    }
+
+    @Test func keepRecordingCancelsAndStaysOffForThatCapture() async {
+        let (model, _, _, sleep) = await rig()
+        await capturing(model)
+        await model.handle(ended())
+        #expect(await eventually { sleep.count == 1 })
+        await model.handle(MeetingPromptResponse(app: .zoom, action: .keepRecording))
+        sleep.fire()
+        await model.handle(started())
+        await model.handle(ended())
+        #expect(model.ending == nil)
+        #expect(model.captureState.isActive)
+        #expect(model.finishedTranscriptID == nil)
+    }
+
+    @Test func callComingBackCancelsTheCountdownWithoutAskingAgain() async {
+        let (model, _, prompter, sleep) = await rig()
+        await capturing(model)
+        let prompts = prompter.presented.count
+        await model.handle(ended())
+        #expect(await eventually { sleep.count == 1 })
+        await model.handle(started())
+        sleep.fire()
+        #expect(model.ending == nil)
+        #expect(model.captureState.isActive)
+        #expect(prompter.presented.count == prompts)
+    }
+
+    @Test func anEndDuringStartIsKeptWhenAnotherAppIsDetected() async {
+        let (model, capture, _, _) = await rig()
+        await model.handle(started(.zoom))
+        capture.holding.withLock { $0 = true }
+        let starting = Task { await model.startCapture(.zoom, mode: .transcribeOnly) }
+        #expect(await eventually { model.captureState == .starting })
+        await model.handle(started(.teams))
+        await model.handle(ended(.zoom))
+        capture.holding.withLock { $0 = false }
+        await starting.value
+        #expect(await eventually { model.ending?.app == .zoom })
+    }
+
+    @Test func aSecondStartArrivingBeforeTheFirstShowsIsIgnored() async {
+        let (model, capture, _, _) = await rig()
+        async let first: Void = model.startCapture(.zoom, mode: .transcribeOnly)
+        async let second: Void = model.startCapture(.zoom, mode: .transcribeOnly)
+        _ = await (first, second)
+        #expect(capture.starts.count == 1)
+    }
+
+    @Test func anotherAppEndingStopsNothing() async {
+        let (model, _, _, _) = await rig()
+        await capturing(model)
+        await model.handle(started(.teams))
+        await model.handle(ended(.teams))
+        #expect(model.ending == nil)
+        #expect(model.captureState.isActive)
+    }
+
+    @Test func manualStopCancelsTheCountdown() async {
+        let (model, _, _, _) = await rig()
+        await capturing(model)
+        await model.handle(ended())
+        await model.stopCapture()
+        #expect(model.ending == nil)
+        #expect(model.captureState == .idle)
+    }
+}
+
+@Suite @MainActor struct MeetingPolicySelectionTests {
+    @Test func selectionShowsAtOnceAndKeepsTheRestOfThePolicy() async {
+        let store = InMemorySettingsStore()
+        await store.set(MeetingPolicy(app: .zoom, recordVideo: true), for: SettingsKey.meetingPolicy(MeetingApp.zoom.rawValue))
+        let (model, _, _, _) = make(store: store)
+        await model.loadPolicies()
+        model.select(.autoTranscribe, for: .zoom)
+        #expect(model.policy(for: .zoom).behavior == .autoTranscribe)
+        #expect(
+            await eventually {
+                let saved = await store.value(for: SettingsKey.meetingPolicy(MeetingApp.zoom.rawValue), as: MeetingPolicy.self)
+                return saved?.behavior == .autoTranscribe && saved?.recordVideo == true
+            })
+    }
+}
+
+@Suite @MainActor struct MeetingCaptureNoticeTests {
+    @Test func problemsDisappearWhenTheyClearAndWhenCaptureEnds() async {
+        let (model, capture, prompter, _) = make()
+        model.start()
+        _ = await following(capture: capture, prompter: prompter)
+        _ = await eventually { (capture?.noticeSubscriptions.value ?? 0) > 0 }
+        await model.startCapture(.zoom, mode: .transcribeOnly)
+        capture?.report(["No sound from the meeting yet."])
+        #expect(await eventually { model.captureNotices.count == 1 })
+        capture?.report([])
+        #expect(await eventually { model.captureNotices.isEmpty })
+        capture?.report(["Video is not being recorded. Audio continues."])
+        #expect(await eventually { model.captureNotices.count == 1 })
+        await model.stopCapture()
+        #expect(model.captureNotices.isEmpty)
+    }
+}
+
+@Suite @MainActor struct MeetingOwnedCaptionsTests {
+    @Test func liveStopStopsTheWholeMeetingOnlyWhenTheCaptionsAreItsOwn() async {
+        let capture = FakeCapture()
+        var services = AppServices.preview()
+        services.meetingCapture = capture
+        let live = LiveModel(services: services)
+        capture.setOwnsLive(false)
+        await live.stop()
+        #expect(capture.stopCount == 0)
+        capture.setOwnsLive(true)
+        await live.stop()
+        #expect(capture.stopCount == 1)
+    }
+}
+
+/// A live session that is running and has a transcript, whoever owns it.
+private final class UsersOwnCaptions: LiveSessionControlling {
+    let id = TranscriptID()
+    func start(_ config: LiveSessionConfig) async throws {}
+    func stop() async -> TranscriptID? { id }
+    func state() -> AsyncStream<LiveSessionState> { AsyncStream { $0.finish() } }
+    func lines() -> AsyncStream<[CaptionLine]> { AsyncStream { $0.finish() } }
+    func activeTranscriptID() async -> TranscriptID? { id }
+}
+
+@Suite @MainActor struct MeetingForeignCaptionsTests {
+    /// The user's own captions are running: their transcript and lines are never presented as the meeting's.
+    @Test func foreignCaptionsAreNotOpenedFromTheMeetingCard() async throws {
+        let capture = FakeCapture()
+        var services = AppServices.preview()
+        services.settings = InMemorySettingsStore()
+        services.meetingCapture = capture
+        services.live = UsersOwnCaptions()
+        let model = MeetingsModel(services: services)
+        model.start()
+        _ = await following(capture: capture, prompter: nil)
+        await model.startCapture(.zoom, mode: .transcribeOnly)
+        #expect(await eventually { model.currentMeeting != nil && !model.showsLiveTranscript })
+        #expect(await model.liveTranscriptID() == nil)
+        capture.setOwnsLive(true)
+        #expect(await model.liveTranscriptID() != nil)
+    }
+}
+
+@MainActor
+@Suite("Meeting capture choices and rows")
+struct MeetingCaptureChoiceTests {
+    @Test("a browser chosen for one capture is not reused for the next")
+    func targetIsNotKept() async {
+        let (model, capture, _, _) = make()
+        let candidate = LiveMeetingCandidate(
+            id: "meet", app: .meet, label: "Google Meet in Safari", detail: "", targetBundleID: "com.apple.Safari")
+        await model.consent.load()
+        await model.startCapture(candidate, mode: .transcribeAndRecord)
+        #expect(model.pendingRecording?.targetBundleID == "com.apple.Safari")
+        model.cancelConsent()
+        await model.startCapture(.zoom, mode: .transcribeOnly)
+        #expect(capture?.targets == [nil])
+    }
+
+    @Test("the meeting being captured is not listed as a finished one")
+    func inProgressRow() {
+        var row = MeetingRowInfo(meeting: Meeting(app: .zoom, startedAt: Date()), title: "Zoom", speakerCount: nil)
+        row.isInProgress = true
+        #expect(row.capturesDescription == "In progress")
+    }
+}
+

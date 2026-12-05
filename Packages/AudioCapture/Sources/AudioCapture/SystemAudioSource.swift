@@ -14,8 +14,9 @@ public enum SystemAudioTarget: Sendable, Hashable {
     case app(bundleID: String)
 }
 
-/// System or per-app audio (AUD-AC-04, 07, 14). Tries each backend in order: by default a Core Audio process tap first,
-/// then ScreenCaptureKit audio if the tap cannot be created. A permission denial is not retried on another backend.
+/// System or per-app audio (AUD-AC-04, 07, 14). By default a Core Audio process tap. For all computer audio only,
+/// ScreenCaptureKit audio is tried if the tap cannot be created and Screen Recording is already granted; one app never
+/// falls back, so its own error is reported. A permission denial is not retried on another backend.
 /// Silent TCC denial (the tap runs but delivers zeros) surfaces as `.silent` + `AppError.captureSilent` on the streams.
 /// Single use, like ``MicrophoneSource``.
 public final class SystemAudioSource: ErrorReportingAudioSource, Sendable {
@@ -26,12 +27,22 @@ public final class SystemAudioSource: ErrorReportingAudioSource, Sendable {
     private let controller: SystemAudioController
 
     /// - Parameters:
-    ///   - backends: Injected for tests; defaults to `[ProcessTapBackend, ScreenCaptureKitBackend]`.
+    ///   - backends: Injected for tests; defaults to ``defaultBackends(for:)``.
     ///   - permissions: Optional; a `.denied` system-audio-recording status fails fast with `permissionDenied`.
+    ///   - onAudio: Called once, when the first non-silent audio arrives: proof that recording is allowed. Silence never
+    ///     proves the opposite, so there is no counterpart for it.
+    ///   - restartDelays: Waits between attempts to rebuild a capture that failed to restart; the last one repeats.
+    ///     Meanwhile `health` says `.interrupted`, then `.running` once it is back. Only `stop()` ends the source.
+    ///   - stablePeriod: How long a rebuilt capture must last before the waits start over. A capture that fails again
+    ///     sooner keeps backing off instead of being rebuilt in a tight loop.
     public init(
         target: SystemAudioTarget = .system, configuration: CaptureConfiguration = CaptureConfiguration(),
-        permissions: (any PermissionsServicing)? = nil, backends: [any AudioCaptureBackend]? = nil
+        permissions: (any PermissionsServicing)? = nil, backends: [any AudioCaptureBackend]? = nil,
+        restartDelays: [Duration] = SystemAudioSource.defaultRestartDelays, stablePeriod: Duration = .seconds(30),
+        onAudio: (@Sendable () async -> Void)? = nil
     ) {
+        var firstSignal: (@Sendable () -> Void)?
+        if let onAudio { firstSignal = { Task { await onAudio() } } }
         switch target {
         case .system: tag = .system
         case .app(let bundleID): tag = .app(bundleID: bundleID)
@@ -40,10 +51,24 @@ public final class SystemAudioSource: ErrorReportingAudioSource, Sendable {
         levels = channels.levels
         health = channels.health
         errors = channels.errors
+        // Injected backends are test doubles, so the real audio system is not asked about them.
+        var expected: @Sendable () -> Bool = { false }
+        if backends == nil { expected = { !HAL.isOutputRunning(target) } }
         controller = SystemAudioController(
             tag: tag, configuration: configuration, channels: channels, permissions: permissions,
-            backends: backends ?? [ProcessTapBackend(target: target), ScreenCaptureKitBackend(target: target)])
+            backends: backends ?? Self.defaultBackends(for: target),
+            silenceIsExpected: expected, restartDelays: restartDelays, stablePeriod: stablePeriod, onFirstSignal: firstSignal)
     }
+
+    static func defaultBackends(for target: SystemAudioTarget) -> [any AudioCaptureBackend] {
+        let tap = ProcessTapBackend(target: target)
+        switch target {
+        case .system: return [tap, ScreenCaptureKitBackend(target: target)]
+        case .app: return [tap]
+        }
+    }
+
+    public static let defaultRestartDelays: [Duration] = [.milliseconds(500), .seconds(1), .seconds(2), .seconds(4), .seconds(8)]
 
     /// Name of the backend that is capturing (`"processTap"`, `"screenCaptureKit"`), nil before `start()`.
     public var activeBackendName: String? { controller.activeBackendName }
@@ -60,17 +85,27 @@ actor SystemAudioController {
     private let activeName = Mutex<String?>(nil)
     private var started = false
     private var watcher: Task<Void, Never>?
+    private let restartDelays: [Duration]
+    private let stablePeriod: Duration
+    /// Restart attempts since the capture was last stable, and when one last succeeded.
+    private var attempts = 0
+    private var lastRestart: ContinuousClock.Instant?
 
     nonisolated var activeBackendName: String? { activeName.withLock { $0 } }
 
     init(
         tag: AudioSourceTag, configuration: CaptureConfiguration, channels: CaptureChannels, permissions: (any PermissionsServicing)?,
-        backends: [any AudioCaptureBackend]
+        backends: [any AudioCaptureBackend], silenceIsExpected: @escaping @Sendable () -> Bool = { false },
+        restartDelays: [Duration] = SystemAudioSource.defaultRestartDelays, stablePeriod: Duration = .seconds(30),
+        onFirstSignal: (@Sendable () -> Void)? = nil
     ) {
+        self.stablePeriod = stablePeriod
+        self.restartDelays = restartDelays
         self.channels = channels
         self.permissions = permissions
         self.backends = backends
-        session = CaptureSession(tag: tag, config: configuration, channels: channels)
+        session = CaptureSession(
+            tag: tag, config: configuration, channels: channels, silenceIsExpected: silenceIsExpected, onFirstSignal: onFirstSignal)
     }
 
     func start() async throws -> AsyncStream<AudioChunk> {
@@ -81,7 +116,7 @@ actor SystemAudioController {
             throw AppError.permissionDenied(.systemAudioRecording)
         }
         var lastError: any Error = AppError.deviceUnavailable
-        for backend in backends {
+        for backend in backends where backend.isAvailable {
             do {
                 try await session.begin(backend: backend, deviceUID: nil)
                 activeName.withLock { $0 = backend.name }
@@ -112,16 +147,38 @@ actor SystemAudioController {
         watcher = Task { [weak self] in
             for await _ in backend.events {
                 guard let self else { return }
-                await self.restartBackend()
+                await self.restartBackend(backend)
             }
         }
     }
 
-    private func restartBackend() async {
-        do {
-            try await session.restart(deviceUID: nil)
-        } catch {
-            channels.errorContinuation.yield((error as? AppError) ?? .deviceUnavailable)
+    /// A failed restart leaves no running backend, so it is retried until it comes back or the source is stopped. The
+    /// source says `.interrupted` meanwhile: it never looks alive while delivering nothing. The first rebuild is
+    /// immediate; further ones wait longer until a rebuilt capture has lasted `stablePeriod`.
+    private func restartBackend(_ backend: any AudioCaptureBackend) async {
+        if let lastRestart, lastRestart.duration(to: .now) >= stablePeriod { attempts = 0 }
+        var interrupted = false
+        while !Task.isCancelled {
+            if attempts > 0 {
+                let delay = restartDelays.isEmpty ? .seconds(8) : restartDelays[min(attempts, restartDelays.count) - 1]
+                do { try await Task.sleep(for: delay) } catch { return }
+            }
+            attempts += 1
+            do {
+                // A non-prompting check: restarting without it could raise the Screen Recording prompt.
+                guard backend.isAvailable else { throw AppError.permissionDenied(.screenRecording) }
+                try await session.restart(deviceUID: nil)
+                lastRestart = .now
+                if interrupted, !Task.isCancelled { channels.healthContinuation.yield(.running) }
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                if !interrupted {
+                    interrupted = true
+                    channels.healthContinuation.yield(.interrupted)
+                    channels.errorContinuation.yield((error as? AppError) ?? .deviceUnavailable)
+                }
+            }
         }
     }
 }
@@ -143,6 +200,7 @@ public final class ProcessTapBackend: AudioCaptureBackend, @unchecked Sendable {
     private var aggregateID = AudioObjectID(kAudioObjectUnknown)
     private var procID: AudioDeviceIOProcID?
     private var outputListener: HAL.Listener?
+    private var serviceListener: HAL.Listener?
 
     /// - Parameter appWaitTimeout: How long `start` waits for the target app to appear (audio process objects only exist
     ///   while an app is running audio). Ignored for `.system`.
@@ -170,6 +228,10 @@ public final class ProcessTapBackend: AudioCaptureBackend, @unchecked Sendable {
             outputListener = HAL.Listener(HAL.system, kAudioHardwarePropertyDefaultOutputDevice, queue: listenerQueue) {
                 events.yield(.configurationChanged)
             }
+            // An audio service restart destroys the tap and the aggregate without any other notice.
+            serviceListener = HAL.Listener(HAL.system, kAudioHardwarePropertyServiceRestarted, queue: listenerQueue) {
+                events.yield(.configurationChanged)
+            }
             return format
         } catch {
             await stop()
@@ -187,10 +249,14 @@ public final class ProcessTapBackend: AudioCaptureBackend, @unchecked Sendable {
             while true {
                 let objects = HAL.processObjects(bundleID: bundleID)
                 if !objects.isEmpty { return CATapDescription(stereoMixdownOfProcesses: objects) }
-                if ContinuousClock.now >= deadline { throw AppError.deviceUnavailable }
+                if ContinuousClock.now >= deadline { throw AppError.other(Self.noAudioMessage(bundleID: bundleID)) }
                 try await Task.sleep(for: .milliseconds(500))
             }
         }
+    }
+
+    static func noAudioMessage(bundleID: String) -> String {
+        "No audio could be found for the chosen app (\(bundleID)). Check that it is open and playing sound."
     }
 
     private func createAggregateAndStart(description: CATapDescription, sink: AudioRenderSink) throws -> CaptureFormat {
@@ -226,6 +292,7 @@ public final class ProcessTapBackend: AudioCaptureBackend, @unchecked Sendable {
 
     public func stop() async {
         outputListener = nil
+        serviceListener = nil
         if aggregateID != kAudioObjectUnknown, let procID {
             AudioDeviceStop(aggregateID, procID)
             AudioDeviceDestroyIOProcID(aggregateID, procID)
@@ -240,7 +307,8 @@ public final class ProcessTapBackend: AudioCaptureBackend, @unchecked Sendable {
 
 // MARK: - ScreenCaptureKit fallback backend
 
-/// ScreenCaptureKit audio capture (needs Screen Recording permission). Fallback when a process tap cannot be created.
+/// ScreenCaptureKit audio capture (needs Screen Recording permission). Fallback for all computer audio when a process tap
+/// cannot be created; never used to ask for that permission.
 /// Hardware/TCC behaviour is unverified in the default test run.
 public final class ScreenCaptureKitBackend: AudioCaptureBackend, @unchecked Sendable {
     public let name = "screenCaptureKit"
@@ -249,6 +317,8 @@ public final class ScreenCaptureKitBackend: AudioCaptureBackend, @unchecked Send
     private let target: SystemAudioTarget
     private var stream: SCStream?
     private var output: SCKAudioOutput?
+    /// Preflight only: this never prompts.
+    public var isAvailable: Bool { CGPreflightScreenCaptureAccess() }
 
     public init(target: SystemAudioTarget) {
         self.target = target
@@ -257,6 +327,8 @@ public final class ScreenCaptureKitBackend: AudioCaptureBackend, @unchecked Send
 
     public func start(deviceUID: String?, sink: AudioRenderSink) async throws -> CaptureFormat {
         await stop()
+        // `SCShareableContent` prompts when access is missing, so check again on every start.
+        guard CGPreflightScreenCaptureAccess() else { throw AppError.permissionDenied(.screenRecording) }
         let content: SCShareableContent
         do {
             content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)

@@ -123,7 +123,11 @@ public final class CaptionOverlayController: OverlayControlling, OverlayPlacemen
     }
 
     /// Hotkey entry point (`HotkeyAction.toggleOverlayClickThrough`).
-    public func toggleClickThrough() async { await setClickThrough(!model.clickThrough) }
+    public func toggleClickThrough() async {
+        // The saved value is only loaded into the model when the overlay is first shown.
+        let current = await settings.value(for: Self.clickThroughKey, as: Bool.self) ?? model.clickThrough
+        await setClickThrough(!current)
+    }
 
     public func setPaused(_ paused: Bool) { model.isPaused = paused }
 

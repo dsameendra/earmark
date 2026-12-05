@@ -1,5 +1,6 @@
 import AVFoundation
 import AppCore
+import Darwin
 import Foundation
 import Testing
 
@@ -209,6 +210,77 @@ struct RecorderTests {
         #expect(await RecordingRecovery.recover(in: root, meetings: repo).isEmpty)
     }
 
+    @Test("recovery keeps and lists a video it cannot play, so nothing recorded is lost")
+    func recoveryKeepsUnplayableVideo() async throws {
+        let root = tempDirectory("root")
+        let dir = root.appendingPathComponent("m1")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let writer = try CAFTrackWriter(url: dir.appendingPathComponent("mic.caf"))
+        try writer.append(tone(seconds: 1).samples)
+        try writer.flush()
+        let video = dir.appendingPathComponent("video.mov")
+        try Data("cut off before its index".utf8).write(to: video)
+        try RecordingManifest(
+            version: 1, meetingID: MeetingID(), app: .teams, startedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            state: .recording,
+            tracks: [RecordingTrack(role: .mic, relativePath: "mic.caf"), RecordingTrack(role: .video, relativePath: "video.mov")],
+            includesVideo: true, wantsMix: true, keepSeparateTracks: true, duration: 0, bookmarks: [], haltedReason: nil,
+            relativeDirectory: "m1"
+        ).write(to: dir)
+
+        let recovered = await RecordingRecovery.recover(in: root, meetings: InMemoryMeetings())
+
+        let tracks = try #require(recovered.first?.meeting.recording?.tracks)
+        #expect(tracks.first { $0.role == .video }?.relativePath == "m1/video.mov")
+        #expect(try Data(contentsOf: video) == Data("cut off before its index".utf8))
+        #expect(try RecordingManifest.read(from: dir).tracks.contains { $0.role == .video })
+    }
+
+    private func hostTicks(_ seconds: Double) -> UInt64 {
+        var info = mach_timebase_info_data_t()
+        mach_timebase_info(&info)
+        return UInt64(seconds * 1e9 * Double(info.denom) / Double(info.numer))
+    }
+
+    private func timed(_ seconds: Double, start: Double, host: Double) -> AudioChunk {
+        var chunk = tone(seconds: seconds, start: start)
+        chunk.hostTime = hostTicks(host)
+        return chunk
+    }
+
+    @Test("with a shared origin each track keeps its place, however late it starts")
+    func sharedOrigin() async throws {
+        let dir = tempDirectory()
+        let rec = recorder(session: RecordingSession(app: .zoom, originHostTime: hostTicks(100)))
+        try await rec.start(
+            config: RecordingConfig(directory: dir, mixTrack: false),
+            mic: stream([timed(1, start: 0.5, host: 100.5), timed(1, start: 1.5, host: 101.5)]),
+            remote: stream([timed(1, start: 8, host: 108), timed(1, start: 9, host: 109)]))
+        _ = try await rec.stop()
+        #expect(abs(try frames(dir.appendingPathComponent("mic.caf")) - 40_000) <= 1)  // 0.5 s of silence, then 2 s
+        #expect(abs(try frames(dir.appendingPathComponent("remote.caf")) - 160_000) <= 1)  // 8 s, then 2 s
+    }
+
+    @Test("the silence that lines up a later track does not eat its next audio")
+    func latePaddedTrackKeepsAllAudio() async throws {
+        let dir = tempDirectory()
+        let rec = recorder()
+        var mic: AsyncStream<AudioChunk>.Continuation!
+        var remote: AsyncStream<AudioChunk>.Continuation!
+        let micStream = AsyncStream<AudioChunk> { mic = $0 }
+        let remoteStream = AsyncStream<AudioChunk> { remote = $0 }
+        let events = Collector(rec.events())
+        try await rec.start(config: RecordingConfig(directory: dir, mixTrack: false), mic: micStream, remote: remoteStream)
+        mic.yield(timed(1, start: 0, host: 100))
+        await events.waitFor(count: 2)  // started, flushed: the mic is the earlier track
+        remote.yield(timed(1, start: 0, host: 101))
+        remote.yield(timed(1, start: 1, host: 102))
+        mic.finish()
+        remote.finish()
+        _ = try await rec.stop()
+        #expect(abs(try frames(dir.appendingPathComponent("remote.caf")) - 48_000) <= 1)  // 1 s of silence, then 2 s
+    }
+
     @Test("flush cadence follows media time, not wall time")
     func flushCadence() async throws {
         let dir = tempDirectory()
@@ -267,6 +339,59 @@ struct RecorderTests {
         #expect(abs(recording.duration - 2) < 0.01)
         #expect(recording.tracks.contains { $0.role == .mix })
         #expect(try RecordingManifest.read(from: dir).haltedReason == "low disk space")
+    }
+
+    @Test("computer audio that was only ever silence is not claimed")
+    func silentRemoteIsDropped() async throws {
+        let rec = recorder()
+        let dir = tempDirectory("silent")
+        let silence = AudioChunk(samples: [Float](repeating: 0, count: 16_000), hostTime: 0, startSeconds: 0, source: .system)
+        try await rec.start(config: RecordingConfig(directory: dir), mic: stream([tone(seconds: 1)]), remote: stream([silence]))
+        let recording = try await rec.stop()
+        #expect(!recording.tracks.contains { $0.role == .remote })
+        #expect(recording.tracks.contains { $0.role == .mic })
+    }
+
+    @Test("a low-disk halt stops the video at once, not when the meeting ends")
+    func lowDiskStopsVideo() async throws {
+        let dir = tempDirectory()
+        let disk = FakeDisk(10_000)
+        let log = CallLog()
+        let rec = recorder(disk: disk, video: FakeVideo(log: log), flush: 1)
+        var mic: AsyncStream<AudioChunk>.Continuation!
+        let micStream = AsyncStream<AudioChunk> { mic = $0 }
+        try await rec.start(config: RecordingConfig(directory: dir, includeVideo: true), mic: micStream, remote: stream([]))
+        disk.set(100)
+        mic.yield(tone(seconds: 1, start: 0))
+        for _ in 0..<500 {
+            if await log.entries.contains("video.stop") { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await log.entries == ["video.start", "video.stop"], "stopped by the halt, before stop() was called")
+        mic.finish()
+        let recording = try await rec.stop()
+        #expect(await log.entries == ["video.start", "video.stop"], "not stopped twice")
+        #expect(recording.tracks.contains { $0.role == .video }, "what was recorded is kept")
+    }
+
+    @Test("a video stream that stops on its own is reported while audio continues")
+    func videoInterrupted() async throws {
+        let dir = tempDirectory()
+        let video = FakeVideo(log: CallLog())
+        let rec = recorder(video: video)
+        let events = Collector(rec.events())
+        var mic: AsyncStream<AudioChunk>.Continuation!
+        let micStream = AsyncStream<AudioChunk> { mic = $0 }
+        try await rec.start(config: RecordingConfig(directory: dir, includeVideo: true), mic: micStream, remote: stream([]))
+        video.interrupt("window closed")
+        await events.waitFor(count: 2)  // started, videoFailed
+        #expect(await events.settled().contains(.videoFailed(reason: "window closed")))
+        #expect(await rec.isRecording)
+        mic.yield(tone(seconds: 1))
+        mic.finish()
+        let recording = try await rec.stop()
+        #expect(recording.tracks.contains { $0.role == .mic })
+        #expect(recording.tracks.contains { $0.role == .video })
     }
 
     // MTG-AC-09 (seam)
@@ -412,3 +537,31 @@ struct RecorderTests {
         mic.finish()
     }
 }
+
+@Suite("Meeting video window choice and start", .timeLimit(.minutes(1)))
+struct VideoWindowTests {
+    private func window(_ bundleID: String, _ title: String, _ width: Double) -> ScreenCaptureVideoRecorder.WindowCandidate {
+        ScreenCaptureVideoRecorder.WindowCandidate(bundleID: bundleID, title: title, width: width, height: 600)
+    }
+
+    private func choose(_ windows: [ScreenCaptureVideoRecorder.WindowCandidate], _ app: MeetingApp, _ target: String?) -> Int? {
+        ScreenCaptureVideoRecorder.chooseWindow(windows, app: app, targetBundleID: target, signatures: MeetingAppSignature.defaults)
+    }
+
+    @Test("a browser call records only the chosen browser")
+    func chosenBrowser() {
+        let windows = [window("com.google.Chrome", "News", 1600), window("com.apple.Safari", "Call", 900)]
+        #expect(choose(windows, .browser, "com.apple.WebKit") == 1)
+        #expect(choose(windows, .browser, "com.google.Chrome") == 0)
+        #expect(choose(windows, .browser, "org.mozilla.firefox") == nil)
+        #expect(choose(windows, .browser, nil) == 0)
+    }
+
+    @Test("a meeting app's largest window wins, and nothing matching is nothing")
+    func largest() {
+        let windows = [window("us.zoom.xos", "Home", 400), window("us.zoom.xos", "Meeting", 1200), window("other.app", "", 2000)]
+        #expect(choose(windows, .zoom, nil) == 1)
+        #expect(choose([windows[2]], .zoom, nil) == nil)
+    }
+}
+

@@ -270,7 +270,7 @@ private struct MeetingAppSection: View {
             }
             .accessibilityIdentifier("settings.meetings.\(id).behavior")
             Stepper(
-                "Stop \(Int(policy.autoStopGraceSeconds)) seconds after the meeting ends",
+                "After the call ends, wait \(Int(policy.autoStopGraceSeconds)) seconds, then count down to stop",
                 value: Binding(get: { policy.autoStopGraceSeconds }, set: { value in model.apply(app) { $0.autoStopGraceSeconds = value } }),
                 in: 0...300, step: 5
             )

@@ -1,4 +1,5 @@
 import AppCore
+import Darwin
 import Foundation
 
 /// Creates the audio sources a meeting recording uses (backed by `AudioCapture`'s mic and app/system sources).
@@ -11,11 +12,18 @@ public protocol MeetingAudioSourceProviding: Sendable {
     func preferredMicDeviceUID() async -> String?
     /// The microphone source for a session, honouring the Meetings device choice and voice processing.
     func makeMicSource() async -> any AudioSource
+    /// The browser whose window video should show, for browser calls.
+    func videoTargetBundleID(for app: MeetingApp) -> String?
+    /// Until the next call, new sources and new live-caption lanes count their time from this host time
+    /// (`mach_absolute_time` units); nil ends that. Returns false when they cannot.
+    func shareCaptureOrigin(_ hostTime: UInt64?) async -> Bool
 }
 
 extension MeetingAudioSourceProviding {
     public func preferredMicDeviceUID() async -> String? { nil }
     public func makeMicSource() async -> any AudioSource { micSource(deviceUID: await preferredMicDeviceUID()) }
+    public func videoTargetBundleID(for app: MeetingApp) -> String? { nil }
+    public func shareCaptureOrigin(_ hostTime: UInt64?) async -> Bool { false }
 }
 
 public struct MeetingSessionInfo: Sendable, Equatable {
@@ -41,7 +49,15 @@ public enum MeetingSessionEvent: Sendable, Equatable {
     case remoteAudioUnavailable(reason: String)
     /// Remote capture delivers only zero buffers (silent permission denial).
     case remoteAudioSilent
+    /// The computer-audio capture failed and is being retried.
+    case remoteAudioInterrupted
+    /// Sound arrived again after ``remoteAudioSilent`` or ``remoteAudioInterrupted``.
+    case remoteAudioResumed
+    /// The recorder's microphone went away or came back.
+    case microphoneChanged
     case recordingFailed(reason: String)
+    /// The recording runs without a live transcript (the user's own captions already have the session).
+    case liveTranscriptUnavailable(message: String)
     case recorder(RecorderEvent)
     /// A bookmark was added at `time` seconds on the recording / live transcript timeline (MTG-AC-14).
     case bookmarkAdded(time: TimeInterval, note: String)
@@ -61,13 +77,28 @@ public actor MeetingSessionController {
         var mic: (any AudioSource)?
         var remote: (any AudioSource)?
         var helpers: [Task<Void, Never>]
+        /// Follows the computer-audio source's health. Cancelled before the sources are stopped, so our own stop is not
+        /// reported as a failure.
+        var remoteWatcher: Task<Void, Never>?
+        /// The same for the microphone.
+        var micWatcher: Task<Void, Never>?
         /// When capture actually began; bookmark times and the recording timeline are measured from here, not from the
         /// detector's (earlier) meeting start.
         var timelineStart: Date
+        /// When the recording's own time zero was, if there is one.
+        var recordingStartedAt: Date?
+        /// The host time the recording counts from, when the sources share it.
+        var captureOrigin: UInt64?
+        /// The live transcript counts on the recording's clock.
+        var liveSharesClock = false
+        var startedLive = false
+        var liveTranscriptID: TranscriptID?
         var bookmarks: [RecordingManifest.Bookmark] = []
     }
 
     public typealias RecorderFactory = @Sendable (RecordingSession) -> any BookmarkingRecorder
+    /// The user's spoken language and translation target for a meeting's live transcript, read when it starts.
+    public typealias CaptionSettings = @Sendable () async -> (language: LanguageMode, translateTo: LanguageCode?)
 
     private let detector: any MeetingDetector
     private let policies: MeetingPolicyStore
@@ -79,12 +110,19 @@ public actor MeetingSessionController {
     private let jobs: (any JobQueue)?
     private let live: (any LiveSessionControlling)?
     private let transcripts: (any TranscriptRepository)?
+    private let captionSettings: CaptionSettings
     private let clock: any MeetingClock
     private let calendar: Calendar
     private let broadcaster = Broadcaster<MeetingSessionEvent>()
     private var active: Active?
     /// Set synchronously when `startSession` begins, because it suspends many times before `active` exists.
     private var starting = false
+    private var attaching = false
+    /// Stops in flight. `active` is already nil while the recorder is being closed.
+    private var stops = 0
+    /// The meeting's live session is starting and not yet recorded on `active`; it already belongs to the meeting.
+    private var liveStartPending = false
+    private var startingMeetingID: MeetingID?
     /// The app whose session is being started, and whether the detector reported its meeting over meanwhile. Without
     /// this an `.ended` that lands while the (slow, suspending) start is in flight is dropped and the recording runs on.
     private var startingApp: MeetingApp?
@@ -101,6 +139,7 @@ public actor MeetingSessionController {
         recordingsRoot: @escaping @Sendable () async -> URL,
         meetings: any MeetingRepository, jobs: (any JobQueue)? = nil, live: (any LiveSessionControlling)? = nil,
         transcripts: (any TranscriptRepository)? = nil,
+        captionSettings: @escaping CaptionSettings = { (.default, nil) },
         clock: any MeetingClock = SystemMeetingClock(), calendar: Calendar = .current
     ) {
         self.detector = detector
@@ -113,12 +152,41 @@ public actor MeetingSessionController {
         self.jobs = jobs
         self.live = live
         self.transcripts = transcripts
+        self.captionSettings = captionSettings
         self.clock = clock
         self.calendar = calendar
     }
 
     public nonisolated func events() -> AsyncStream<MeetingSessionEvent> { broadcaster.stream() }
     public var currentSession: MeetingSessionInfo? { active?.info }
+    /// True while the running live caption session is the one this meeting started.
+    public var currentMeetingID: MeetingID? { active?.info.meetingID }
+
+    /// A session is starting, stopping or taking over the captions.
+    public var isBusy: Bool { starting || stops > 0 || attaching }
+    /// Something quitting now would cut short.
+    /// The running or starting meeting, so a stop that arrives during a start knows which one it stopped.
+    public var activeOrStartingMeetingID: MeetingID? { active?.info.meetingID ?? startingMeetingID }
+    public var hasUnfinishedWork: Bool { active != nil || isBusy }
+
+    /// Waits for a start or stop in flight, never longer than `timeout`. Returns false when it ran out.
+    @discardableResult
+    public func waitUntilIdle(timeout: Duration = .seconds(12)) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while isBusy {
+            guard ContinuousClock.now < deadline, !Task.isCancelled else { return false }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return true
+    }
+
+    public func ownsLiveSession() async -> Bool {
+        // Counted from before the engine loads, so a captions control cannot cancel it as the user's own.
+        if liveStartPending { return true }
+        guard let state = active, state.startedLive, let live else { return false }
+        let running = await live.activeTranscriptID()
+        return running != nil && running == state.liveTranscriptID
+    }
     /// Recording folders owned by this controller right now (running, or about to be created); crash recovery skips them.
     public var activeRecordingDirectories: [URL] { [active?.directory, startingDirectory].compactMap { $0 } }
 
@@ -137,7 +205,8 @@ public actor MeetingSessionController {
     public func shutdown() async {
         listener?.cancel()
         listener = nil
-        if active != nil { _ = await stopSession() }
+        _ = await stopSession()
+        await waitUntilIdle()
     }
 
     // MARK: Detector events
@@ -165,8 +234,12 @@ public actor MeetingSessionController {
     }
 
     /// The user answered the prompt (or chose to start manually from the menu bar).
-    public func startSession(app: MeetingApp, startedAt: Date? = nil, transcribe: Bool, record: Bool, video: Bool = false) async {
-        guard active == nil, !starting, transcribe || record else { return }
+    /// Returns false when no session could be started. One that was stopped again while starting still counts.
+    @discardableResult
+    public func startSession(
+        app: MeetingApp, startedAt: Date? = nil, transcribe: Bool, record: Bool, video: Bool = false
+    ) async -> Bool {
+        guard active == nil, !starting, transcribe || record else { return active != nil }
         starting = true
         startingApp = app
         endedWhileStarting = false
@@ -175,10 +248,13 @@ public actor MeetingSessionController {
             startingApp = nil
             endedWhileStarting = false
             startingDirectory = nil
+            startingMeetingID = nil
+            liveStartPending = false
         }
         pendingPrompts[app] = nil
         let started = startedAt ?? clock.now()
         var meeting = Meeting(app: app, startedAt: started)
+        startingMeetingID = meeting.id
         try? await meetings.save(meeting)
         var info = MeetingSessionInfo(
             meetingID: meeting.id, app: app, startedAt: started, transcribing: transcribe, recording: false, recordsVideo: false)
@@ -191,29 +267,128 @@ public actor MeetingSessionController {
             info.recordsVideo = state.recorder != nil && video
             state.info = info
         }
-        if transcribe, let live {
+        if transcribe, let live, await Self.isBusy(live) {
+            // The user's captions keep their session: never adopted, never stopped. Nothing is recorded that was not
+            // asked for, so a transcribe-only meeting cannot start at all.
+            info.transcribing = false
+            state.info = info
+            if info.recording {
+                broadcaster.send(.liveTranscriptUnavailable(message: Self.captionsBusyRecording))
+            } else {
+                broadcaster.send(.failed(reason: Self.captionsBusyTranscribeOnly))
+            }
+        } else if transcribe, let live {
             do {
-                try await live.start(
-                    LiveSessionConfig(
-                        source: .micAndSystem(deviceUID: await sources.preferredMicDeviceUID(), lanes: true), diarize: true,
-                        saveAsTranscript: true))
+                liveStartPending = true
+                let sharesClock = try await startLive(live, origin: state.captureOrigin)
+                // Remember which live session is this meeting's, so stopping the meeting never touches another one.
+                state.startedLive = true
+                await noteLiveStart(&state, sharesClock: sharesClock)
+                state.liveTranscriptID = await live.activeTranscriptID()
+                await adoptLiveTranscript(&state)
             } catch {
+                liveStartPending = false
                 broadcaster.send(.failed(reason: "Live transcription failed to start: \(error)"))
                 info.transcribing = false
                 state.info = info
             }
         }
         guard info.recording || info.transcribing else {
+            state.remoteWatcher?.cancel()
             meeting.deletedAt = clock.now()
             try? await meetings.save(meeting)
-            return
+            return false
         }
-        state.timelineStart = clock.now()
+        // Bookmarks count on the recording's clock; without a recording, on the live transcript's.
+        state.timelineStart = state.recordingStartedAt ?? clock.now()
         active = state
+        liveStartPending = false
         broadcaster.send(.sessionStarted(info))
         if info.recording { broadcaster.send(.recordingIndicator(true)) }
         // The meeting ended while capture was still starting: finish it now instead of recording an empty room forever.
         if endedWhileStarting { _ = await stopSession() }
+        return true
+    }
+
+    /// Starts live captions on the recording's clock when there is one. Returns whether they share it.
+    private func startLive(_ live: any LiveSessionControlling, origin: UInt64?) async throws -> Bool {
+        let config = await liveConfig()
+        var shares = false
+        if let origin { shares = await sources.shareCaptureOrigin(origin) }
+        do { try await live.start(config) } catch {
+            if shares { _ = await sources.shareCaptureOrigin(nil) }
+            throw error
+        }
+        if shares { _ = await sources.shareCaptureOrigin(nil) }
+        return shares
+    }
+
+    /// The live transcript's time zero on the recording's clock: nothing when they share it, else the live session
+    /// started that long after the recorder did.
+    private func noteLiveStart(_ state: inout Active, sharesClock: Bool) async {
+        guard let began = state.recordingStartedAt else { return }
+        state.liveSharesClock = sharesClock
+        await state.recorder?.setLiveStartOffset(sharesClock ? 0 : max(0, clock.now().timeIntervalSince(began)))
+    }
+
+    private func liveConfig() async -> LiveSessionConfig {
+        let captions = await captionSettings()
+        return LiveSessionConfig(
+            source: .micAndSystem(deviceUID: await sources.preferredMicDeviceUID(), lanes: true),
+            languageMode: captions.language, diarize: true, translateTo: captions.translateTo, saveAsTranscript: true)
+    }
+
+    /// "Stop captions and transcribe this meeting": the recording that started without a live transcript gets one. The
+    /// captions holding the session are stopped because the user asked for exactly that.
+    public func attachLiveTranscript() async -> Bool {
+        guard !attaching, var state = active, state.recorder != nil, !state.startedLive, let live else { return false }
+        attaching = true
+        defer {
+            attaching = false
+            liveStartPending = false
+        }
+        let meetingID = state.info.meetingID
+        if await Self.isBusy(live) { _ = await live.stop() }
+        guard active?.info.meetingID == meetingID else { return false }
+        liveStartPending = true
+        let sharesClock: Bool
+        do { sharesClock = try await startLive(live, origin: state.captureOrigin) } catch {
+            broadcaster.send(.liveTranscriptUnavailable(message: "Live transcription failed to start: \(error)"))
+            return false
+        }
+        // The meeting may have been stopped while the engine was loading.
+        guard active?.info.meetingID == meetingID else {
+            _ = await live.stop()
+            return false
+        }
+        // Recorded before anything else suspends: from here a stop of the meeting ends this live session too.
+        active?.startedLive = true
+        await noteLiveStart(&state, sharesClock: sharesClock)
+        let liveID = await live.activeTranscriptID()
+        guard var current = active, current.info.meetingID == meetingID else { return false }
+        current.liveSharesClock = state.liveSharesClock
+        current.liveTranscriptID = liveID
+        current.meeting.transcriptID = liveID
+        current.info.transcribing = true
+        active = current
+        // `current` was read with no suspension since, so the meeting it saves first is not stale.
+        await adoptLiveTranscript(&current)
+        guard let info = active?.info, info.meetingID == meetingID else { return false }
+        broadcaster.send(.sessionStarted(info))
+        return true
+    }
+
+    static let captionsBusyRecording =
+        "Live captions are already running, so this meeting has no live transcript. It is transcribed after you stop the recording."
+    static let captionsBusyTranscribeOnly = "Live captions are already running. Stop them, then transcribe this meeting."
+
+    /// Whether any live session holds the orchestrator, saved or not (an unsaved one has no transcript ID).
+    private static func isBusy(_ live: any LiveSessionControlling) async -> Bool {
+        var states = live.state().makeAsyncIterator()
+        switch await states.next() {
+        case .starting, .running, .stopping: return true
+        case .idle, .failed, nil: return false
+        }
     }
 
     /// "2026-11-26 19.13.06 Discord 8845C6FD": when, which service, and a short id that keeps two calls apart.
@@ -229,55 +404,114 @@ public actor MeetingSessionController {
         let folder = Self.recordingFolderName(app: app, startedAt: state.info.startedAt, meetingID: state.info.meetingID)
         let directory = root.appendingPathComponent(folder, isDirectory: true)
         startingDirectory = directory
+        // One origin for every track (and later the live lanes): a source that starts late keeps its place in time.
+        let origin = mach_absolute_time()
+        let originDate = clock.now()
+        let shared = await sources.shareCaptureOrigin(origin)
         let recorder = makeRecorder(
-            RecordingSession(meetingID: state.info.meetingID, app: app, startedAt: state.info.startedAt, relativeDirectory: folder))
+            RecordingSession(
+                meetingID: state.info.meetingID, app: app, startedAt: state.info.startedAt, relativeDirectory: folder,
+                videoTargetBundleID: sources.videoTargetBundleID(for: app), originHostTime: shared ? origin : nil))
 
         let mic = await sources.makeMicSource()
         let remote = sources.remoteSource(for: app)
+        if shared { _ = await sources.shareCaptureOrigin(nil) }
         let micStream: AsyncStream<AudioChunk>
-        do { micStream = try await mic.start() } catch {
+        // Held from the start: the computer audio can be slow to start, and a source keeps only a few seconds itself.
+        do { micStream = Self.holding(try await mic.start()) } catch {
             broadcaster.send(.recordingFailed(reason: "Microphone unavailable: \(error)"))
             return
         }
+        let micStartedAt = clock.now()
         var remoteStream = AsyncStream<AudioChunk> { $0.finish() }
         do {
             remoteStream = try await remote.start()
             state.remote = remote
             let health = remote.health
             let notify = broadcaster
-            state.helpers.append(
-                Task {
-                    for await h in health where h == .silent { notify.send(.remoteAudioSilent) }
-                })
+            state.remoteWatcher = Task {
+                var silent = false
+                for await h in health {
+                    if Task.isCancelled { break }
+                    if h == .silent {
+                        silent = true
+                        notify.send(.remoteAudioSilent)
+                    } else if h == .interrupted {
+                        silent = true
+                        notify.send(.remoteAudioInterrupted)
+                    } else if h == .running, silent {
+                        silent = false
+                        notify.send(.remoteAudioResumed)
+                    } else if h == .stopped {
+                        notify.send(.remoteAudioUnavailable(reason: "The computer audio capture stopped."))
+                    }
+                }
+            }
         } catch {
             broadcaster.send(.remoteAudioUnavailable(reason: String(describing: error)))
+        }
+        // Subscribed before `start`: a video that fails while starting would otherwise go unreported.
+        if let rec = recorder as? MeetingRecorder {
+            let events = rec.events()
+            let notify = broadcaster
+            state.helpers.append(Task { for await e in events { notify.send(.recorder(e)) } })
         }
         do {
             try await recorder.start(
                 config: RecordingConfig(directory: directory, separateTracks: true, mixTrack: true, includeVideo: video), mic: micStream,
                 remote: remoteStream)
         } catch {
+            state.remoteWatcher?.cancel()
             await mic.stop()
             await state.remote?.stop()
             state.remote = nil
             broadcaster.send(.recordingFailed(reason: String(describing: error)))
             return
         }
-        if let rec = recorder as? MeetingRecorder {
-            let events = rec.events()
-            let notify = broadcaster
-            state.helpers.append(Task { for await e in events { notify.send(.recorder(e)) } })
-        }
         state.mic = mic
+        let micHealth = mic.health
+        let micNotify = broadcaster
+        state.micWatcher = Task {
+            for await health in micHealth {
+                if Task.isCancelled { break }
+                if case .deviceChanged = health {
+                    micNotify.send(.microphoneChanged)
+                } else if health == .stopped {
+                    micNotify.send(.recordingFailed(reason: "The microphone stopped and could not be restarted."))
+                }
+            }
+        }
         state.recorder = recorder
+        state.recordingStartedAt = shared ? originDate : micStartedAt
+        state.captureOrigin = shared ? origin : nil
         state.directory = directory
+    }
+
+    /// Reads `source` at once and keeps up to five minutes of it for a consumer that starts later.
+    private static func holding(_ source: AsyncStream<AudioChunk>) -> AsyncStream<AudioChunk> {
+        let (stream, continuation) = AsyncStream.makeStream(of: AudioChunk.self, bufferingPolicy: .bufferingNewest(3_000))
+        let reader = Task {
+            for await chunk in source { continuation.yield(chunk) }
+            continuation.finish()
+        }
+        continuation.onTermination = { _ in reader.cancel() }
+        return stream
     }
 
     /// Stops capture, finalizes the recording and queues the post-meeting pass. Returns the queued job, if any.
     @discardableResult
     public func stopSession() async -> JobID? {
-        guard var state = active else { return nil }
+        guard var state = active else {
+            // A start or stop in flight finishes first; a start is stopped as soon as there is something to stop.
+            if starting { endedWhileStarting = true }
+            await waitUntilIdle()
+            return nil
+        }
         active = nil
+        stops += 1
+        defer { stops -= 1 }
+        state.micWatcher?.cancel()
+        state.remoteWatcher?.cancel()
         await state.mic?.stop()
         await state.remote?.stop()
         var recording: Recording?
@@ -286,11 +520,11 @@ public actor MeetingSessionController {
                 broadcaster.send(.recordingFailed(reason: String(describing: error)))
             }
         }
-        let liveID = await live?.stop()
+        let liveID = await stopOwnLiveSession(state)
         if recording == nil, let liveID, let transcripts {
             // A transcribe-only meeting has no finalization pass, so its live transcript is the meeting: name it as one.
             if var header = try? await transcripts.transcript(liveID) {
-                header.title = MeetingFinalizer.title(for: state.meeting)
+                header.title = MeetingFinalizer.title(for: state.meeting, keeping: header.title)
                 header.source = .meeting
                 header.meetingID = state.meeting.id
                 try? await transcripts.save(header)
@@ -318,6 +552,31 @@ public actor MeetingSessionController {
         }
         broadcaster.send(.sessionEnded(meetingID: state.meeting.id, finalizationJob: jobID))
         return jobID
+    }
+
+    /// Links the live transcript to the meeting as soon as it exists, so a crash or quit mid-meeting still leaves the
+    /// notes, files and chat reachable, and recovery can carry them to the final transcript.
+    private func adoptLiveTranscript(_ state: inout Active) async {
+        guard let id = state.liveTranscriptID else { return }
+        state.meeting.transcriptID = id
+        try? await meetings.save(state.meeting)
+        guard let transcripts, var header = try? await transcripts.transcript(id) else { return }
+        header.title = MeetingFinalizer.title(for: state.meeting)
+        header.source = .meeting
+        header.meetingID = state.meeting.id
+        // The live page reads "now" as the time since the transcript was created (Insert time, slide marks, bookmarks),
+        // so on a shared clock the draft starts when the recording did.
+        if state.liveSharesClock, let began = state.recordingStartedAt { header.createdAt = began }
+        try? await transcripts.save(header)
+    }
+
+    /// Stops the live session this meeting started, and only that one. Captions the user started (before the meeting, or
+    /// after stopping the meeting's own) keep running; the meeting still keeps the transcript it wrote.
+    private func stopOwnLiveSession(_ state: Active) async -> TranscriptID? {
+        guard state.startedLive, let live else { return nil }
+        let running = await live.activeTranscriptID()
+        if let own = state.liveTranscriptID, running != own { return own }
+        return await live.stop() ?? state.liveTranscriptID
     }
 
     /// Bookmark at the current capture time (MTG-AC-14). Recorded sessions keep it in the crash-safe manifest (and the

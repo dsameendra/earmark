@@ -203,7 +203,7 @@ public final class AudioSettingsModel {
                     case .stopped:
                         await self?.finishMicrophoneTest(generation: generation, message: "The microphone test stopped.")
                         return
-                    case .running, .deviceChanged: break
+                    case .running, .deviceChanged, .interrupted: break
                     }
                 }
             },

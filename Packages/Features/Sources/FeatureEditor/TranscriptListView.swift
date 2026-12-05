@@ -59,7 +59,7 @@ struct TranscriptListView: View {
             }
             .onChange(of: model.liveTailToken) {
                 // Live transcribing: keep the newest segment in view, unless the user scrolled up or is following playback.
-                guard model.isTranscribing, model.followsLatest, !(model.playback.isPlaying && model.playback.autoFollow),
+                guard model.isReceivingText, model.followsLatest, !(model.playback.isPlaying && model.playback.autoFollow),
                     let last = model.visibleSegments.last
                 else { return }
                 let lastID = last.id
@@ -87,7 +87,7 @@ struct TranscriptListView: View {
                         .controlSize(.regular)
                         .dsTransition(.glide)
                     }
-                    if model.isTranscribing && !model.followsLatest {
+                    if model.isReceivingText && !model.followsLatest {
                         Button {
                             model.followLatest()
                         } label: {

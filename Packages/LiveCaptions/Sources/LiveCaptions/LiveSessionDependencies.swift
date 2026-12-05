@@ -109,6 +109,8 @@ public enum LiveSessionEvent: Sendable, Equatable {
     case deviceFallback(to: String?)
     /// Capture problem, e.g. `.captureSilent` (LIVE-AC-05): the UI offers a permission recovery action.
     case captureProblem(AppError)
+    /// Audio is arriving again after a source reported silence.
+    case captureResumed
     /// More than `maxLiveSpeakers` speakers; extras are labelled "More speakers".
     case speakerLimitReached
     case checkpointFailed(String)

@@ -122,7 +122,8 @@ final class AppEnvironment {
         // Quitting during a meeting stops and finalizes it (recorder closed, live transcript saved, finalization queued)
         // instead of leaving a half-written recording for the next launch to repair.
         AppDelegate.terminationWork = {
-            guard await controller.currentSession != nil else { return }
+            // Also a meeting that is still starting or stopping: `shutdown` waits for it, within a bound.
+            guard await controller.hasUnfinishedWork else { return }
             await controller.shutdown()
         }
         Task {
@@ -132,10 +133,23 @@ final class AppEnvironment {
             await meetings.detector.start()
         }
         MeetingRuntimeFactory.followConsent(settings: settings)
-        if let hotkeys = composition.dictation?.hotkeys {
-            let capture = meetings.capture
-            Task { await BookmarkHotkey.run(hotkeys: hotkeys, settings: settings) { await capture.addBookmark() } }
-        }
+        registerShortcuts(composition, capture: meetings.capture)
+    }
+
+    /// The global shortcuts Settings offers besides dictation (MTG-AC-14 bookmark, live captions, meeting capture,
+    /// overlay click-through).
+    private func registerShortcuts(_ composition: Composition, capture: MeetingCaptureAdapter) {
+        guard let hotkeys = composition.dictation?.hotkeys, let overlay = composition.live?.overlay else { return }
+        let settings = services.settings
+        let menuBar = menuBar
+        let meetingsModel = shell.meetings
+        let actions: [HotkeyAction: GlobalShortcuts.Action] = [
+            .bookmarkMoment: { await capture.addBookmark() },
+            .toggleLiveCaptions: { await menuBar.toggleLiveFromShortcut() },
+            .toggleMeetingCapture: { await meetingsModel.toggleCaptureFromShortcut() },
+            .toggleOverlayClickThrough: { await overlay.toggleClickThrough() },
+        ]
+        Task { await GlobalShortcuts.run(hotkeys: hotkeys, settings: settings, actions: actions) }
     }
 
     /// `true` when the debug mock flag is set.
@@ -165,6 +179,7 @@ final class AppEnvironment {
         let session: LiveSessionOrchestrator
         let overlay: CaptionOverlayController
         let extras: LiveExtrasService
+        let audio: LiveAudioProvider
     }
 
     struct DictationRuntime {
@@ -264,7 +279,8 @@ final class AppEnvironment {
                 },
             ])
         let meetings = MeetingRuntimeFactory.make(
-            database: database, settings: settings, permissions: permissions, jobs: queue, live: live.session, prompts: meetingPrompter)
+            database: database, settings: settings, permissions: permissions, jobs: queue, live: live.session, liveAudio: live.audio,
+            prompts: meetingPrompter)
         let explicitModel: @Sendable () async -> ModelID? = { await PreferredModel.explicitID(for: .file, settings: settings) }
         var services = AppServices(
             jobQueue: queue, transcripts: database.transcripts, meetings: database.meetings, models: models, live: live.session,
@@ -348,7 +364,7 @@ final class AppEnvironment {
         let extras = LiveExtrasService(
             session: session, audio: audio, overlay: overlay,
             presetStore: CaptionPresetStore(repository: database.presets, settings: settings), settings: settings)
-        return LiveRuntime(session: session, overlay: overlay, extras: extras)
+        return LiveRuntime(session: session, overlay: overlay, extras: extras, audio: audio)
     }
 
     /// Dictation: global hotkey (event tap with an `NSEvent` fallback), mic source, engine routed for `.dictation`,

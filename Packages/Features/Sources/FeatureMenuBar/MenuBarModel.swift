@@ -41,6 +41,18 @@ public final class MenuBarModel {
 
     /// Current status derived from inputs.
     public var status: MenuBarStatus { MenuBarStatus.resolve(inputs) }
+    /// The running captions are a meeting's transcript, so only "Stop meeting" is offered.
+    public private(set) var meetingOwnsLive = false
+    /// The running session writes a transcript, so there is a page to open for notes and chat.
+    public private(set) var hasLiveTranscript = false
+    /// The one-time headphone suggestion for captions started here.
+    public private(set) var headphoneHint: String?
+
+    /// "Notes and chat" is offered only when it opens this session's own transcript.
+    public var offersLiveWorkspace: Bool {
+        guard hasLiveTranscript else { return false }
+        return !isMeetingActive || meetingOwnsLive
+    }
 
     /// Why Start is unavailable, or `nil` when it can start (edge case: no input device).
     public var startDisabledReason: String? { startDisabledReason(for: .mic) }
@@ -66,7 +78,11 @@ public final class MenuBarModel {
             Task { [weak self] in
                 await self?.loadPreferences()
                 await self?.reloadModelSummary()
-                for await state in services.live.state() { self?.inputs.liveState = state }
+                for await state in services.live.state() {
+                    self?.inputs.liveState = state
+                    let transcript = await services.live.activeTranscriptID()
+                    self?.liveStateSettled(state, hasTranscript: transcript != nil)
+                }
             },
             Task { [weak self] in
                 for await lines in services.live.lines() { self?.captionPreview = Array(lines.suffix(3)) }
@@ -107,6 +123,8 @@ public final class MenuBarModel {
             tasks.append(
                 Task { [weak self] in
                     for await state in capture.state() {
+                        let owns = await capture.ownsLiveSession()
+                        self?.meetingOwnsLive = owns
                         switch state {
                         case .capturing(_, let mode, _):
                             self?.inputs.isRecordingMeeting = mode.recordsAudio
@@ -137,6 +155,11 @@ public final class MenuBarModel {
                     }
                 })
         }
+    }
+
+    private func liveStateSettled(_ state: LiveSessionState, hasTranscript: Bool) {
+        hasLiveTranscript = hasTranscript
+        if state == .idle { headphoneHint = nil }
     }
 
     /// Stops following services.
@@ -241,8 +264,12 @@ public final class MenuBarModel {
             try await services.live.start(config)
             errorMessage = nil
             permissionBlocked = false
+            if choice == .micAndSystem {
+                headphoneHint = await HeadphoneHint.take(devices: services.audioDevices, settings: services.settings)
+            }
         } catch {
-            errorMessage = Self.captureMessage(error)
+            errorMessage = CaptureErrorText.message(
+                for: error, microphone: choice.usesMicrophone, computerAudio: choice != .mic)
             if case .permissionDenied = error as? AppError { permissionBlocked = true }
         }
     }
@@ -253,33 +280,32 @@ public final class MenuBarModel {
         permissionBlocked = false
     }
 
-    private static func captureMessage(_ error: any Error) -> String? {
-        guard let error = error as? AppError else {
-            return "Live captions could not start. Open Earmark to review the audio and model settings."
-        }
-        switch error {
-        case .cancelled: return nil
-        case .permissionDenied:
-            return "Audio access is needed. Open Privacy & Permissions in Settings to allow it, then try again."
-        case .deviceUnavailable:
-            return "No microphone is available. Reconnect it or choose another input."
-        case .modelNotInstalled:
-            return "Download a compatible speech model in Settings → Models, then try again."
-        case .unsupportedLanguage(let code):
-            return "No speech model is available for \(TranscriptionLanguageChoice.name(code)). Choose another language or model."
-        case .outOfMemory:
-            return "There is not enough memory. Close another demanding app or choose a smaller speech model."
-        case .engineFailure(_, let reason), .modelDownloadFailed(_, let reason), .captureSilent(let reason), .other(let reason):
-            return reason
-        default:
-            return "Live captions could not start. Open Earmark to review the audio and model settings."
-        }
-    }
-
     /// Starts dictation, or finishes the running session (MENU-AC-02: status shows "Dictation armed" while listening).
     public func toggleDictation() async { await services.dictation?.toggle() }
 
-    public func stopLive() async { _ = await services.live.stop() }
+    /// Captions that belong to a meeting (even one still starting) are only ever stopped with the whole meeting.
+    public func stopLive() async {
+        if let capture = services.meetingCapture, await capture.ownsLiveSession() {
+            _ = await capture.stop()
+            return
+        }
+        _ = await services.live.stop()
+    }
+
+    /// The "Toggle live captions" shortcut: stops running captions, else starts them with the source last chosen in Live.
+    /// While a meeting owns the captions it does nothing, so a captions key never ends a recording.
+    public func toggleLiveFromShortcut() async {
+        if let capture = services.meetingCapture, await capture.ownsLiveSession() { return }
+        if await services.live.activeTranscriptID() != nil || isLiveRunning {
+            await stopLive()
+            return
+        }
+        let stored = await services.settings.value(for: SettingsKey.liveSource, as: String.self)
+        await startLive(stored.flatMap(LiveSourceChoice.init(rawValue:)) ?? .mic)
+    }
+
+    public var isMeetingActive: Bool { inputs.isRecordingMeeting || inputs.isTranscribingMeeting }
+    public func stopMeeting() async { _ = await services.meetingCapture?.stop() }
 
     /// MTG-AC-17: "Auto-record meetings" is on when any app's policy is auto-transcribe + record. A policy stored by the
     /// Meetings screen wins over the legacy flag, which only applies to apps without one.

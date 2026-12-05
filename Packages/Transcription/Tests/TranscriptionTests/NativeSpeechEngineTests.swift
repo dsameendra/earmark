@@ -45,6 +45,21 @@ struct NativeSpeechEngineTests {
         #expect(tail.text == "elf zwölf" && tail.start >= 10.5)
     }
 
+    @Test("a gap ends the committed text and later text is on chunk time")
+    func gap() {
+        var emitter = NativeSpeechEngine.StreamEmitter(language: "en")
+        func chunk(_ start: Double) -> AudioChunk {
+            AudioChunk(samples: [Float](repeating: 0, count: 32_000), startSeconds: start, source: .system)
+        }
+        #expect(emitter.feed(chunk(5)).isEmpty)
+        _ = emitter.events(snapshot(committed: "before", audioMS: 1500), final: false)
+        guard case .final(let first) = emitter.feed(chunk(100)).first else { Issue.record("expected a final"); return }
+        #expect(first.text == "before" && first.start == 5 && first.end == 7)
+        let events = emitter.events(snapshot(committed: "before after.", audioMS: 3500), final: false)
+        guard case .final(let second) = events.first else { Issue.record("expected a final"); return }
+        #expect(second.text == "after." && second.start == 100 && second.end == 101.5)
+    }
+
     @Test("model identities map only to their own finite profiles and languages")
     func bindings() {
         #expect(NativeSpeechEngine.languages(for: NativeSpeechEngine.nemotronModel).contains("hi"))

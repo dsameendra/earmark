@@ -30,6 +30,8 @@ public final class ShellModel {
     public let recentlyDeleted: LibraryModel
     public let quickOpen: QuickOpenModel
     public let sidebar: SidebarModel
+    /// Opens or raises the main window (set by the app; a global shortcut can fire with it closed or behind others).
+    @ObservationIgnored public var showMainWindow: (@MainActor () -> Void)?
     /// The one app-wide playback session (editor player and mini-player).
     public let playback = PlaybackCenter()
 
@@ -38,6 +40,8 @@ public final class ShellModel {
 
     @ObservationIgnored public let services: AppServices
     @ObservationIgnored private let persistence: SectionPersistence
+    @ObservationIgnored private var hasSelected = false
+    @ObservationIgnored private var liveFollower: Task<Void, Never>?
 
     public init(services: AppServices) {
         self.services = services
@@ -50,7 +54,11 @@ public final class ShellModel {
         recentlyDeleted = LibraryModel(services: services, mode: .recentlyDeleted)
         quickOpen = QuickOpenModel(transcripts: services.transcripts)
         sidebar = SidebarModel(services: services)
-        meetings.navigate = { [weak self] in self?.select(.meetings) }
+        // Everything that navigates here needs the user to see it, above all the consent notice before recording.
+        meetings.navigate = { [weak self] in
+            self?.select(.meetings)
+            self?.showMainWindow?()
+        }
         home.requestAdd = { [weak self] urls in await self?.requestAdd(urls) }
         let playback = playback
         library.onTranscriptsRemoved = { ids in for id in ids { playback.stop(transcriptID: id) } }
@@ -70,10 +78,13 @@ public final class ShellModel {
     }
 
     /// Recording is always visible (handoff 5): a live session or a meeting recording is running.
-    public var isRecordingActive: Bool { live.isRunning || meetings.isRecording }
+    public var isRecordingActive: Bool { live.isRunning || meetings.isCapturing }
 
     /// The section the recording indicator row opens.
-    public var recordingSection: AppSection { meetings.isRecording ? .meetings : .live }
+    public var recordingSection: AppSection { meetings.isCapturing ? .meetings : .live }
+
+    /// What the indicator says: a meeting that only transcribes saves no audio.
+    public var recordingLabel: String { meetings.isCapturing && !meetings.isRecording ? "Transcribing" : "Recording" }
 
     /// Opens a pinned sidebar entry: the folder in the Library, or the transcript.
     public func openPinned(_ item: PinnedItem) {
@@ -90,14 +101,26 @@ public final class ShellModel {
     }
 
     /// Starts app-lifetime followers (meeting detection, prompts and auto-capture). Call once at launch; idempotent.
-    public func startBackgroundWork() { meetings.start() }
+    public func startBackgroundWork() {
+        meetings.start()
+        // The indicator follows the live session wherever the user is, not only while the Live screen is shown.
+        if liveFollower == nil {
+            let live = live
+            liveFollower = Task { await live.watchState() }
+        }
+    }
 
     /// Restores the last-used section (Home on first launch).
-    public func restore() async { selection = await persistence.load() }
+    /// A section already chosen (also the one a reopened window was brought forward for) is kept.
+    public func restore() async {
+        let stored = await persistence.load()
+        if !hasSelected { selection = stored }
+    }
 
     /// Selects `section` and remembers it.
     public func select(_ section: AppSection) {
         isQuickOpenPresented = false
+        hasSelected = true
         selection = section
         openedTranscript = nil
         if section == .library { Task { await sidebar.reloadPinned() } }

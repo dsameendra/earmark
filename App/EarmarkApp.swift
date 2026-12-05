@@ -126,7 +126,8 @@ struct EarmarkApp: App {
                     .environment(\.accessibilityPolicyOverride, UITestConfiguration.accessibilityPolicy)
             }
         } label: {
-            MenuBarGlyphView(model: environment.menuBar)
+            // The menu bar label always exists, so the window can be reopened after it was closed.
+            MenuBarGlyphView(model: environment.menuBar).mainWindowOpener(environment.shell)
         }
         .menuBarExtraStyle(.window)
     }
@@ -134,6 +135,25 @@ struct EarmarkApp: App {
 
 enum MainWindow {
     static let id = "main"
+}
+
+/// Gives the shell a way to open or raise the main window from outside a view (global shortcuts, notifications).
+private struct MainWindowOpener: ViewModifier {
+    let shell: ShellModel
+    @Environment(\.openWindow) private var openWindow
+
+    func body(content: Content) -> some View {
+        content.onAppear {
+            shell.showMainWindow = {
+                openWindow(id: MainWindow.id)
+                NSApplication.shared.activate()
+            }
+        }
+    }
+}
+
+extension View {
+    fileprivate func mainWindowOpener(_ shell: ShellModel) -> some View { modifier(MainWindowOpener(shell: shell)) }
 }
 
 /// Menu bar popover content wired to window opening and shell navigation.

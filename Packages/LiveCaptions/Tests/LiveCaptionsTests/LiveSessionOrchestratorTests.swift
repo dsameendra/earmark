@@ -238,6 +238,19 @@ struct LiveSessionOrchestratorTests {
         _ = await rig.orchestrator.stop()
     }
 
+    @Test("A checkpoint keeps a start time that was moved in the repository")
+    func checkpointKeepsStoredStart() async throws {
+        let rig = makeRig(script: [.events([.final(segment("first", 0, 1))])])
+        try await rig.orchestrator.start(LiveSessionConfig(source: .mic(deviceUID: nil), saveAsTranscript: true))
+        var header = try #require(rig.repo.allTranscripts.first)
+        let moved = header.createdAt.addingTimeInterval(-60)
+        header.createdAt = moved
+        try await rig.repo.save(header)
+        rig.source.send(chunk(0))
+        _ = await rig.orchestrator.stop()
+        #expect(try await rig.repo.transcript(header.id)?.createdAt == moved)
+    }
+
     @Test("A failing checkpoint reports an event but never ends the session; data flushes once the repo recovers")
     func checkpointFailureIsNonFatal() async throws {
         let rig = makeRig(script: [.events([.final(segment("kept", 0, 1))])])
@@ -378,7 +391,38 @@ struct LiveSessionOrchestratorTests {
         _ = await orchestrator.stop()
     }
 
+    @Test("the microphone lane's saved segments are the user's, shown as You")
+    func youIsSaved() async throws {
+        let mic = ManualAudioSource(tag: .mic(deviceUID: nil))
+        let transcripts = InMemoryTranscriptRepository()
+        let orchestrator = LiveSessionOrchestrator(
+            audio: StubAudio(lanes: [LiveAudioLane(label: "You", source: mic, diarize: false)]),
+            engines: StubEngines([ScriptedEngine([.events([.final(segment("from me", 0, 1))])])]), transcripts: transcripts,
+            postProcessor: StubPostProcessor(), options: testOptions())
+        let lines = Recorder(orchestrator.lines())
+        try await orchestrator.start(LiveSessionConfig(source: .micAndSystem(deviceUID: nil, lanes: true), saveAsTranscript: true))
+        mic.send(chunk(0))
+        #expect(await waitUntil { lines.last?.isEmpty == false })
+        let id = try #require(await orchestrator.stop())
+        let header = try #require(try await transcripts.transcript(id))
+        #expect(header.speakers.map(\.name) == ["You"])
+        #expect(try await transcripts.segments(for: id).map(\.speakerID) == [header.speakers.first?.id])
+    }
+
     // MARK: health (LIVE-AC-05, LIVE-AC-15)
+
+    @Test("sound returning after silence is reported, once")
+    func captureResumed() async throws {
+        let rig = makeRig(script: [])
+        let events = Recorder(rig.orchestrator.events())
+        try await rig.orchestrator.start(LiveSessionConfig(source: .system))
+        rig.source.report(.running)
+        rig.source.report(.silent)
+        rig.source.report(.running)
+        #expect(await waitUntil { events.all.count == 2 })
+        #expect(events.all.last == .captureResumed)
+        _ = await rig.orchestrator.stop()
+    }
 
     @Test("Silent capture and device fallback are relayed as events; the session continues")
     func healthEvents() async throws {
@@ -392,6 +436,41 @@ struct LiveSessionOrchestratorTests {
         #expect(events.all[0] == .deviceFallback(to: "BuiltInMic"))
         if case .captureProblem(.captureSilent) = events.all[1] {} else { Issue.record("expected captureSilent") }
         #expect(states.last == .running)
+        _ = await rig.orchestrator.stop()
+    }
+
+    @Test("An interrupted source is said to be retrying, then back, and the session stays running")
+    func sourceInterrupted() async throws {
+        let rig = makeRig(script: [])
+        let events = Recorder(rig.orchestrator.events())
+        try await rig.orchestrator.start(LiveSessionConfig(source: .system))
+        rig.source.report(.interrupted)
+        rig.source.report(.running)
+        #expect(await waitUntil { events.all.count == 2 })
+        #expect(events.all == [.captureProblem(.other("Computer audio stopped. Earmark is retrying.")), .captureResumed])
+        _ = await rig.orchestrator.stop()
+    }
+
+    @Test("A source that gives up on its own is reported; stopping the session is not")
+    func sourceEndedOnItsOwn() async throws {
+        let rig = makeRig(script: [])
+        let events = Recorder(rig.orchestrator.events())
+        try await rig.orchestrator.start(LiveSessionConfig(source: .system))
+        rig.source.report(.stopped)
+        #expect(await waitUntil { !events.all.isEmpty })
+        if case .captureProblem(.other) = events.all.first {} else { Issue.record("expected a capture problem") }
+        _ = await rig.orchestrator.stop()
+    }
+
+    /// Meetings read the first element to learn whether the user's captions hold the session, so it must be the current one.
+    @Test("A new state subscriber gets the current state first")
+    func subscriberGetsCurrentState() async throws {
+        let rig = makeRig(script: [])
+        var before = rig.orchestrator.state().makeAsyncIterator()
+        #expect(await before.next() == .idle)
+        try await rig.orchestrator.start(LiveSessionConfig(source: .system))
+        var during = rig.orchestrator.state().makeAsyncIterator()
+        #expect(await during.next() == .running)
         _ = await rig.orchestrator.stop()
     }
 

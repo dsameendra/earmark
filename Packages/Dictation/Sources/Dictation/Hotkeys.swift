@@ -338,9 +338,12 @@ public final class GlobalHotkeyService: HotkeyServicing, HotkeyDiagnosing {
     }
 
     private func startSourceIfNeeded() throws {
-        guard !running.withLock({ $0 }) else { return }
-        try source.start { [weak self] event in self?.dispatch(event) ?? false }
-        running.withLock { $0 = true }
+        // One locked step: shortcuts register concurrently at launch and must not start the event source twice.
+        try running.withLock { isRunning in
+            guard !isRunning else { return }
+            try source.start { [weak self] event in self?.dispatch(event) ?? false }
+            isRunning = true
+        }
     }
 
     @discardableResult

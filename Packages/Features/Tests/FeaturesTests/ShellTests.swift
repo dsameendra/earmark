@@ -166,3 +166,20 @@ private struct MockModelManagerForTests: ModelManaging {
     func diskUsage() async -> DiskUsage { DiskUsage(totalBytes: 0, perModel: [:]) }
     func location(of model: ModelID) async throws -> URL { throw AppError.modelNotInstalled(model) }
 }
+
+@Suite @MainActor struct ShellConsentWindowTests {
+    @Test func aRecordingThatNeedsConsentBringsTheMainWindowForward() async {
+        var services = AppServices.preview()
+        services.settings = InMemorySettingsStore()
+        let shell = ShellModel(services: services)
+        var shown = 0
+        shell.showMainWindow = { shown += 1 }
+        await shell.meetings.startCapture(.zoom, mode: .transcribeAndRecord)
+        #expect(shell.meetings.pendingRecording != nil)
+        #expect(shown == 1 && shell.selection == .meetings)
+        // The reopened window restores the stored section: it must not replace the one just chosen.
+        await services.settings.set("library", for: SettingsKey.lastSection)
+        await shell.restore()
+        #expect(shell.selection == .meetings)
+    }
+}

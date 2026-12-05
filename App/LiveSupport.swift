@@ -3,6 +3,7 @@ import AudioCapture
 import FeatureSupport
 import Foundation
 import LiveCaptions
+import Permissions
 import os
 
 /// Builds the capture lanes for a live session over the `AudioCapture` sources (LIVE-AC-04): Mic, System, one app, or
@@ -14,6 +15,7 @@ final class LiveAudioProvider: LiveAudioProviding, Sendable {
     private let deviceProvider: any AudioDeviceProviding
     private let levelBus = FeatureSupport.Broadcaster<Float>()
     private let laneLevels = OSAllocatedUnfairLock<[Int: Float]>(initialState: [:])
+    private let sharedOrigin = OSAllocatedUnfairLock<UInt64?>(initialState: nil)
 
     init(permissions: any PermissionsServicing, settings: any SettingsStore, deviceProvider: any AudioDeviceProviding) {
         self.permissions = permissions
@@ -23,25 +25,43 @@ final class LiveAudioProvider: LiveAudioProviding, Sendable {
 
     func levels() -> AsyncStream<Float> { levelBus.stream() }
 
+    /// The next lanes count time from `hostTime` (a meeting's recording clock) until this is set to nil.
+    func shareOrigin(_ hostTime: UInt64?) { sharedOrigin.withLock { $0 = hostTime } }
+
+    /// Whether macOS says one of the permissions live capture uses is denied.
+    func captureDenied() async -> Bool {
+        if await permissions.status(.systemAudioRecording) == .denied { return true }
+        return await permissions.status(.microphone) == .denied
+    }
+
     func lanes(for source: CaptureSource) async throws -> [LiveAudioLane] {
         let voiceProcessing = await settings.value(for: SettingsKey.voiceProcessing, as: Bool.self) ?? false
+        // Two lanes count from one host time, so a lane that starts later keeps its place.
+        var origin = sharedOrigin.withLock { $0 }
+        if origin == nil, case .micAndSystem = source { origin = mach_absolute_time() }
+        let configuration = CaptureConfiguration(originHostTime: origin)
         func mic(_ uid: String?) -> MicrophoneSource {
             MicrophoneSource(
-                deviceUID: uid, voiceProcessing: voiceProcessing, permissions: permissions, deviceProvider: deviceProvider)
+                deviceUID: uid, voiceProcessing: voiceProcessing, configuration: configuration, permissions: permissions,
+                deviceProvider: deviceProvider)
+        }
+        func computer(_ target: SystemAudioTarget) -> SystemAudioSource {
+            SystemAudioSource(
+                target: target, configuration: configuration, permissions: permissions, onAudio: permissions.audioActivityReport())
         }
         let lanes: [LiveAudioLane]
         switch source {
         case .mic(let uid):
             lanes = [LiveAudioLane(source: mic(uid), diarize: false)]
         case .system:
-            lanes = [LiveAudioLane(source: SystemAudioSource(target: .system, permissions: permissions))]
+            lanes = [LiveAudioLane(source: computer(.system))]
         case .app(let bundleID):
-            lanes = [LiveAudioLane(source: SystemAudioSource(target: .app(bundleID: bundleID), permissions: permissions))]
+            lanes = [LiveAudioLane(source: computer(.app(bundleID: bundleID)))]
         case .micAndSystem(let uid, let labelled):
             // Both lanes feed one caption list; labelled lanes tag the mic "You" and the system audio "Them".
             lanes = [
                 LiveAudioLane(label: labelled ? "You" : nil, source: mic(uid), diarize: false),
-                LiveAudioLane(label: labelled ? "Them" : nil, source: SystemAudioSource(target: .system, permissions: permissions)),
+                LiveAudioLane(label: labelled ? "Them" : nil, source: computer(.system)),
             ]
         }
         laneLevels.withLock { $0 = [:] }
@@ -116,12 +136,14 @@ final class LiveExtrasService: LiveSessionExtras, Sendable {
             for await event in events {
                 if case .paused = event { overlay.setPaused(true) }
                 if case .resumed = event { overlay.setPaused(false) }
-                if let notice = Self.notice(for: event) { noticeBus.send(notice) }
+                var denied = false
+                if case .captureProblem(.captureSilent) = event { denied = await audio.captureDenied() }
+                if let notice = Self.notice(for: event, permissionDenied: denied) { noticeBus.send(notice) }
             }
         }
     }
 
-    static func notice(for event: LiveSessionEvent) -> LiveNotice? {
+    static func notice(for event: LiveSessionEvent, permissionDenied: Bool = false) -> LiveNotice? {
         switch event {
         case .paused: LiveNotice(kind: .paused, message: "Paused. Audio is not being transcribed.")
         case .resumed: LiveNotice(kind: .resumed, message: "Resumed.")
@@ -129,18 +151,30 @@ final class LiveExtrasService: LiveSessionExtras, Sendable {
             LiveNotice(kind: .info, message: "The input device went away. Using \(name ?? "the system default") instead.")
         case .captureProblem(let error):
             if case .captureSilent = error {
+                silentNotice(permissionDenied: permissionDenied)
+            } else {
                 LiveNotice(
                     kind: .problem,
-                    message: "No audio is arriving. Check the microphone and System Audio Recording permissions in System Settings.")
-            } else {
-                LiveNotice(kind: .problem, message: String(describing: error))
+                    message: CaptureErrorText.message(for: error, microphone: true, computerAudio: true)
+                        ?? "Audio capture was interrupted.")
             }
+        case .captureResumed: LiveNotice(kind: .info, message: "Sound is arriving again.")
         case .speakerLimitReached: LiveNotice(kind: .info, message: "More than four speakers. Extra voices are labelled More speakers.")
         case .engineNotice(let message): LiveNotice(kind: .info, message: message)
         case .translationFailed(let reason):
             LiveNotice(kind: .warning, message: "Translation could not finish: \(reason). Original captions are still available.")
         case .checkpointFailed(let reason): LiveNotice(kind: .warning, message: "Could not save the transcript so far: \(reason)")
         }
+    }
+
+    /// Silence alone proves nothing: permission is named as the cause only when macOS says it is denied.
+    private static func silentNotice(permissionDenied: Bool) -> LiveNotice {
+        if permissionDenied {
+            return LiveNotice(
+                kind: .problem,
+                message: "Earmark does not have permission to record this audio. Allow it in System Settings.")
+        }
+        return LiveNotice(kind: .warning, message: "No sound is arriving from the selected source yet.")
     }
 
     private func presentationPreset(_ base: CaptionPreset) async -> CaptionPreset {
@@ -194,5 +228,13 @@ final class LiveExtrasService: LiveSessionExtras, Sendable {
 extension CaptionPresetStore {
     fileprivate func activeOrDefault() async -> CaptionPreset {
         (try? await activePreset()) ?? CaptionPresetCatalog.defaultPreset
+    }
+}
+
+extension PermissionsServicing {
+    /// Records that computer audio really arrived, so a permission state macOS cannot report reads as granted.
+    func audioActivityReport() -> (@Sendable () async -> Void)? {
+        guard let service = self as? PermissionsService else { return nil }
+        return { await service.reportAudioActivity(.systemAudioRecording) }
     }
 }

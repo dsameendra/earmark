@@ -171,8 +171,11 @@ extension TranscriptEditorModel {
         liveTailToken += 1
     }
 
+    /// Text is still arriving, from a file job or a live session, so the list follows it.
+    public var isReceivingText: Bool { isTranscribing || isLiveSession }
+
     public func userScrolledAwayFromLatest() {
-        guard isTranscribing, followsLatest else { return }
+        guard isReceivingText, followsLatest else { return }
         followsLatest = false
     }
 }
@@ -180,5 +183,8 @@ extension TranscriptEditorModel {
 
 extension TranscriptEditorModel {
     /// A running meeting or live session keeps saving segments to this transcript: pull what it has saved so far into the list.
-    public func refreshSegmentsFromStore() async { await reloadLiveSegments() }
+    public func refreshSegmentsFromStore() async {
+        await reloadLiveSegments()
+        await refreshHeaderFromStore()
+    }
 }

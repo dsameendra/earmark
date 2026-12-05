@@ -64,7 +64,7 @@ private struct EditorContent: View {
         workspace.currentTime = { [weak model] in
             guard let model else { return nil }
             if model.playback.canPlay { return model.playback.currentTime }
-            return workspace.isLive ? model.segments.last?.end : nil
+            return workspace.isLive ? model.liveElapsed() : nil
         }
         workspace.hasClock = { [weak model] in
             guard let model else { return false }
@@ -288,15 +288,15 @@ private struct EditorContent: View {
             Button { presentTool(.speakers) } label: { DSToolbarLabel("Speakers", symbol: .speaker, iconOnly: compactToolbar) }
                 .toolbarLabelStyle(iconOnly: compactToolbar)
                 .dsToolbarControl()
-                .disabled(model.isLockedByJob)
-                .help(model.lockedHelp ?? "Name, add or merge speakers")
+                .disabled(model.actionsAreLocked)
+                .help(model.actionsLockedHelp ?? "Name, add or merge speakers")
                 .toolPopover(.speakers, from: .toolbar, active: $activeTool, anchor: toolAnchor, edge: .bottom) { toolContent($0) }
                 .accessibilityIdentifier("editor.speakers")
             Button { presentTool(.translation) } label: { DSToolbarLabel("Translate", symbol: .translate, iconOnly: compactToolbar) }
                 .toolbarLabelStyle(iconOnly: compactToolbar)
                 .dsToolbarControl()
-                .disabled(model.isLockedByJob)
-                .help(model.lockedHelp ?? "Translate this transcript")
+                .disabled(model.actionsAreLocked)
+                .help(model.actionsLockedHelp ?? "Translate this transcript")
                 .toolPopover(.translation, from: .toolbar, active: $activeTool, anchor: toolAnchor, edge: .bottom) { toolContent($0) }
                 .accessibilityIdentifier("editor.translation")
         }
@@ -316,8 +316,8 @@ private struct EditorContent: View {
             Button { showExport = true } label: { DSToolbarLabel("Export", symbol: .export, iconOnly: compactToolbar) }
                 .toolbarLabelStyle(iconOnly: compactToolbar)
                 .dsToolbarControl()
-                .disabled(model.isLockedByJob)
-                .help(model.lockedHelp ?? "Export this transcript")
+                .disabled(model.actionsAreLocked)
+                .help(model.actionsLockedHelp ?? "Export this transcript")
                 .accessibilityIdentifier("editor.export")
         }
         ToolbarSpacer(.fixed)
@@ -410,19 +410,26 @@ private struct EditorContent: View {
         guard workspace.isLive else {
             if wasLive {
                 wasLive = false
-                model.setReadOnly(false)
+                model.setLiveSession(false)
                 await model.refreshSegmentsFromStore()
             }
             return
         }
         wasLive = true
-        model.setReadOnly(true)
+        model.setLiveSession(true)
+        // At most one reload a second, and always one after the last line: skipping lines would leave the newest unseen.
         let lines = services.live.lines()
-        var last = ContinuousClock.now
-        for await _ in lines {
-            if ContinuousClock.now - last < .seconds(1) { continue }
-            last = .now
+        let (changes, signal) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+        let forward = Task {
+            for await _ in lines { signal.yield() }
+            signal.finish()
+        }
+        defer { forward.cancel() }
+        await model.refreshSegmentsFromStore()
+        for await _ in changes {
             await model.refreshSegmentsFromStore()
+            try? await Task.sleep(for: .seconds(1))
+            if Task.isCancelled { return }
         }
     }
 
@@ -432,6 +439,11 @@ private struct EditorContent: View {
             EmptyState(
                 systemImage: "text.bubble", title: "Transcribing",
                 message: "Text appears here as each part of the recording is transcribed. You can already play the recording.")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if model.visibleSegments.isEmpty && model.isLiveSession {
+            EmptyState(
+                systemImage: "text.bubble", title: "Listening",
+                message: "Text appears here a few seconds after it is said.")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if model.visibleSegments.isEmpty && model.transcriptionInterrupted {
             EmptyState(
@@ -611,7 +623,7 @@ private struct EditorMoreMenu: View {
             Button("Bookmarks and highlights", symbol: .earmark) { present(.bookmarks) }
             Button("View options", systemImage: "textformat.size") { present(.options) }  // stock-chrome: view options
             Button("Re-transcribe…", symbol: .retry) { present(.retranscribe) }
-                .disabled(model.isLockedByJob)
+                .disabled(model.actionsAreLocked)
         } label: {
             DSToolbarLabel("More", systemImage: "ellipsis", iconOnly: true)  // stock-chrome: overflow
         }

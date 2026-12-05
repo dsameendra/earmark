@@ -244,14 +244,25 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
         let source = lane.source
         ctx.auxTasks.append(
             Task {
+                var silent = false
                 for await health in source.health {
                     switch health {
                     case .silent:
+                        silent = true
                         self.eventBus.send(.captureProblem(.captureSilent(reason: "No audio is arriving from the selected source")))
                     case .deviceChanged(let to):
                         self.eventBus.send(.deviceFallback(to: to))
-                    case .running, .stopped:
-                        break
+                    case .stopped:
+                        // Not stopped by us: the source gave up (a tap that could not be rebuilt).
+                        if !ctx.sourcesStopped, ctx.phase == .running {
+                            self.eventBus.send(.captureProblem(.other(Self.sourceEndedMessage(source.tag))))
+                        }
+                    case .interrupted:
+                        silent = true  // `.running` then says that sound is back
+                        self.eventBus.send(.captureProblem(.other(Self.interruptedMessage)))
+                    case .running:
+                        if silent { self.eventBus.send(.captureResumed) }
+                        silent = false
                     }
                 }
             })
@@ -414,6 +425,8 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
             p.languageCode = Self.knownLanguage(p.languageCode) ?? Self.knownLanguage(ctx.detectedLanguage) ?? Self.knownLanguage(ctx.fixedLanguage)
             let label = ctx.diarizedLanes.contains(lane) ? ctx.timeline.label(for: p.range) : nil
             if let index = label?.index { p.speakerID = ctx.speaker(forIndex: index).id }
+            // The microphone's own lane is the user, in the saved transcript as on screen.
+            if !ctx.diarizedLanes.contains(lane), ctx.laneLabel(lane) == SessionContext.youLabel { p.speakerID = ctx.youSpeaker().id }
             let isRevision = ctx.finalIndex[p.id] != nil
             ctx.record(p)
             let hidden = p.isIgnored || p.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -627,7 +640,8 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
         let batch = ctx.dirty.compactMap { sid in ctx.finalIndex[sid].map { ctx.finals[$0] } }.sorted { $0.start < $1.start }
         var languages = Set(ctx.finals.compactMap(\.languageCode))
         if let fixed = ctx.fixedLanguage { languages.insert(fixed) }
-        let usedSpeakers = ctx.speakers.keys.sorted().compactMap { ctx.speakers[$0] }
+        var usedSpeakers = ctx.speakers.keys.sorted().compactMap { ctx.speakers[$0] }
+        if let you = ctx.you { usedSpeakers.insert(you, at: 0) }
         var header = Transcript(
             id: id, title: ctx.transcriptTitle, source: .liveCaptions, duration: ctx.clock.now, languages: languages,
             speakers: usedSpeakers, createdAt: ctx.createdAt, modifiedAt: options.now())
@@ -635,6 +649,11 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
             // The user may pin, file, rename or delete the transcript while it is still being written.
             if let stored = try await transcripts.transcript(id) {
                 header.title = stored.title
+                // A meeting moves its draft's start back to the recording's.
+                header.createdAt = stored.createdAt
+                // A meeting marks its live transcript as its own; a later checkpoint must not take that back.
+                header.source = stored.source
+                header.meetingID = stored.meetingID
                 header.tags = stored.tags
                 header.folderID = stored.folderID
                 header.pinOrder = stored.pinOrder
@@ -657,6 +676,13 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
     private func setState(_ new: LiveSessionState) {
         currentState = new
         stateBus.send(new)
+    }
+
+    static let interruptedMessage = "Computer audio stopped. Earmark is retrying."
+
+    static func sourceEndedMessage(_ tag: AudioSourceTag) -> String {
+        if case .mic = tag { return "The microphone stopped and could not be restarted." }
+        return "Computer audio stopped and could not be restarted."
     }
 
     static func mapEngineError(_ error: any Error, engine: EngineID) -> AppError {

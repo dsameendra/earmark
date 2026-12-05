@@ -1,6 +1,7 @@
 import AppCore
 import AudioToolbox
 import Foundation
+import Synchronization
 import Testing
 
 @testable import AudioCapture
@@ -33,6 +34,22 @@ import Testing
         #expect(await chunks.wait { $0.count >= 2 })
         #expect(chunks.values[0].source == .system)
         await source.stop()
+    }
+
+    @Test func oneAppNeverFallsBackToScreenCapture() {
+        let app = SystemAudioSource.defaultBackends(for: .app(bundleID: "us.zoom.xos"))
+        #expect(app.map(\.name) == ["processTap"])
+        let all = SystemAudioSource.defaultBackends(for: .system)
+        #expect(all.map(\.name) == ["processTap", "screenCaptureKit"])
+    }
+
+    /// A fallback that would need a permission nobody granted is skipped, and the first error is the one reported.
+    @Test func unavailableFallbackIsSkippedAndTheRealErrorSurfaces() async {
+        let tap = ScriptedCaptureBackend()
+        tap.failNextStart(with: .other("the real reason"))
+        let source = SystemAudioSource(
+            target: .system, configuration: testConfiguration(), backends: [tap, UnavailableBackend()])
+        await #expect(throws: AppError.other("the real reason")) { try await source.start() }
     }
 
     @Test func permissionDenialIsNotRetriedOnFallback() async throws {
@@ -72,12 +89,106 @@ import Testing
         await source.stop()
     }
 
+    @Test func realAudioIsReportedOnceAndSilenceNever() async throws {
+        let reports = Mutex(0)
+        let tap = ScriptedCaptureBackend()
+        let source = SystemAudioSource(
+            target: .system, configuration: testConfiguration(silenceWindow: 0.1), backends: [tap],
+            onAudio: { reports.withLock { $0 += 1 } })
+        let chunks = Recorder(try await source.start())
+        tap.pushConstant(0, seconds: 0.4)
+        #expect(await chunks.wait { $0.count >= 4 })
+        #expect(reports.withLock { $0 } == 0)
+        tap.push(sine(count: 3_200, rate: 16_000))
+        tap.push(sine(count: 3_200, rate: 16_000))
+        #expect(await chunks.wait { $0.count >= 8 })
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(reports.withLock { $0 } == 1)
+        await source.stop()
+    }
+
     @Test func backendEventRestartsTheBackend() async throws {
         let tap = ScriptedCaptureBackend()
         let source = SystemAudioSource(target: .system, configuration: testConfiguration(), backends: [tap])
         let chunks = Recorder(try await source.start())
         tap.emit(.configurationChanged)  // e.g. the default output device switched
         #expect(await chunks.wait { _ in tap.snapshot.startCount == 2 })
+        await source.stop()
+    }
+
+    @Test func failedRestartIsRetriedUntilItComesBack() async throws {
+        let tap = ScriptedCaptureBackend()
+        let source = SystemAudioSource(
+            target: .system, configuration: testConfiguration(), backends: [tap], restartDelays: [.milliseconds(5), .milliseconds(5)])
+        let chunks = Recorder(try await source.start())
+        tap.failNextStart(with: .deviceUnavailable)
+        tap.emit(.configurationChanged)
+        #expect(await chunks.wait { _ in tap.snapshot.startCount == 2 })
+        tap.push(sine(count: 3_200, rate: 16_000))
+        #expect(await chunks.wait { $0.count >= 2 })
+        await source.stop()
+    }
+
+    @Test func restartThatKeepsFailingIsShownAsInterruptedAndKeepsRetrying() async throws {
+        let tap = FailsAfterFirstStart()
+        let source = SystemAudioSource(
+            target: .system, configuration: testConfiguration(), backends: [tap], restartDelays: [.milliseconds(5), .milliseconds(5)])
+        let health = Recorder(source.health)
+        let errors = Recorder(source.errors)
+        let chunks = Recorder(try await source.start())
+        tap.emit(.configurationChanged)
+        #expect(await health.wait { $0.contains(.interrupted) })
+        #expect(await errors.wait { $0.contains(.deviceUnavailable) })
+        #expect(await health.wait { _ in tap.attempts > 5 })  // past the listed delays
+        #expect(!health.values.contains(.stopped))
+        await source.stop()
+        let attempts = tap.attempts
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(tap.attempts == attempts)
+        #expect(health.values.last == .stopped)
+        _ = chunks
+    }
+
+    @Test func anInterruptedCaptureSaysWhenItIsBack() async throws {
+        let tap = ScriptedCaptureBackend()
+        let source = SystemAudioSource(
+            target: .system, configuration: testConfiguration(), backends: [tap], restartDelays: [.milliseconds(5)])
+        let health = Recorder(source.health)
+        let chunks = Recorder(try await source.start())
+        tap.failNextStart(with: .deviceUnavailable)
+        tap.emit(.configurationChanged)
+        #expect(await health.wait { $0.suffix(2) == [.interrupted, .running] })
+        _ = chunks
+        await source.stop()
+    }
+
+    @Test func aRestartThatSucceedsButFailsAgainSoonStillBacksOff() async throws {
+        let tap = ScriptedCaptureBackend()
+        let source = SystemAudioSource(
+            target: .system, configuration: testConfiguration(), backends: [tap], restartDelays: [.milliseconds(600)])
+        let chunks = Recorder(try await source.start())
+        tap.emit(.configurationChanged)
+        #expect(await chunks.wait { _ in tap.snapshot.startCount == 2 })
+        tap.emit(.configurationChanged)
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(tap.snapshot.startCount == 2)
+        #expect(await chunks.wait { _ in tap.snapshot.startCount == 3 })
+        await source.stop()
+    }
+
+    @Test func aRestartNeverStartsABackendThatLostItsPermission() async throws {
+        let backend = RevocableBackend()
+        let source = SystemAudioSource(
+            target: .system, configuration: testConfiguration(), backends: [backend], restartDelays: [.milliseconds(5)])
+        let health = Recorder(source.health)
+        _ = try await source.start()
+        backend.available.withLock { $0 = false }
+        backend.emit(.configurationChanged)
+        #expect(await health.wait { $0.contains(.interrupted) })
+        try await Task.sleep(for: .milliseconds(40))
+        #expect(backend.starts.withLock { $0 } == 1)
+        backend.available.withLock { $0 = true }
+        #expect(await health.wait { $0.last == .running })
         await source.stop()
     }
 
@@ -88,6 +199,53 @@ import Testing
         #expect(matches("us.zoom.xos.helper", "us.zoom.xos"))
         #expect(!matches("us.zoom.xosx", "us.zoom.xos"))
     }
+}
+
+private final class UnavailableBackend: AudioCaptureBackend {
+    let name = "unavailable"
+    let events = AsyncStream<AudioBackendEvent> { $0.finish() }
+    var isAvailable: Bool { false }
+    func start(deviceUID: String?, sink: AudioRenderSink) async throws -> CaptureFormat {
+        throw AppError.permissionDenied(.screenRecording)
+    }
+    func stop() async {}
+}
+
+/// Stands for the ScreenCaptureKit backend, whose permission can be withdrawn while it runs.
+private final class RevocableBackend: AudioCaptureBackend, @unchecked Sendable {
+    let name = "revocable"
+    let events: AsyncStream<AudioBackendEvent>
+    private let continuation: AsyncStream<AudioBackendEvent>.Continuation
+    let available = Mutex(true)
+    let starts = Mutex(0)
+    var isAvailable: Bool { available.withLock { $0 } }
+    init() { (events, continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(8)) }
+    func emit(_ event: AudioBackendEvent) { continuation.yield(event) }
+    func start(deviceUID: String?, sink: AudioRenderSink) async throws -> CaptureFormat {
+        starts.withLock { $0 += 1 }
+        return CaptureFormat(sampleRate: 16_000)
+    }
+    func stop() async {}
+}
+
+/// Starts once; every later start fails.
+private final class FailsAfterFirstStart: AudioCaptureBackend, @unchecked Sendable {
+    let name = "flaky"
+    let events: AsyncStream<AudioBackendEvent>
+    private let continuation: AsyncStream<AudioBackendEvent>.Continuation
+    private let count = Mutex(0)
+    var attempts: Int { count.withLock { $0 } }
+    init() { (events, continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(8)) }
+    func emit(_ event: AudioBackendEvent) { continuation.yield(event) }
+    func start(deviceUID: String?, sink: AudioRenderSink) async throws -> CaptureFormat {
+        let attempt = count.withLock { value -> Int in
+            value += 1
+            return value
+        }
+        if attempt > 1 { throw AppError.deviceUnavailable }
+        return CaptureFormat(sampleRate: 16_000)
+    }
+    func stop() async {}
 }
 
 @Suite struct RenderSinkTests {
@@ -224,5 +382,21 @@ struct HardwareSmoke {
         print("HW tap backend:", source.activeBackendName ?? "nil", "chunks:", chunks.values.count, "peak:", peak)
         await source.stop()
         #expect(chunks.values.count >= 10)
+    }
+}
+
+@Suite struct ExpectedSilenceTests {
+    /// Nothing playing means silence is not a permission problem, so no `.silent` is raised.
+    @Test func quietSourcesRaiseNothing() async throws {
+        let channels = CaptureChannels(chunkBufferCount: 32)
+        let session = CaptureSession(
+            tag: .system, config: testConfiguration(silenceWindow: 0.1), channels: channels, silenceIsExpected: { true })
+        let tap = ScriptedCaptureBackend(sampleRate: 48_000)
+        let health = Recorder(channels.health)
+        try await session.begin(backend: tap, deviceUID: nil)
+        tap.pushConstant(0, seconds: 0.6)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!(await health.wait(timeout: .milliseconds(50)) { $0.contains(.silent) }))
+        await session.stop()
     }
 }

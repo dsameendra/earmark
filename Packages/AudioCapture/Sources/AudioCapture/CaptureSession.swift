@@ -65,6 +65,14 @@ actor CaptureSession {
     private var producedSamples = 0
     private var emittedSamples = 0
     private var anchor: (host: UInt64, sampleIndex: Int)?
+    /// Host time of `startSeconds` 0; 0 until known.
+    private var originHost: UInt64 = 0
+    /// The next host time places the audio on the timeline: at the start with a shared origin, and after a restart.
+    private var needsAlignment = false
+    /// Gaps shorter than this are jitter, not lost time.
+    private static let alignmentTolerance = 320
+    /// A gap longer than a day is a bad host time.
+    private static let alignmentLimit = 86_400 * 16_000
 
     private var zeroRun = 0
     private var silentFlagged = false
@@ -74,10 +82,22 @@ actor CaptureSession {
     private var droppedChunks = 0
     private var emittedChunks = 0
 
-    init(tag: AudioSourceTag, config: CaptureConfiguration, channels: CaptureChannels) {
+    /// True when exact silence needs no explanation (nothing the source listens to is playing). Never for a microphone.
+    private let silenceIsExpected: @Sendable () -> Bool
+    /// Called once, at the first non-silent audio.
+    private var onFirstSignal: (@Sendable () -> Void)?
+
+    init(
+        tag: AudioSourceTag, config: CaptureConfiguration, channels: CaptureChannels,
+        silenceIsExpected: @escaping @Sendable () -> Bool = { false }, onFirstSignal: (@Sendable () -> Void)? = nil
+    ) {
+        self.onFirstSignal = onFirstSignal
+        self.silenceIsExpected = silenceIsExpected
         self.tag = tag
         self.config = config
         self.channels = channels
+        originHost = config.originHostTime ?? 0
+        needsAlignment = originHost != 0
         sink = AudioRenderSink(ringCapacity: Int(192_000 * max(0.25, config.ringSeconds)))
     }
 
@@ -118,15 +138,18 @@ actor CaptureSession {
     }
 
     /// Tears down and re-creates the backend stream (hot-plug / route change) without ending the session. The chunk
-    /// timeline (`startSeconds`) continues across the restart.
+    /// timeline (`startSeconds`) continues across the restart, and jumps forward by the time that was lost.
     func restart(deviceUID: String?) async throws {
         guard running, !stopped, let backend else { throw AppError.deviceUnavailable }
         restarting = true
         defer { restarting = false }
         await backend.stop()
         drainRing()
+        // What was captured before the gap keeps its place before it.
+        flushPending()
         sink.resetAnchor()
         anchor = nil
+        needsAlignment = originHost != 0
         zeroRun = 0
         let format = try await backend.start(deviceUID: deviceUID, sink: sink)
         guard !stopped else {
@@ -145,10 +168,7 @@ actor CaptureSession {
         backend = nil
         if running {
             drainRing()
-            if !pending.isEmpty {
-                emit(pending)
-                pending.removeAll()
-            }
+            flushPending()
         }
         running = false
         channels.healthContinuation.yield(.stopped)
@@ -187,7 +207,14 @@ actor CaptureSession {
     private func process(_ count: Int) {
         if anchor == nil {
             let host = sink.firstHostTime
-            if host != 0 { anchor = (host, producedSamples) }
+            if host != 0 {
+                if needsAlignment { align(to: host) }
+                if originHost == 0 {
+                    originHost = host &- min(host, UInt64(Double(producedSamples) / Self.targetRate * HostClock.ticksPerSecond))
+                }
+                anchor = (host, producedSamples)
+                needsAlignment = false
+            }
         }
         trackSilence(count)
         let output = resample(count)
@@ -200,6 +227,25 @@ actor CaptureSession {
             emit(Array(pending.prefix(chunkSize)))
             pending.removeFirst(chunkSize)
         }
+    }
+
+    /// Moves the timeline forward to where `host` falls after the origin. Never backwards: `startSeconds` is monotonic.
+    private func align(to host: UInt64) {
+        guard host > originHost else { return }
+        let seconds = Double(host - originHost) / HostClock.ticksPerSecond
+        let target = (seconds * Self.targetRate).rounded()
+        guard target < Double(producedSamples + Self.alignmentLimit) else { return }
+        let index = Int(target)
+        guard index - producedSamples > Self.alignmentTolerance else { return }
+        flushPending()
+        producedSamples = index
+        emittedSamples = index
+    }
+
+    private func flushPending() {
+        guard !pending.isEmpty else { return }
+        emit(pending)
+        pending.removeAll()
     }
 
     private func trackSilence(_ count: Int) {
@@ -215,8 +261,14 @@ actor CaptureSession {
                 }
             }
         }
+        if sawSignal, let report = onFirstSignal {
+            onFirstSignal = nil
+            report()
+        }
         let windowSamples = Int(config.silenceWindowSeconds * nativeRate)
-        if !silentFlagged, zeroRun >= windowSamples {
+        if !silentFlagged, zeroRun >= windowSamples, silenceIsExpected() {
+            zeroRun = 0  // quiet, not suspicious: look again after another full window
+        } else if !silentFlagged, zeroRun >= windowSamples {
             silentFlagged = true
             channels.healthContinuation.yield(.silent)
             channels.errorContinuation.yield(

@@ -278,6 +278,15 @@ public actor QwenSinhalaEngine: TranscriptionEngine {
         for await chunk in audio {
             try Task.checkCancellation()
             if firstMedia == nil { firstMedia = chunk.startSeconds }
+            // Speech from before a gap is finished on its own: it never joins what comes after.
+            if segmenter.jumps(chunk) {
+                for utterance in try await segmenter.drain(final: true) {
+                    if let text = try await recognize(utterance, model: model, requestedLanguage: language) {
+                        continuation.yield(.final(segment(for: utterance, text: text)))
+                    }
+                }
+                segmenter.reset()
+            }
             segmenter.append(chunk)
             let mediaElapsed = segmenter.bufferEnd - (firstMedia ?? 0)
             // Run the VAD at most every 0.25 s of audio.

@@ -100,6 +100,11 @@ public struct MenuBarContentView: View {
         VStack(alignment: .leading, spacing: DSSpacing.md) {
             statusCard.dsEntrance()
             captureActions
+            if let hint = model.headphoneHint {
+                Text(hint).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("menuBar.headphoneHint")
+            }
             inputOptions
             if let message = model.errorMessage {
                 HStack(alignment: .top, spacing: DSSpacing.sm) {
@@ -176,10 +181,14 @@ public struct MenuBarContentView: View {
             }
             .buttonStyle(EmberButtonStyle()).accessibilityIdentifier("menuBar.transcribe")
             HStack(spacing: DSSpacing.sm) {
-                if model.isLiveRunning {
+                if model.isMeetingActive {
+                    Button("Stop meeting", systemImage: "stop.fill") { Task { await model.stopMeeting() } }
+                        .tint(DSColor.recordingText).accessibilityIdentifier("menuBar.meeting.stop")
+                }
+                if model.isLiveRunning && !model.meetingOwnsLive {
                     Button("Stop captions", systemImage: "stop.fill") { Task { await model.stopLive() } }
                         .tint(DSColor.recordingText).accessibilityIdentifier("menuBar.live.stop")
-                } else {
+                } else if !model.isMeetingActive && !model.isLiveRunning {
                     Menu {
                         ForEach(LiveSourceChoice.allCases) { choice in
                             Button(choice.title) { Task { await model.startLive(choice) } }
@@ -258,7 +267,7 @@ public struct MenuBarContentView: View {
 
     private var navigation: some View {
         VStack(spacing: DSSpacing.xxs) {
-            if model.status == .meetingRecording || model.status == .meetingTranscribing || model.status == .liveCaptions {
+            if model.offersLiveWorkspace {
                 navigationRow("Notes and chat for this session", symbol: .meetings, identifier: "menuBar.liveWorkspace", action: actions.openLiveWorkspace)
             }
             navigationRow("Open Earmark", symbol: .home, identifier: "menuBar.open", action: actions.openMainWindow)

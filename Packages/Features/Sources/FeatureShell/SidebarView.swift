@@ -163,7 +163,7 @@ struct SidebarView: View {
             model.select(model.recordingSection)
         } label: {
             HStack {
-                RecordingIndicator(label: "Recording")
+                RecordingIndicator(label: LocalizedStringKey(model.recordingLabel))
                 Spacer(minLength: DSSpacing.xs)
                 Text(model.recordingSection.title).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
             }
@@ -174,7 +174,7 @@ struct SidebarView: View {
         }
         .buttonStyle(.plain)
         .padding(.bottom, DSSpacing.xs)
-        .accessibilityLabel("Recording in progress")
+        .accessibilityLabel("\(model.recordingLabel) in progress")
         .accessibilityHint("Opens \(model.recordingSection.title)")
         .accessibilityIdentifier("sidebar.recording")
     }

@@ -110,6 +110,8 @@ public struct PlaceholderAudioDevices: AudioDeviceProviding {
     public func devices() async -> [AudioDevice] { [Self.systemDefault] }
     public func defaultInput() async -> AudioDevice? { Self.systemDefault }
     public func changes() -> AsyncStream<Void> { AsyncStream { _ in } }
+    /// Previews and UI tests have no speakers to warn about.
+    public func defaultOutputLooksLikeHeadphones() async -> Bool { true }
 }
 
 /// Fixed 18 GB profile for previews and tests.
@@ -195,11 +197,10 @@ public actor InMemoryTranscripts: TranscriptRepository {
 
     public func list(_ query: LibraryQuery) async throws -> [Transcript] {
         var result = items.filter { ($0.deletedAt != nil) == query.deletedOnly }
-        // A meeting's live draft is hidden once its final transcript (a revision of it) exists.
-        if !query.deletedOnly {
-            let revised = Set(items.compactMap(\.revisionOf))
-            result = result.filter { !revised.contains($0.id) }
-        }
+        // A meeting's live draft is hidden once its final transcript (a revision of it) exists, in Recently Deleted too.
+        let revisions = query.deletedOnly ? items.filter { $0.source == .meeting } : items
+        let revised = Set(revisions.compactMap(\.revisionOf))
+        result = result.filter { !revised.contains($0.id) }
         if query.pinnedOnly { result = result.filter { $0.pinOrder != nil } }
         if !query.sources.isEmpty { result = result.filter { query.sources.contains($0.source) } }
         if !query.languages.isEmpty { result = result.filter { !$0.languages.isDisjoint(with: query.languages) } }
@@ -248,20 +249,28 @@ public actor InMemoryTranscripts: TranscriptRepository {
         return Array(hits.prefix(limit))
     }
     public func softDelete(_ ids: [TranscriptID], at date: Date) async throws {
-        for index in items.indices where ids.contains(items[index].id) { items[index].deletedAt = date }
+        let all = withMeetingDrafts(ids)
+        for index in items.indices where all.contains(items[index].id) && items[index].deletedAt == nil { items[index].deletedAt = date }
     }
     public func restore(_ ids: [TranscriptID]) async throws {
-        for index in items.indices where ids.contains(items[index].id) { items[index].deletedAt = nil }
+        let all = withMeetingDrafts(ids)
+        for index in items.indices where all.contains(items[index].id) { items[index].deletedAt = nil }
     }
     public func purge(_ ids: [TranscriptID]) async throws {
-        items.removeAll { ids.contains($0.id) }
-        for id in ids { segmentStore[id] = nil }
+        let all = withMeetingDrafts(ids)
+        items.removeAll { all.contains($0.id) }
+        for id in all { segmentStore[id] = nil }
     }
     public func purgeDeleted(before date: Date) async throws -> Int {
-        let before = items.count
-        items.removeAll { ($0.deletedAt ?? .distantFuture) < date }
-        return before - items.count
+        let expired = items.filter { ($0.deletedAt ?? .distantFuture) < date }.map(\.id)
+        let drafts = meetingDrafts(of: expired)
+        try await purge(expired)
+        return expired.filter { !drafts.contains($0) }.count
     }
+    private func meetingDrafts(of ids: [TranscriptID]) -> Set<TranscriptID> {
+        Set(items.filter { $0.source == .meeting && ids.contains($0.id) }.compactMap(\.revisionOf))
+    }
+    private func withMeetingDrafts(_ ids: [TranscriptID]) -> Set<TranscriptID> { meetingDrafts(of: ids).union(ids) }
     public func bookmarks(for id: TranscriptID) async throws -> [TranscriptBookmark] { [] }
     public func save(_ bookmark: TranscriptBookmark) async throws {}
 }

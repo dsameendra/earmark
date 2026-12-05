@@ -1,0 +1,529 @@
+# Earmark 1.2.4: per-app audio and meetings
+
+Status: **approved by the owner on 2026-12-05**, in progress on `feature/1.2.4`.
+Owner decisions: **all five stages ship as 1.2.4**; Meetings home is **M3 (hero and grid)**; the source picker is **A (popover)**; the other defaults in section 11 are accepted. Spikes that record audio or show a permission prompt still need the owner's Mac and consent each time.
+Baseline: `main` after 1.2.3 (`v1.2.3`, build 11). Release identity of the first release: Earmark 1.2.4, build 12, tag `v1.2.4`, `Earmark-1.2.4.dmg`, per `CLAUDE.md`.
+Related: [SCR-022](../../changes/SCR-022-per-app-audio-sources.md), [SCR-023](../../changes/SCR-023-meeting-title.md), research on [per-app audio](../../research/1.2.4/research-per-app-audio.md) and [meetings](../../research/1.2.4/research-meetings.md), audits of [capture](../../research/1.2.4/audit-capture.md) and [meetings](../../research/1.2.4/audit-meetings.md), [release procedure](../../qa/release.md). Design mock-ups (approved: M3, popover A): [specs/design/1.2.4-mockups](../../design/1.2.4-mockups).
+
+## Summary
+
+**Several things are broken in 1.2.3 today.** Meetings never stop by themselves, recorded video is never shown, recording failures are silent, "Stop captions" ends a meeting's transcript, and a crash strands notes. They are fixed first. The full list is the [bug register](#appendix-bug-register).
+
+| Stage | What you get | Effort (days) | Recommended release |
+|---|---|---|---|
+| 1. Fix what is broken | Meetings stop when the call ends; video is playable with sound in the transcript; failures are visible; notes and titles survive; the Detection menu shows its choice; capture fixes | 30-41 | **1.2.4** |
+| 2. Per-app audio | Choose apps in Live, menu bar and Meetings; follows relaunches; the meeting transcript hears only the meeting | 24-32 | **1.2.4** |
+| 3. Meetings redesign | New Meetings home and live meeting screen; Microphone, Computer audio and Video as one set of controls; captions show/hide; naming; route to transcript and back | 22-30 | **1.2.4** |
+| 4. Video controls | Off, meeting window, or chosen window or screen; quality presets with size; change mid-meeting | 22-29 | **1.2.4** |
+| 5. In-meeting workspace | Notes, chat and slides inside the meeting screen; "Catch me up"; capture slide; optional floating companion | 19-25 | **1.2.4** |
+| **Total** | | **117-157** | about 23-31 weeks for one developer |
+
+Effort includes each stage's verification and release. It excludes owner time to run spikes and review designs (about 5 to 8 days in total).
+
+**Release.** The owner chose one 1.2.4 containing Stages 1 to 5 (117-157 estimated days). Stages are milestones on the branch, not releases.
+
+**What could change the plan.** Gate G0 (can apps be isolated and followed on real hardware) can reshape or cancel Stage 2. Gate GV (video behaviour on real hardware) can reshape Stage 4.
+
+**Decisions** are listed in [section 11](#11-decisions-for-the-owner).
+
+## 1. Goals and rules
+
+- Everything the user sees in a meeting says what is being heard, recorded and shown, and failures are never silent.
+- 100% local. Chat and summaries stay on device; Apple's Private Cloud Compute model is not used. No telemetry, no new network use.
+- Never silently widen a per-app choice to all computer audio. Never mute another app.
+- A video fault never costs audio. Stopping or hiding captions never stops recording.
+- Swift 6 strict concurrency, warnings as errors, Xcode 26 and 27. `AppCore` changes only through SCR-022 and SCR-023.
+- DesignSystem tokens only, at most three glass layers per screen (companion included), Apple HIG and Liquid Glass, no glass in the content layer.
+- Accessibility identifiers on every control; Reduce Motion, Reduce Transparency and Increase Contrast keep working; state never shown by colour alone.
+- Every bug in the register is fixed in its stage. No silent deferral: a failed gate is recorded and gets a scope decision.
+
+## 2. Evidence labels
+
+"Code" means read in the repository at 1.2.3 (audits give file and line). "Reported" means a third party said it and nobody here has reproduced it. "Spike" or "needs hardware" means only a real machine can settle it. Almost all tap and ScreenCaptureKit run-time behaviour is reported or inferred. No audio or video was recorded while planning.
+
+## 3. User-facing behaviour
+
+### 3.1 Sources
+
+One model for Live, menu bar and meetings:
+
+- **Microphone:** on or off, plus device.
+- **Computer audio:** Off, All apps, Chosen apps (one or more), All apps except chosen (may be cut).
+- **Video** (meetings only): Off, Meeting window, Choose window or screen.
+
+Rules:
+
+- At least one audio part is on; otherwise Start is disabled ("Choose a microphone or computer audio").
+- Chosen apps are mixed into one mono lane. No separate lane per app. With both audio parts, lanes are "You" and "Them".
+- While running, the computer audio choice and video can change. Turning microphone or computer audio on or off needs a stop and start.
+- In meetings **one choice drives both recording and live transcript**.
+- Dictation stays microphone only.
+- A browser means all its tabs, and the interface says so.
+
+### 3.2 Source picker
+
+Apps playing now, then other running apps, then recent apps (greyed, "Not running"). Search, icon, name, "playing" mark, checkboxes. Helpers are folded into their app; Earmark is never listed. A footer states what will be captured. Chosen mode with nothing selected disables Done. Unattributable web content shows as "Web content (shared)" or is hidden. "FaceTime and Phone" appears only if spike E7 passes.
+
+Placement: **A** popover on the source control (recommended), **B** inline card, **C** sheet.
+
+### 3.3 Capture states (same words everywhere)
+
+`<app>` is one name, "Zoom or Safari" for two, "the chosen apps" for more; "Computer audio" for All apps.
+
+| State | Words | Actions |
+|---|---|---|
+| Starting | "Starting…" | Stop |
+| Waiting (no chosen app running) | "Waiting for `<app>` to open"; mic keeps recording | Stop, Switch source |
+| Quiet (running, nothing audible) | "`<app>` is quiet", neutral | Switch source |
+| Receiving | level meter | |
+| Reconnecting | "Reconnecting to `<app>`"; timeline keeps its place | |
+| Permission | "Earmark may not have permission to record audio" | Open System Settings, Retry |
+| Interrupted | "Computer audio stopped. Earmark is retrying." | Retry, Stop, Switch source |
+
+Video states, each distinct from audio: **Off**, **Starting video**, **Recording video**, **Video paused (window minimised)**, **Window closed: choose again**, **Video failed** (with reason; audio continues), **Disk low**. Meeting states: **Transcribing only**, **Recording audio**, **Recording audio and video**, **Meeting ended, stopping**, **Processing**.
+
+Per-app capture: if a chosen app quits, keep the session waiting and offer Stop and Switch source (decision 5). Level meters appear while running, not before Start.
+
+### 3.4 Live and menu bar
+
+- Source control with a summary ("Mic + Zoom") replaces the Mic/System/Both segments. One stored choice shared by the Live screen and menu bar.
+- Menu bar: start with last choice, Microphone, All apps, Mic + all apps, "Choose apps…". Status card shows source, state, Stop.
+- Permission denied at start: refused with the permission banner. Tap cannot be built: with mic on, continue mic only in Interrupted; with mic off, fail naming the app. Never all apps.
+- **While a meeting owns the live session**, Live shows that meeting: "Hide captions" and "Stop meeting". Neither Live nor the menu bar can end only its transcription.
+- Live captions can be named when saved as a transcript (Stage 3).
+
+### 3.5 Meetings
+
+**Home (Stage 3).** "Available now" cards with the detected app and what would be captured; past meetings as a timeline with duration, speakers and a video thumbnail where there is one; each app's detection choice visible on the screen. Empty, loading, error, permission and processing states kept.
+
+**Detection.** The menu uses a native inline `Picker` per app so the selection is shown (Stage 1); the screen also states the current choice (Stage 3). Detect meetings candidates show "Records: Google Chrome" with Change.
+
+**Before start** (banner, ready card, menu bar, notification defaults): the same controls for Microphone, Computer audio, Video and Captions (on/off, language), a consent line that mentions video when on, and a size estimate under Video. Computer audio defaults to the detected app. Choices are remembered per app and can be overridden per session. Browser call with an unknown browser: record the mic and ask which app; never guess Chrome.
+
+**Running meeting screen.** Editable title, timer, recording indicator, sources (changeable), captions toggles, bookmark, one prominent **Stop**; notes in the centre; trailing inspector with Transcript, Chat and Slides, reusing the existing workspace (no second one); "Open full transcript" and "Back to meeting". Stage 3 delivers the screen with notes and transcript; Stage 5 adds chat and slides inside it (until then they stay one click away in the transcript view, as today).
+
+**Captions.** The in-app transcript and the floating overlay are shown or hidden independently, from the meeting screen and menu bar. "Pause transcription" does not pause recording. Meetings use the chosen language and translation setting (Stage 1).
+
+**Naming.** The title can be set or changed from detection onward and is never overwritten by checkpoints, stop, finalization or a re-run.
+
+**Ending.** A detected meeting stops after it ends (this does not happen in 1.2.3). Because a listen-only call can look ended, once the app's grace period has passed Earmark shows "Meeting ended, stopping in 30 s" with **Keep recording**; the countdown is in addition to the grace period. Keep recording turns auto-stop off for the rest of that session, even if the call is detected again. Browser calls and meetings Earmark never detected get no end signal and stop only by hand.
+
+**Edge cases.** Captions already running when a meeting starts: say so, record anyway, offer "Stop captions and transcribe this meeting". Quit during a meeting: stop and finalize. Crash: recovery attaches notes, chat, slides and title to the recovered transcript. Meeting deleted while live stays deleted. Computer audio that never arrived: "No audio from `<app>` was captured."
+
+**Companion panel (Stage 5, optional).** Small non-activating floating panel when the main window is not in front: timer, two levels, captions, video state, bookmark, quick note, Stop, Open. This deviates from the HIG Panels guidance (hide panels when the app is inactive; avoid typing in panels); the deviation is recorded and follows the existing caption panel. Never described as invisible to screen shares.
+
+**After the meeting.** Processing progress, then video, transcript, notes and slides together, with bookmarks as chapters.
+
+### 3.6 Video
+
+| Choice | How | Permission |
+|---|---|---|
+| Choose window or screen | System content picker: a window, an app's windows, or a display (privacy warning) | Reportedly none (spike S1) |
+| Meeting window | Earmark finds the window | Screen Recording, with the system's periodic re-confirmation |
+| Automatic (per app) | Meeting window at start | Screen Recording; off by default, cost stated beside the switch |
+
+- Video-only fragmented MOV while recording; after stop, combined with the audio mix into one playable file, attached to the transcript and played in the editor. The intermediate is deleted only after the result verifies.
+- Presets (estimates until spike S6): Small 720p (about 360 MB per hour at most), Standard 1080p (about 810, default), Sharp up to 1440p (about 1800). Show estimate and free space; scale the disk start and stop limits by preset.
+- The combined movie is also recorded as the meeting's `.video` track, so permanently deleting the meeting removes it along with the other tracks (today's purge deletes the transcript's own media file and every listed track).
+- Mid-meeting off and on creates segments stitched on the meeting timeline. Earmark never switches windows without saying so.
+- Region and webcam capture are not included.
+
+## 4. Architecture
+
+### 4.1 Packages
+
+No new package edges, so `scripts/check-dependencies.py` is unchanged.
+
+| Piece | Where |
+|---|---|
+| Source value types, app-listing protocols, health cases | `AppCore` (SCR-022) |
+| Resolver, app directory, tap session, reconciler, health monitor, shared-source fan-out, `AudioHardware` test seam | `AudioCapture` |
+| Picker, status and meeting views | `Features`, through `FeatureSupport` seams |
+| Video recorder, finalizer, mux | `Meetings` |
+| System content picker coordinator (main actor) | `App`, behind a `FeatureSupport` seam |
+| Wiring, hub registry | `App` |
+
+### 4.2 Resolver (process to app)
+
+In order: regular running application; outermost `.app` in the executable path; parent chain where path or vendor prefix agrees; for XPC services `responsibility_get_pid_responsible_for_pid` through `dlsym` (**private**, decision 6, ADR-010 to be created); the helper's localized name; otherwise shared web content. Never a bundle-ID prefix guess. Store app bundle IDs, never PIDs.
+
+### 4.3 Taps
+
+- One mono mixdown tap per computer lane, private, unmuted, `processRestoreEnabled` set explicitly; private aggregate, auto-start off; rate from the aggregate; tap-only if E4 passes, else read only the tap's buffers.
+- Listeners: process list (debounced about 300 ms), running output, default output, rate, format, audio service restart.
+- Reconciler: unchanged set does nothing; update in place only if E1 passes and only for an inclusive tap that has delivered audio, read back, off the main thread with a timeout; otherwise rebuild, never feeding the single-producer sink from two IOProcs. Empty set stays armed. Failure goes to Interrupted with backoff.
+- All except: exclusive global tap with `bundleIDs` plus object IDs for what they miss (E2).
+- No ScreenCaptureKit audio fallback for per-app capture. For All apps only, when tap creation fails and Screen Recording is **already** granted.
+- State machine (pure, injected clock): running output but exact zeros for 10 s rebuilds once; Permission only if macOS says denied, or still zero and nothing ever arrived; zeros after audio are Quiet; missing callbacks mean Reconnecting. Thresholds provisional until E10 and E11. The 3 s rule stays for the microphone.
+
+### 4.4 One timeline, one capture
+
+- `AudioChunk.startSeconds` stays monotonic and may **jump** forward, from IOProc host time. No silent filler. Every live engine and the diarizer rebases on a jump (today they do not).
+- All lanes, the recorder, live transcript, notes, slides and bookmarks share one origin host time (Stage 1).
+- From Stage 2 each source is captured **once** and fanned out to the recorder and the live transcript (a `SharedAudioSource` with one branch per consumer). The App registers it so `LiveAudioProvider` returns branches for the meeting's session; no contract change. Pausing or hiding captions affects only the transcript branch. This removes today's second mic and second tap.
+
+### 4.5 Video pipeline
+
+`SCStream` plus `AVAssetWriter` (not `SCRecordingOutput`): HEVC, `420v`, fixed canvas with aspect fit, fragments of 5 to 10 s. The manifest records the host time of each video segment's first frame and of each audio track's first sample. Finalize: video passthrough plus AAC mix aligned by those offsets, registered as a `.video` `MediaAsset` (the kind already exists, so no contract change). Recovery opens the file and checks duration, not only size. The recorder reports events (started, paused, window lost, failed, bytes), all shown in the interface.
+
+### 4.6 Data and chat
+
+- Per-app meeting choices live in one `FeatureSupport` struct under `meetings.sources.<app>`; `MeetingPolicy` is unchanged.
+- `Meeting` is stored as a JSON payload with synthesized decoding, so Optional fields need no database migration.
+- Chat: add a time-window route for "last five minutes" and quick actions ("Catch me up", "Decisions so far", "Action items so far"); one generation at a time; transcription has priority; no background generation on 8 GB. Rolling digests are not included.
+- Confirm which toolchain builds releases: a Swift 6.3 build falls back to a 4096-token window.
+
+## 5. Stages, tasks and gates
+
+Tasks name the main files. Bug numbers refer to the register.
+
+### Stage 1: fix what is broken (30-41 days)
+
+| Task | Content | Days |
+|---|---|---|
+| 1.1 Capture | Tap buffers only, aggregate rate, auto-start off, no per-app ScreenCaptureKit fallback, real permission request if E8 confirms, quiet versus denied, restart recovery, host-time gaps, shared origin, engines rebase (`AudioCapture`, `Permissions`, `Transcription`, `Diarization`, `QwenASR`) | 8-11 |
+| 1.2 Meeting lifecycle | Auto-stop with countdown, stop ownership, "captions already running", language and translation (fields already on `LiveSessionConfig`), all capture and recorder events shown, menu bar Stop meeting (`Meetings`, `App/MeetingRuntime.swift`, `FeatureMeetings`, `FeatureMenuBar`) | 4-5 |
+| 1.3 Video repair | Events surfaced, Retina size, stream delegate, chosen browser, non-blocking permission, host-time anchors, mux, `.video` asset, recovery check, stop on low disk | 5-7 |
+| 1.4 Transcript integrity | Transcript ID saved at start and in the manifest; draft named and marked as a meeting; user title, deletion, speakers, bookmarks and highlights carried over (highlights remapped by time in `App`); finalization races; live view follow, empty state, header refresh, "You" label | 6-8 |
+| 1.5 Small fixes | Detection menu, three global shortcuts, headphone hint, Home copy, error texts | 2-3 |
+| 1.6 Spikes | E5, E6, E8, E16, video anchor check | 2-3 |
+| 1.7 Verify and release | Section 8 | 3-4 |
+
+Task 1.1 must not depend on Stage 2: quiet versus denied reads `kAudioProcessPropertyIsRunningOutput` through the existing HAL helpers and keeps the "may not have permission" wording. The new health cases of SCR-022 land here.
+
+**N7 moves to Stage 2.** Pointing the meeting transcript at the app tap before helpers are resolved would lose audio the global tap hears today.
+
+**Gate G1:** package tests pass; hosted macOS job read green; on hardware: a detected Zoom meeting stops by itself after the countdown; a recorded video plays in the editor with sound, audio and video within 200 ms at the end of a 30 minute test; a source quiet for 60 s raises no permission notice; a denied grant shows within 15 s; after 5 output switches the tracks differ by at most 100 ms; with a USB headset the computer lane does not contain its mic (below -60 dBFS); after a forced kill, notes and title are on the recovered transcript.
+
+### Stage 2: per-app audio (24-32 days)
+
+| Task | Content | Days |
+|---|---|---|
+| 2.1 Spikes | E1-E4, E7, E9-E12, E14 | 2-3 |
+| 2.2 Contracts and resolver | Rest of SCR-022, resolver, directory, detection attribution, ADR-010, update [audio](../../features/01-audio-capture.md) and [meetings](../../features/05-meetings.md) specs | 4-5 |
+| 2.3 Engine | Tap session, reconciler, health monitor, retargeting | 5-7 |
+| 2.4 Fan-out | One capture per source; meeting transcript uses the meeting choice (N7) | 3-4 |
+| 2.5 Interface | Picker, Live, menu bar, Meetings source choice, settings, captured-source labels, mocks and UI tests | 6-8 |
+| 2.6 Verify and release | | 4-5 |
+
+**Gate G0 (entry; can reshape or cancel the stage).** On macOS 26.x and 27:
+
+| Criterion | Pass |
+|---|---|
+| Attribution (E7, E14) | For Zoom, Chrome Meet, Discord, Safari, and Teams if available, every process carrying call or playback audio resolves to that app |
+| Isolation (E7) | With 440 Hz and 1 kHz playing in two apps and one chosen: its frequency is above -60 dBFS, the other's stays below |
+| Follow (E1, E3) | After relaunch or a new helper, audio is back within 2 s, 10 of 10 |
+| Arm early (E3, E11) | Armed with the app closed, captured within 2 s of first sound, 10 of 10, no error |
+| Safety (E1, E12) | No trial stalls other apps' audio or leaves a broken device |
+
+Forks: only Safari fails, Safari is not choosable; only FaceTime fails, no entry; only exclusion fails, cut All except; only in-place update fails, always rebuild; native or Chromium apps fail, **stop**: keep today's capture, ship the fan-out alone and continue with Stage 3 using All apps and single-app choices that proved reliable.
+
+**Gate G2 (exit):** follow and isolation criteria repeated in the app; builds on Xcode 26 and 27; old values decode; 90 minutes with silences, sleep/wake and a relaunch keeps lanes within 200 ms; resources released within 500 ms; capture CPU under 3% on the smallest machine available.
+
+### Stage 3: meetings redesign (22-30 days)
+
+Entry: the owner approves the mock-ups (Meetings home, ready card and detection banner, running meeting screen, transcript view with the way back, menu bar, after-meeting view, source picker, every capture and video state in 3.3).
+
+| Task | Content | Days |
+|---|---|---|
+| 3.1 Home | New layout; keep every state and identifier listed in the meetings audit section 4 | 5-6 |
+| 3.2 Running meeting and ready card | Sources (Video: Off or Meeting window until Stage 4), banner, notification defaults | 6-8 |
+| 3.3 Captions | Independent transcript and overlay toggles, menu bar | 3-4 |
+| 3.4 Naming and routing | SCR-023, title field, Live title, open transcript and back | 2-3 |
+| 3.5 Test support | Scripted capture, detection and video states under `-UseMocks`; update UI tests | 3-4 |
+| 3.6 Verify and release | | 3-5 |
+
+`ScreensReviewTests` checks `MeetingsView.swift` for the strings `ForEach(MeetingApp.allCases` and `DetectMeetingsButton(model: model)`; change that guard deliberately, not by accident. Mind the toolbar traps in `CLAUDE.md`.
+
+**Gate G3:** UI tests pass; every control has an identifier; screenshots of every state, light and dark, at 960 and 1440 wide, approved by the owner; keyboard and VoiceOver pass; at most three glass layers; title survives checkpoint, stop, finalization and re-run (tests).
+
+### Stage 4: video controls (22-29 days)
+
+| Task | Content | Days |
+|---|---|---|
+| 4.1 Spikes | S1-S4, S6-S8 | 3-4 |
+| 4.2 Recorder and picker | Picker coordinator, source filters, canvas, events | 7-9 |
+| 4.3 Mid-meeting | Pause, change source, window lost, segments and stitching | 4-5 |
+| 4.4 Presets and disk | Presets, estimates, limits, permission copy, old-recording attach (decision 13) | 2-3 |
+| 4.5 Interface | Video control and states, consent notice covers video | 2-3 |
+| 4.6 Verify and release | | 4-5 |
+
+**Gate GV (entry):**
+
+| Spike | Pass | If it fails |
+|---|---|---|
+| S1 picker with no grant | Window, app and display picks record 60 s on fresh permissions with no Screen Recording grant | Reshape: one grant-based flow, stated before first use |
+| S2 crash safety | After `kill -9` at 7 s, 65 s and 30 min the file opens and loses at most 10 s | Part files every 30 s |
+| S3 window behaviour | Share start/stop, minimise, full screen, other Space and close are each detected and shown | Offer only the sources that behave |
+
+**Gate G4 (exit):** A/V drift under 100 ms over 60 minutes including a pause and a route change (S7); 11 pt shared text legible on Standard (S8); 60 minutes per preset within the stated size (S6); a video fault never interrupts audio.
+
+### Stage 5: in-meeting workspace (19-25 days)
+
+| Task | Content | Days |
+|---|---|---|
+| 5.1 Inspector | Chat and slides inside the meeting screen, reusing the workspace; answers survive leaving the page | 4-6 |
+| 5.2 Chat | Time-window route, quick actions, accuracy cases added to the evaluation | 4-5 |
+| 5.3 Slides | Drag in during the meeting; "Capture slide" from the running video stream | 3-4 |
+| 5.4 Companion panel | Decision 9 | 3-4 |
+| 5.5 Contention | Spike S5, S9 and tuning | 2 |
+| 5.6 Verify and release | | 3-4 |
+
+Depends on the shared timeline (Stage 1) and fan-out (Stage 2) for correct timestamps. Stages 4 and 5 are independent and may swap; capture slide needs Stage 4's stream.
+
+**Gate G5:** on an 8 GB machine, two-lane transcription with diarization and video while asking 10 questions drops no audio chunks and adds at most 3 s to caption latency; the [accuracy gate](../../releases/1.2.0/plan.md) thresholds hold, with no invented answers. S4: if notes or the companion appear in the user's own screen share, the companion is off by default with a warning.
+
+## 6. Spikes
+
+A small separate signed harness app (to be created) with **its own bundle ID, never Earmark's**, launched with `open`, on macOS 26.x and 27 and one 8 GB machine. It logs numbers only (callbacks, buffers, peaks, energy at 440 Hz and 1 kHz, rates, errors, process list) and keeps no audio except video spike files, deleted afterwards. Reset permissions only with `tccutil reset <service> <harness bundle ID>`; without an ID it resets every app. Restarting the audio service needs administrator rights and cuts all sound. Bluetooth spikes switch headphones into call mode.
+
+**Owner** means the owner runs or approves it (records audio or screen, or prompts).
+
+| ID | Owner | Question and steps | Decides | If it fails |
+|---|---|---|---|---|
+| E16 | No | Do `bundleIDs`, `isProcessRestoreEnabled` and mono initialisers compile on the hosted Xcode 26 job (read the log; the job is not required) | Use directly or fence | Fence or use Objective-C properties |
+| E14 | No | List processes with each browser and meeting app playing | Resolver table | Show as shared or omit |
+| E8 | Owner | Does creating a tap without starting it prompt or fail? What blocks and arrives when starting; preflight; grant without relaunch. Does today's fallback prompt for Screen Recording | Permission fix, state machine | Skip the new request flow |
+| E5 | Owner | USB headset as output, no app audio, speak; also whether starting capture switches Bluetooth to call mode | Mic bleed | Tap buffers only or tap-only |
+| E6 | Owner | Bluetooth output; open and close its mic | Rate handling | Rebuild on rate change |
+| E4 | Owner | Tap-only versus output sub-device across outputs and switches | Aggregate layout | Keep sub-device |
+| E1 | Owner | Add an app to a running tap; measure gap; exclusive and bundle-ID taps; before audio; permission revoked | In place or rebuild | Always rebuild |
+| E2 | Owner | Process objects plus `bundleIDs`, include and exclude | All except | Cut All except |
+| E3 | Owner | Arm before launch; relaunch with restore on and off; WebKit helpers | Coverage | Reconciler does it |
+| E11 | Owner | Empty or silent sets with auto-start off: are callbacks delivered | Stall timeout | Gaps from host time on resume |
+| E10 | Owner | Paused, muted, low volume | Silence thresholds | Weaker wording |
+| E7 | Owner | Test calls in each app, FaceTime, phone, non-default output | Call processes | G0 forks |
+| E9 | Owner | Level with microphone voice processing on and off | Ducking | Settings note |
+| E12 | Owner | 90 minutes, sleep/wake, service restart | Watchdog | Rebuild policy |
+| S1-S3 | Owner | Gate GV | | |
+| S4 | Owner | Share your own display in Zoom and Teams with notes, captions and companion open, with and without window sharing excluded | Privacy wording, companion default | Warn; companion off |
+| S5 | Owner | 8 GB contention with live transcription, video and chat | Limits | No chat while recording video on 8 GB |
+| S6 | Owner | 60 minutes per preset: size, heat, CPU | Presets, estimates | Lower defaults |
+| S7 | Owner | Clap and flash test over 60 minutes | Sync | Re-anchor periodically |
+| S8 | Owner | Text legibility and resize per preset | Canvas | Raise bitrate or size |
+| S9 | No | Live-meeting chat cases in the accuracy evaluation, 4096 and 8192 | Quick actions | Drop weak actions |
+
+## 7. Migration
+
+| Data | Change | Downgrade to 1.2.3 |
+|---|---|---|
+| `liveCaptions.source` | Still read; written as today when exact, otherwise `apps` | Unknown value, so default (mic). Never widens |
+| `liveCaptions.selection`, `capture.recentApps` (new) | Absent means derived or empty | Ignored |
+| `meetings.sources.<app>` (new) | Absent means automatic app, video from the existing policy | Ignored |
+| `meetings.policy.<app>` | Unchanged | Safe |
+| Meeting payload | Optional `capturedAudio`, `title` | Ignored; lost if 1.2.3 saves that meeting |
+| `meeting.json` | Optional transcript ID, host-time anchors, video segments | Ignored |
+| Recorded video | New recordings produce a movie with audio registered as `.video` | Plays in 1.2.3's editor |
+| Existing `video.mov` files | Offer "Attach video"; sync is approximate because no anchor was stored (decision 13) | Safe |
+| Database schema | **No migration** | Safe |
+
+Existing users keep their Live choice and meeting policies. Visible changes: detected meetings now stop by themselves (say so in the notes), and from Stage 2 a meeting transcript hears the meeting app only.
+
+## 8. Test plan
+
+**Unit tests (no hardware).** A fake `AudioHardware`; the scripted capture backend with host times and rates; a scripted video recorder and stream; resolver fixtures; reconciler and state machine with an injected clock; discontiguous chunks through every engine and the diarizer; recorder padding for late or absent lanes; fan-out where one branch pauses; auto-stop through the path production uses (today's test exercises an unused one); stop ownership; crash recovery with notes; title and organisation preservation; mux offsets on generated files; permanent deletion removes the combined movie and every track; decoding with and without new fields; replace the test that re-implements bundle-ID matching.
+
+**Hardware tests** skip themselves (`.enabled(if:)`, `EARMARK_HW_SMOKE=1`).
+
+**UI tests (`-UseMocks`).** New launch arguments for audio apps, capture states, meeting states and video states. Picker, each state's words and buttons, detection selection, source controls, naming, captions toggles, transcript and back, menu bar agreement. Run with the installed Earmark closed.
+
+**Manual checklist** (macOS 26.x and 27): permissions grant, deny, grant later; two chosen apps with a third excluded; relaunch and output switches; sleep/wake; 60 minute meeting; auto-stop and Keep recording, including a listen-only call; each meeting app, detected, automatic and manual; video sources and window changes; crash recovery; captions running when a meeting starts; accessibility settings.
+
+**Every release:** package tests with `--no-parallel`, UI tests, docs and website, self-signed recipe from `CLAUDE.md`, and the **update-path test** (the previous release, pointed at a local HTTPS feed with a temporary trusted certificate, finds, installs and relaunches the new one; remove the certificate; permissions and settings survive). Publishing needs the owner's confirmation.
+
+## 9. Risks and rollback
+
+| Risk | Mitigation |
+|---|---|
+| Size: about six months | Releases per stage; each is usable alone; Stage 5 companion and capture slide are the first cuts |
+| Auto-stop cuts a quiet call | Countdown with Keep recording; manual test |
+| Tap behaviour differs from reports or changes | G0; object-ID targeting; All apps stays |
+| Taps go silent in long sessions (reported) | Watchdog and rebuild; cannot be certain |
+| Private responsibility call disappears | Public tiers still work |
+| Video behaviour is hardware-only; CI cannot test it | GV, manual checklist, audio independent of video |
+| Disk filling, finalize doubling space | Estimates, limits, verify before delete |
+| Recording others' screens and voices | Consent notice covers video |
+| Own screen share shows notes | S4, wording, never "invisible" |
+| Memory pressure on 8 GB | S5 limits |
+| Swift 6.3 and 6.4 differences, macOS 26 and 27 picker differences | CI on 26, spikes on both |
+| Hosted macOS job is not required | Read it before merging |
+
+**Rollback.** No database migration, so reinstalling 1.2.3 is safe. Sparkle does not downgrade: fix forward. If a release is badly broken, the owner may mark the previous one latest.
+
+## 10. Out of scope
+
+Dictation changes; a lane or track per app; per-app volume or mute; single browser tab capture; virtual audio drivers; level preview before Start; region or webcam capture; bots joining calls; PowerPoint or Keynote import; automatic slide detection (decision 12); rolling live summaries; cloud anything; multitalker (1.3.0).
+
+## 11. Decisions for the owner
+
+1. **Release scope:** (a) 1.2.4 is Stages 1 and 2, with per-app audio, as requested (54-73 days); (b) 1.2.4 is Stage 1 only, fixes without per-app audio (30-41 days); (c) everything as one 1.2.4 (117-157 days). Separately: whether to ship the auto-stop and Detection menu fixes ahead of it. Later version numbers need your OK.
+2. **Stage order** as above, N7 moved to Stage 2; 4 and 5 may swap.
+3. **Source picker:** popover (recommended), inline card or sheet.
+4. **All apps except:** keep if E2 passes (recommended), or cut now.
+5. **Chosen app quits:** keep waiting with Stop and Switch source (recommended), or stop. And auto-stop countdown with Keep recording (recommended).
+6. **Private macOS call** for Safari and web views: accept (recommended).
+7. **Live transcript source label:** in the default title (recommended), none, or a database migration.
+8. **Menu bar Stop during a meeting:** stops the meeting (recommended), or only hides captions.
+9. **Companion panel:** include, accepting the HIG deviation (recommended), or cut.
+10. **Automatic video:** keep, off by default, with the grant and periodic re-confirmation stated (recommended), or cut.
+11. **Default video preset:** Standard (recommended; Small on 8 GB).
+12. **Automatic slide detection:** cut from this plan (recommended).
+13. **Existing silent video files:** offer to attach with approximate sync (recommended), or leave.
+14. **Separate audio tracks after the combined video is made:** keep (recommended; about 230 MB per hour) or delete.
+15. **Test machines:** is there a macOS 26.x Mac and an 8 GB Mac?
+16. **Approve the spikes** marked Owner, including test calls.
+17. **Meetings home:** M1 timeline (recommended by design), M2 list and detail, or M3 hero and grid.
+18. **Transcript view while the meeting runs:** no Speakers, Translate, Export or Summarise until it ends (proposed).
+19. **Tab name:** "Slides" in the meeting screen; the transcript view keeps "Files" (proposed).
+
+## Progress
+
+Status on `feature/1.2.4`, 2026-12-05. "Done" means code and unit tests; nothing here has been checked on a real meeting or on screen yet.
+
+| Done | Register items |
+|---|---|
+| Auto-stop with countdown; stop only what the meeting started | B-29, B-30 |
+| Detection menu uses a native selection | B-43 (screenshot check pending) |
+| Transcript linked at start; titles kept; language and translation settings used | B-33, B-34, B-60, B-62, B-63 |
+| Video joined to audio and attached; Retina size | B-44, B-46, B-51, B-52 |
+| Capture problems shown on the meeting card | B-35, B-36, B-45 |
+| Quiet sources are no longer reported as a permission problem; Live names permission only when macOS says denied and says when sound returns | B-04 |
+| Live and menu bar stop the whole meeting | B-31, B-38 |
+| Live transcript follows, with a listening state | B-71, B-72, B-73 |
+| A failed computer-audio restart says "interrupted" and is retried until it is back or stopped (SCR-022 `interrupted` only; no Retry button yet; not tried on hardware) | B-12 |
+| Low disk stops video with audio; a video stream that stops on its own is shown (the ScreenCaptureKit delegate itself needs hardware) | B-58, B-48 |
+| A meeting deleted while live stays in Recently Deleted | B-64 |
+| Meeting records beside the user's own captions, says so, and offers "Stop captions and transcribe this meeting" | B-32 |
+| The three missing global shortcuts are registered | B-42 |
+| Real computer audio is reported to the permission service (partial: silence is still not read as a denial, so the status does not reflect it) | B-05 |
+| No screen-capture fallback for one app; All apps falls back only when Screen Recording is already granted | B-08 |
+| Headphone hint (also for menu bar captions), Home card copy, worded capture errors | B-40, B-41, B-17 |
+| Speaker names, You, bookmarks, highlights, slide times and notes time links carried to the final transcript on the recording's clock (partial for B-77: source times in chat answers, and notes typed on the draft after it was moved, stay on the live clock) | B-65, B-66, B-77, B-80 |
+| One clock on the live page for Insert time, slide marks and bookmarks | B-78, B-79 |
+| A replaced draft hands over to the final transcript, with late notes; a failed move keeps the draft listed | B-67, B-68, B-69 |
+| Speakers, Translate, Export and Re-transcribe wait for the session to end; names and title refresh; a stale page no longer overwrites finished values | B-70, B-74, B-75 |
+| Indicator for live and transcribe-only meetings; running row says "In progress"; chosen browser not kept; microphone changes on the card; menu bar row only when there is a transcript | B-39, B-61, B-27, B-37, B-81 |
+| Video starts in the background; browser calls record the chosen browser; missing window is said; recovery keeps an unplayable video on disk, listed on the meeting; finalization warns and uses the audio | B-57, B-49, B-55 |
+| A computer-audio track of only zeros is not claimed after a normal stop (crash recovery unchanged; the captured-app label is Stage 2) | B-83 (silent track) |
+| The tap is rebuilt after an audio service restart (not tried on hardware) | B-13 |
+| Lane times jump forward by what a restart lost; live engines and the diarizer follow the jump (not tried on hardware; a stall with no restart is still compressed, which needs spike E11) | B-09, B-19, B-20 |
+| Two live lanes, the recorder and a meeting's captions count from one host time; a slow computer-audio start keeps the microphone; a recorded meeting's draft starts when the recording does (not tried on hardware) | B-15, B-18 |
+
+Not done in Stage 1: items waiting for hardware (B-06, B-07, B-10, B-11, the rest of B-05, B-53 with spike S7, the B-43 screenshot); B-76 (theoretical, needs a transactional save). B-82 belongs to Stage 5. SCR-022 is applied only as marked in its file; SCR-023 is not applied.
+
+Package unit tests for AppCore, AudioCapture, Transcription, Diarization, QwenASR, LiveCaptions, Meetings, Dictation and Features pass locally (Xcode 27), and the app builds. Exception: the Features suites `SeekLatencyTests` and `EditorRenderTests` are skipped while the screen is locked; rerun them at the Mac. Not yet compiled with Xcode 26: that needs the branch pushed.
+
+To check on hardware for the timeline items: after output switches the tracks stay within 100 ms (G1); a meeting's live times match the recording; Apple Speech and Parakeet times across a pause.
+
+Waiting for the owner at the Mac: the UI test run (UI automation prompt), real-meeting checks, and the spikes that record audio or prompt for permission.
+
+## Appendix: bug register
+
+Status: **code** from the audits; **code\*** also re-read while planning; **reported** or **inferred** need the named spike; **owner** reported by the owner. Paths are shortened; full lines are in the audits. "Ref" points to audit capture bug (A), meetings audit section (M), research finding (N, V) or planning (P).
+
+### Capture and per-app audio
+
+| ID | Bug | Evidence | Status | Stage | Ref |
+|---|---|---|---|---|---|
+| B-01 | Tap process list fixed at start; late apps and new helpers missed; 5 s then fail | SystemAudioSource.swift:155-194 | code* | 2 | suspect 1 |
+| B-02 | Prefix matching misses helpers | CoreAudioHAL.swift:124-131 | code* | 2 | suspect 2 |
+| B-03 | Safari target matches every app's WebKit process, not Safari; detection shows Safari active wrongly | BrowserCalls.swift:36-38; CoreAudioMeetingProbe.swift:69-75,133-142 | code* | 2 | suspect 2 |
+| B-04 | Quiet source reported as permission failure; notice never cleared | CaptureSession.swift:205-230; LiveSessionOrchestrator.swift:244-257 | code* | 1 | suspect 3 |
+| B-05 | Permission status never reflects silence (no callers) | PermissionsService.swift:131-141 | code | 1 | suspect 3 |
+| B-06 | Mic may bleed into the computer lane | SystemAudioSource.swift:196-225; CaptureTypes.swift deliver | inferred, E5 | 1 | N1 |
+| B-07 | Wrong sample rate in Bluetooth call mode | SystemAudioSource.swift:197,222-224 | reported, E6 | 1 | N2 |
+| B-08 | Missing app becomes a Screen Recording error and may prompt | SystemAudioSource.swift:83-101,258-265 | code*; prompt E8 | 1 | N3, A4 |
+| B-09 | Restarts and waits compress a lane's timeline | CaptureSession.swift:276-285 | code* | 1 | N4, A3 |
+| B-10 | Tap auto-start delays all callbacks until first sound | SystemAudioSource.swift:203 | code*; effect reported | 1 | N5 |
+| B-11 | Permission request may never prompt and may report granted | SystemPermissionProbe.swift:67-76 | reported, E8 | 1 | N6 |
+| B-12 | Tap restart failure silent and permanent | SystemAudioSource.swift:120-126 | code* | 1 | A2 |
+| B-13 | Audio service restart not handled | no listener | code | 1 | research 2.7 |
+| B-14 | Earmark's own exclusion fixed at tap creation, skipped if it has no audio process yet, so its playback can be transcribed | SystemAudioSource.swift:183-184; ShellModel.swift:143-156 | code*; effect needs hardware | 2 | A1.1, M6.5 |
+| B-15 | Live lanes not time-aligned | LiveSessionOrchestrator.swift:97-101 | code* | 1 | A6 |
+| B-16 | One lane failing aborts the whole session | LiveSessionOrchestrator.swift:98-125 | code* | 2 | A7 |
+| B-17 | Raw or wrong error text ("No microphone") for app capture | LiveModel.swift:372-375; MenuBarModel.swift:264-265 | code* | 1 | A8 |
+| B-18 | Slow remote start drops the beginning of mic audio | MeetingSessionController.swift:235-258 | code | 1 | A15 |
+| B-19 | Live engines and diarizer ignore time jumps | StreamSegmenter.swift:51-56; AppleSpeechEngine.swift; FluidStreaming.swift; UtteranceSegmenter.swift | code* | 1 | P |
+| B-20 | Parakeet EOU ignores the start time altogether | ParakeetEOUEngine.swift:104-137 | code* | 1 | P |
+| B-21 | Matching test re-implements the rule; real code untested | SystemAudioSourceTests.swift:84 | code* | 2 | A1.2 |
+| B-22 | Meeting transcript hears the whole system; two mics and two taps | MeetingSessionController.swift:196-199 | code* | 2 | N7 |
+| B-23 | Fallback meeting path ignores the meetings mic choice | MeetingsModel.swift:482 | code* | 2 | A0 |
+| B-24 | Browser fallback can capture the wrong app, defaults to Chrome | MeetingRuntime.swift:136-148 | code* | 2 | A10 |
+| B-25 | Native app choice picks the first matching process | MeetingRuntime.swift:141-154 | code* | 2 | A11 |
+| B-26 | Live picker and menu bar session can disagree | MenuBarModel.swift:221-248 | code | 2 | A14 |
+| B-27 | Stale pending target | MeetingsModel.swift:290-294,376 | code | 1 | A13 |
+| B-28 | "Mixed" lanes option still makes two lanes | LiveSupport.swift:40-45 | code* | 2 | suspect 4 |
+
+### Meetings, detection and shell
+
+| ID | Bug | Evidence | Status | Stage | Ref |
+|---|---|---|---|---|---|
+| B-29 | **Auto-stop never runs**; its setting does nothing; tests cover an unused path | MeetingRuntime.swift:17-21; MeetingsModel.swift:348-353 | code* | 1 | M0 |
+| B-30 | Meeting stop ends captions it did not start and adopts their transcript | MeetingSessionController.swift:278-298 | code* | 1 | A1 |
+| B-31 | "Stop captions" or Live Stop ends meeting transcription and loses its transcript ID | LiveView.swift:113; MenuBarContentView.swift:179-181; LiveSessionOrchestrator.swift:133-154 | code* | 1 | M1 |
+| B-32 | Captions already running: meeting has no transcript, no error; button opens the wrong one | MeetingSessionController.swift:200-204 | code* | 1 | M1 |
+| B-33 | Meetings always transcribe as English | MeetingSessionController.swift:196-199; Foundation.swift:121 | code* | 1 | M1 |
+| B-34 | Meetings ignore translation settings | MeetingSessionController.swift:196-199 | code* | 1 | M1 |
+| B-35 | Computer audio silent or unavailable is never shown | MeetingRuntime.swift:238-256 | code* | 1 | A5 |
+| B-36 | Low disk and write failures never shown | MeetingRuntime.swift:254 | code* | 1 | V2 |
+| B-37 | Device changes and capture notices missing in Meetings | MeetingsView.swift | code | 1 | M1 |
+| B-38 | Menu bar cannot stop a meeting | MenuBarContentView.swift | code | 1 | M4 |
+| B-39 | Recording indicator missing or stale for transcribe-only | LiveView.swift:54; ShellModel.swift:73 | code | 1 | M4 |
+| B-40 | Headphone hint never shown | CaptureHints has no caller | code | 1 | M4 |
+| B-41 | Home card text out of date | HomeView.swift:105 | code | 1 | M4 |
+| B-42 | Three global shortcuts do nothing | ShortcutsModel.swift:8-23,146-149 | code | 1 | A9 |
+| B-43 | Detection menu does not show the selected behaviour (keep or deliberately update `testMeetingPolicyMenusChangeSelection` and the `meetings.policy.<app>.<behavior>` identifiers) | MeetingsView.swift:135-167 | owner; code* (checkmark drawn as a button image) | 1 | owner |
+| B-83 | Meeting rows say "system audio" even for an app tap, and a track of only zeros counts as captured | MeetingsModel.swift:28-44 | code | 1 (silent track), 2 (label) | audit capture 5 |
+
+### Video
+
+| ID | Bug | Evidence | Status | Stage | Ref |
+|---|---|---|---|---|---|
+| B-44 | **Video is never attached or shown** | MeetingFinalizer.swift:361-371 | code* | 1 | V1 |
+| B-45 | Video failures silent; session still claims video | MeetingRuntime.swift:238-256; MeetingSessionController.swift:190-191 | code* | 1 | V2 |
+| B-46 | Retina windows recorded at half resolution | ScreenCaptureVideoRecorder.swift:55-56 | code*; visual check | 1 | V3 |
+| B-47 | Size fixed at start; resizes scaled into old frame | same, writer | code; S8 | 4 | V4 |
+| B-48 | Stream stopping is never noticed | ScreenCaptureVideoRecorder.swift:66 | code* | 1 | V5 |
+| B-49 | Window picked once, largest; ignores chosen browser; silent when none | ScreenCaptureVideoRecorder.swift:32-54 | code* | 1 (browser, message), 4 (choice) | V6, A12 |
+| B-50 | Closed window gives no frames, unnoticed | | reported, S3 | 4 | V7 |
+| B-51 | Movie has no audio | ScreenCaptureVideoRecorder.swift:65 | code* | 1 | V8 |
+| B-52 | No time anchors, so sync cannot be rebuilt | RecordingSupport.swift manifest | code* | 1 | V8 |
+| B-53 | Static ending may shorten the movie | writer | inferred, S7 | 1 | V9 |
+| B-54 | Heavy pixel format; fixed bitrate; no keyframe or colour settings | ScreenCaptureVideoRecorder.swift:26,95-110 | code* | 4 | V10 |
+| B-55 | Recovery keeps unplayable video | MeetingRecorder.swift:300-302 | code | 1 | V11 |
+| B-56 | No video control where you record; browser calls cannot record video | PreferenceViews.swift:233-280 | code | 3 | V12 |
+| B-57 | Permission prompt mid-call, which also delays captions | ScreenCaptureVideoRecorder.swift:43; MeetingRecorder.swift:111-118 | code | 1 | M2 |
+| B-58 | Low disk stops audio but video keeps writing | MeetingRecorder.swift:233-249 | code | 1 | M2 |
+| B-59 | Disk limits too small for video, size never shown | MeetingRecorder.swift:23-26 | code | 4 | M2 |
+
+The current video recorder is, by its own comment, compile-checked only.
+
+### Live transcript, notes and finalization
+
+| ID | Bug | Evidence | Status | Stage | Ref |
+|---|---|---|---|---|---|
+| B-60 | **Crash strands notes, chat and slides** | MeetingSessionController.swift:182,308; MeetingRuntime.swift:87 | code* | 1 | M3 |
+| B-61 | Running meeting listed as unopenable "Transcript only" | MeetingsModel.swift:28-30 | code | 1 | M6.4 |
+| B-62 | Meeting draft shows as "Live captions" with no meeting link | LiveSessionOrchestrator.swift:86-92 | code* | 1 | M3 |
+| B-63 | User title overwritten at stop or finalization | MeetingSessionController.swift:290-297; MeetingFinalizer.swift:374 | code* | 1 | M6.3 |
+| B-64 | Meeting deleted while live reappears | MeetingFinalizer.swift:378-385 | code* | 1 | M6.3 |
+| B-65 | Speaker renames ignored while live and not carried | TranscriptEditorModel.swift:524-525; MeetingFinalizer.swift:181 | code | 1 | M3 |
+| B-66 | Bookmarks and highlights lost; can be added at time 0 while read-only | TranscriptEditorModel+Collections.swift:105-110 | code | 1 | M3 |
+| B-67 | Typing during finalization can be stranded | WorkspaceModel.swift:117-136 | inferred race | 1 | M3 |
+| B-68 | Draft can be reopened after finalization without redirect | MeetingsModel.swift:432 | code | 1 | M3 |
+| B-69 | Errors moving notes are swallowed | MeetingFinalizer.swift:388-389 | code* | 1 | M3 |
+| B-70 | Translate, re-transcribe and export enabled on an unfinished draft | TranscriptEditorView.swift:292-320 | code | 1 | M3 |
+| B-71 | "No speech detected" shown as a meeting starts | TranscriptEditorView.swift:430-455 | code | 1 | M3 |
+| B-72 | Live transcript does not follow new text | TranscriptListView.swift:60-63,90-100 | code* | 1 | M6.5 |
+| B-73 | No final refresh after rapid lines | TranscriptEditorView.swift:409-427 | code | 1 | M3 |
+| B-74 | Speaker names and title stale while open | TranscriptEditorModel+Transcribing.swift:134-185 | code | 1 | M6.5 |
+| B-75 | Stale page can overwrite finished values | TranscriptEditorModel.swift:673-690 | code, not reproduced | 1 | M6.6 |
+| B-76 | Checkpoint can overwrite a change made between read and save | LiveSessionOrchestrator.swift:630-642 | theoretical | 1 | M6.3 |
+| B-77 | Notes, slides and bookmarks run on a later clock than the recording | MeetingSessionController.swift:187-211 | code* | 1 | M3 |
+| B-78 | "Insert time" lags, can be empty while enabled | TranscriptEditorView.swift:64-72 | code | 1 | M3 |
+| B-79 | "Slide changes here" silently does nothing early on | WorkspaceModel.swift:213-220 | code | 1 | M3 |
+| B-80 | "You" is lost in live transcript, chat and transcribe-only meetings | LiveSessionOrchestrator.swift:413-416 | code* | 1 | M3 |
+| B-81 | "Notes and chat" buttons silently do nothing without a transcript | MeetingsView.swift:299-304; EarmarkApp.swift:169-176 | code | 1 | M3 |
+| B-82 | Leaving the page cancels a chat answer | WorkspaceModel.swift:86-91 | code | 5 | M3 |
+
+Behaviour that is unknown rather than known to be wrong (overlay over full-screen calls, windows in your own screen share, file playability after a crash, model contention) is covered by spikes S2, S4 and S5.

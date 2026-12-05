@@ -3,6 +3,7 @@ import EarmarkIntelligence
 import AppKit
 import AudioCapture
 import Diarization
+import FeatureEditor
 import FeatureSupport
 import Foundation
 import Jobs
@@ -30,7 +31,7 @@ enum MeetingRuntimeFactory {
     /// - Parameter live: the orchestrator the session transcribes through (the same one the Live screen uses).
     static func make(
         database: AppDatabase, settings: any SettingsStore, permissions: any PermissionsServicing, jobs: any JobQueue,
-        live: LiveSessionOrchestrator, prompts: (any MeetingPromptPresenting)?
+        live: LiveSessionOrchestrator, liveAudio: LiveAudioProvider, prompts: (any MeetingPromptPresenting)?
     ) -> MeetingRuntime {
         let policies = MeetingPolicyStore(store: settings)
         let targets = MeetingCaptureTargets()
@@ -41,13 +42,20 @@ enum MeetingRuntimeFactory {
         let root: @Sendable () async -> URL = { await recordingsRoot(settings: settings) }
         let controller = MeetingSessionController(
             detector: detector, policies: policies, consent: MeetingConsentStore(store: settings),
-            sources: SystemMeetingSources(permissions: permissions, settings: settings, targets: targets),
+            sources: SystemMeetingSources(
+                permissions: permissions, settings: settings, targets: targets, liveAudio: liveAudio),
             // Video is opt-in (policy `recordVideo`): the recorder only starts it when the session asks for it, which is
             // when the policy allows it; Screen Recording permission is requested at that first start, never at launch.
             makeRecorder: { session in MeetingRecorder(session: session, video: ScreenCaptureVideoRecorder()) },
-            recordingsRoot: root, meetings: database.meetings, jobs: jobs, live: live, transcripts: database.transcripts)
+            recordingsRoot: root, meetings: database.meetings, jobs: jobs, live: live, transcripts: database.transcripts,
+            captionSettings: {
+                let language = await settings.value(for: SettingsKey.languageMode, as: LanguageMode.self) ?? .default
+                let translation = await LiveTranslationPreferences.load(settings: settings, legacyPreset: nil)
+                return (language, translation.isEnabled ? translation.target : nil)
+            })
         let capture = MeetingCaptureAdapter(
-            controller: controller, policies: policies, meetings: database.meetings, live: live, prompts: prompts, targets: targets)
+            controller: controller, policies: policies, meetings: database.meetings, live: live, prompts: prompts, targets: targets,
+            permissions: permissions)
         return MeetingRuntime(detector: detector, controller: controller, capture: capture, recordingsRoot: root)
     }
 
@@ -110,6 +118,27 @@ struct SystemMeetingSources: MeetingAudioSourceProviding {
     let settings: any SettingsStore
     /// The browser the user chose for a Meet or browser call (set just before the session starts).
     let targets: MeetingCaptureTargets
+    /// The live lanes' provider, so a meeting's captions can count from the recording's origin.
+    let liveAudio: LiveAudioProvider
+    private let origin = OSAllocatedUnfairLock<UInt64?>(initialState: nil)
+
+    init(
+        permissions: any PermissionsServicing, settings: any SettingsStore, targets: MeetingCaptureTargets,
+        liveAudio: LiveAudioProvider
+    ) {
+        self.permissions = permissions
+        self.settings = settings
+        self.targets = targets
+        self.liveAudio = liveAudio
+    }
+
+    func shareCaptureOrigin(_ hostTime: UInt64?) async -> Bool {
+        origin.withLock { $0 = hostTime }
+        liveAudio.shareOrigin(hostTime)
+        return true
+    }
+
+    private var configuration: CaptureConfiguration { CaptureConfiguration(originHostTime: origin.withLock { $0 }) }
 
     /// The Meetings microphone override, else the global device, kept while it is unplugged: capture then falls back to the
     /// system default on its own and returns to the chosen device when it reappears.
@@ -118,17 +147,24 @@ struct SystemMeetingSources: MeetingAudioSourceProviding {
     }
 
     func micSource(deviceUID: String?) -> any AudioSource {
-        MicrophoneSource(deviceUID: deviceUID, permissions: permissions)
+        MicrophoneSource(deviceUID: deviceUID, configuration: configuration, permissions: permissions)
     }
 
     func makeMicSource() async -> any AudioSource {
         MicrophoneSource(
             deviceUID: await preferredMicDeviceUID(), voiceProcessing: await MicrophonePreference.voiceProcessing(store: settings),
-            permissions: permissions)
+            configuration: configuration, permissions: permissions)
+    }
+
+    func videoTargetBundleID(for app: MeetingApp) -> String? {
+        guard app == .meet || app == .browser else { return nil }
+        return Self.bundleID(for: app, chosen: targets.target(for: app))
     }
 
     func remoteSource(for app: MeetingApp) -> any AudioSource {
-        SystemAudioSource(target: .app(bundleID: Self.bundleID(for: app, chosen: targets.target(for: app))), permissions: permissions)
+        SystemAudioSource(
+            target: .app(bundleID: Self.bundleID(for: app, chosen: targets.target(for: app))), configuration: configuration,
+            permissions: permissions, onAudio: permissions.audioActivityReport())
     }
 
     /// What to capture for `app`: the source the user picked, else the running app matching the product (Zoom, new or classic
@@ -175,13 +211,19 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
     private let prompts: (any MeetingPromptPresenting)?
     private let states = FeatureSupport.Broadcaster<MeetingCaptureState>()
     private let lastFailure = OSAllocatedUnfairLock<String?>(initialState: nil)
+    private let noticeBus = FeatureSupport.Broadcaster<[String]>()
+    /// Current problems by kind, in the order they appeared.
+    private let noticeState = OSAllocatedUnfairLock<[(kind: String, text: String)]>(initialState: [])
+    private let permissions: any PermissionsServicing
     private let current = OSAllocatedUnfairLock<MeetingCaptureState>(initialState: .idle)
     private let log = AppLog.logger("meetings.capture")
 
     init(
         controller: MeetingSessionController, policies: MeetingPolicyStore, meetings: any MeetingRepository,
-        live: LiveSessionOrchestrator, prompts: (any MeetingPromptPresenting)?, targets: MeetingCaptureTargets
+        live: LiveSessionOrchestrator, prompts: (any MeetingPromptPresenting)?, targets: MeetingCaptureTargets,
+        permissions: any PermissionsServicing
     ) {
+        self.permissions = permissions
         self.targets = targets
         self.controller = controller
         self.policies = policies
@@ -191,6 +233,14 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
         let events = controller.events()
         Task { [weak self] in
             for await event in events { await self?.handle(event) }
+        }
+        // A transcribe-only meeting has no recorder: its device changes come from the live session it owns.
+        let liveEvents = live.events()
+        Task { [weak self] in
+            for await event in liveEvents {
+                guard case .deviceFallback = event, let self, await self.controller.ownsLiveSession() else { continue }
+                self.notice("device", MeetingNotice.microphoneChanged)
+            }
         }
     }
 
@@ -203,10 +253,11 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
     func start(app: MeetingApp, mode: MeetingCaptureMode, targetBundleID: String?) async throws {
         targets.set(targetBundleID, for: app)
         lastFailure.withLock { $0 = nil }
+        clearNotices()
         publish(.starting)
         let video = mode.recordsAudio ? await policies.policy(for: app).recordVideo : false
-        await controller.startSession(app: app, transcribe: true, record: mode.recordsAudio, video: video)
-        guard await controller.currentSession != nil else {
+        let started = await controller.startSession(app: app, transcribe: true, record: mode.recordsAudio, video: video)
+        guard started else {
             let reason = lastFailure.withLock { $0 } ?? "The capture could not start. Check the microphone and audio permissions."
             publish(.failed(reason))
             throw AppError.other(reason)
@@ -215,7 +266,7 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
 
     func stop() async -> TranscriptID? {
         publish(.stopping)
-        let meetingID = await controller.currentSession?.meetingID
+        let meetingID = await controller.activeOrStartingMeetingID
         await controller.stopSession()
         publish(.idle)
         guard let meetingID else { return nil }
@@ -224,6 +275,29 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
 
     func state() -> AsyncStream<MeetingCaptureState> { states.stream(initial: current.withLock { $0 }) }
     func lines() -> AsyncStream<[CaptionLine]> { live.lines() }
+    func notices() -> AsyncStream<[String]> { noticeBus.stream(initial: noticeState.withLock { $0.map(\.text) }) }
+
+    private func notice(_ kind: String, _ text: String?) {
+        let all = noticeState.withLock { list -> [String] in
+            list.removeAll { $0.kind == kind }
+            if let text { list.append((kind, text)) }
+            return list.map(\.text)
+        }
+        noticeBus.send(all)
+    }
+
+    private func clearNotices() {
+        noticeState.withLock { $0 = [] }
+        noticeBus.send([])
+    }
+    func ownsLiveSession() async -> Bool { await controller.ownsLiveSession() }
+    func activeMeetingID() async -> MeetingID? { await controller.currentMeetingID }
+
+    func attachLiveTranscript() async -> Bool {
+        let attached = await controller.attachLiveTranscript()
+        if attached { notice("captions", nil) }
+        return attached
+    }
 
     /// `HotkeyAction.bookmarkMoment` (MTG-AC-14): a bookmark at the current time of the running capture.
     func addBookmark(note: String = "") async { await controller.addBookmark(note: note) }
@@ -240,19 +314,58 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
         case .sessionStarted(let info):
             publish(
                 .capturing(info.app, mode: info.recording ? .transcribeAndRecord : .transcribeOnly, since: info.startedAt))
-        case .sessionEnded: publish(.idle)
+        case .sessionEnded:
+            clearNotices()
+            publish(.idle)
         case .consentNoticeRequired:
             // `MeetingsModel` owns the consent gate (blocking notice for a manual Record, one-time reminder for an automatic
             // one), so the controller's event is only logged here.
             log.info("recording started before the consent notice was acknowledged")
-        case .recordingFailed(let reason), .failed(let reason):
-            lastFailure.withLock { $0 = reason }
-            log.error("meeting capture problem: \(reason, privacy: .public)")
+        case .recordingFailed(let reason):
+            report("Recording failed: \(reason)")
+        case .failed(let reason):
+            report(reason)
         case .remoteAudioUnavailable(let reason):
-            // Mic-only still works; the Meetings screen shows the capture as running, the log keeps the reason.
             log.error("remote audio unavailable: \(reason, privacy: .public)")
+            notice("remote", "The meeting's audio could not be captured, so only your microphone is being used.")
+        case .liveTranscriptUnavailable(let message):
+            notice("captions", message)
+        case .remoteAudioSilent:
+            // Silence alone proves nothing: mention permission only when the system says it is denied.
+            if await permissions.status(.systemAudioRecording) == .denied {
+                notice("silent", "Earmark does not have permission to record the meeting's audio. Allow it in System Settings.")
+            } else {
+                notice("silent", "No sound from the meeting yet.")
+            }
+        case .remoteAudioInterrupted:
+            notice("interrupted", "Computer audio stopped. Earmark is retrying.")
+        case .remoteAudioResumed:
+            notice("silent", nil)
+            notice("interrupted", nil)
+        case .microphoneChanged:
+            notice("device", MeetingNotice.microphoneChanged)
+        case .recorder(.videoFailed(let reason)):
+            log.error("video failed: \(reason, privacy: .public)")
+            if reason == MeetingRecorder.noWindowReason {
+                notice("video", "No meeting window was found, so video is not being recorded. Audio continues.")
+            } else {
+                notice("video", "Video is not being recorded. Audio continues.")
+            }
+        case .recorder(.stoppedLowDisk):
+            notice("disk", "Recording stopped: the disk is almost full. What was recorded is kept.")
+        case .recorder(.writeFailed(let reason)):
+            report("Recording stopped, the file could not be written: \(reason)")
+        case .recorder(.mixFailed(let reason)):
+            log.error("mix failed: \(reason, privacy: .public)")
         default: break
         }
+    }
+
+    /// A failure while starting becomes the start error; one during capture is shown on the meeting card.
+    private func report(_ reason: String) {
+        lastFailure.withLock { $0 = reason }
+        log.error("meeting capture problem: \(reason, privacy: .public)")
+        notice("failure", reason)
     }
 }
 
@@ -294,19 +407,42 @@ struct MeetingFinalization: Sendable {
                 dependencies: FinalizerDependencies(
                     engine: engine, diarizer: diarizer, embeddings: embeddings, matcher: DiarizationVoiceMatcher(),
                     transcripts: database.transcripts, meetings: database.meetings, media: database.media,
-                    voiceProfiles: database.voiceProfiles, models: models, workspace: database.notes),
+                    voiceProfiles: database.voiceProfiles, models: models, workspace: database.notes,
+                    attachments: database.attachments),
                 config: config)
             let progress = finalizer.progress()
             let follower = Task {
                 for await step in progress { await context.progress(step.fraction) }
             }
             defer { follower.cancel() }
+            // Read first: a pass that keeps the live lines moves them off the draft.
+            let draftID = context.job.transcriptID
+            var draftLines: [Segment] = []
+            if let draftID { draftLines = (try? await database.transcripts.segments(for: draftID)) ?? [] }
             let result = try await finalizer.run(job: context.job)
+            if let draftID, draftID != result.transcriptID {
+                await carryHighlights(from: draftID, lines: draftLines, to: result.transcriptID, directory: context.job.input)
+            }
             let draft = result.meeting.transcriptID
             Task { await autoSummarize(result.transcriptID, draft: draft) }
             return JobHandlerResult(
                 transcriptID: result.transcriptID, title: MeetingFinalizer.title(for: result.meeting))
         }
+    }
+
+    /// Highlights are the editor's own data (kept in settings), so they are moved here.
+    private func carryHighlights(from draft: TranscriptID, lines: [Segment], to final: TranscriptID, directory: URL?) async {
+        let key = EditorSettingsKey.highlights(draft)
+        guard let highlights = await settings.value(for: key, as: [TextHighlight].self), !highlights.isEmpty,
+            let finalLines = try? await database.transcripts.segments(for: final)
+        else { return }
+        var offset: TimeInterval = 0
+        if let directory { offset = (try? RecordingManifest.read(from: directory))?.liveStartOffset ?? 0 }
+        let moved = HighlightCarry.remap(highlights, from: lines, to: finalLines, offset: offset)
+        let finalKey = EditorSettingsKey.highlights(final)
+        let existing = await settings.value(for: finalKey, as: [TextHighlight].self) ?? []
+        let added = moved.filter { highlight in !existing.contains { $0.id == highlight.id } }
+        if !added.isEmpty { await settings.set(existing + added, for: finalKey) }
     }
 
     /// "Summarise automatically when a meeting finishes" (off by default): writes the summary into the notes, keeping whatever

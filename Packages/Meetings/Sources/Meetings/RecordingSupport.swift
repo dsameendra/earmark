@@ -40,6 +40,11 @@ public struct RecordingManifest: Codable, Sendable, Equatable {
     public var haltedReason: String?
     /// Folder of this recording relative to the library root (prefixed onto `Recording` track paths), if known.
     public var relativeDirectory: String?
+    /// How long after the audio began the first video frame arrived. Nil in older recordings and until video stops.
+    public var videoStartOffset: TimeInterval? = nil
+    /// How long after the recording began the live transcript did. Notes, slides and bookmarks made during the meeting
+    /// are on the live clock and move by this much. Nil without live transcription and in older recordings.
+    public var liveStartOffset: TimeInterval? = nil
 
     public func write(to directory: URL) throws {
         let encoder = JSONEncoder()
@@ -63,7 +68,17 @@ public struct RecordingSession: Sendable, Equatable {
     /// Folder of the recording relative to the library root (e.g. `Meetings/2026-11-22 Zoom`); prefixed onto the
     /// `Recording` track paths so they resolve from the library root. `nil` keeps paths relative to the recording folder.
     public var relativeDirectory: String?
-    public init(meetingID: MeetingID = MeetingID(), app: MeetingApp, startedAt: Date = Date(), relativeDirectory: String? = nil) {
+    /// The browser chosen for a browser call, so video shows the same one the audio comes from.
+    public var videoTargetBundleID: String?
+    /// Host time (`mach_absolute_time` units) the sources count from: time zero of the recording. Nil lines the tracks up
+    /// on whichever of them starts first.
+    public var originHostTime: UInt64?
+    public init(
+        meetingID: MeetingID = MeetingID(), app: MeetingApp, startedAt: Date = Date(), relativeDirectory: String? = nil,
+        videoTargetBundleID: String? = nil, originHostTime: UInt64? = nil
+    ) {
+        self.originHostTime = originHostTime
+        self.videoTargetBundleID = videoTargetBundleID
         self.meetingID = meetingID
         self.app = app
         self.startedAt = startedAt
@@ -121,7 +136,20 @@ public protocol MeetingVideoRecording: Sendable {
     /// Starts writing a movie to `url` for the app's meeting window. Throws (e.g. permission denied) without
     /// affecting audio recording.
     func start(app: MeetingApp, to url: URL) async throws
+    /// As above, for a call known to run in one particular browser.
+    func start(app: MeetingApp, targetBundleID: String?, to url: URL) async throws
     func stop() async throws
+    /// Host-clock time of the first recorded frame, in seconds; nil before one arrives.
+    func firstFrameHostSeconds() async -> Double?
+    /// Why the video stopped on its own after starting (the stream or the file writer failed). A `stop()` call is not
+    /// an interruption.
+    var interruptions: AsyncStream<String> { get }
+}
+
+extension MeetingVideoRecording {
+    public func start(app: MeetingApp, targetBundleID: String?, to url: URL) async throws { try await start(app: app, to: url) }
+    public func firstFrameHostSeconds() async -> Double? { nil }
+    public var interruptions: AsyncStream<String> { AsyncStream { $0.finish() } }
 }
 
 // MARK: - Mix

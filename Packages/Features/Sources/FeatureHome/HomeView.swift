@@ -102,7 +102,7 @@ public struct HomeView: View {
                 run: actions.transcribeFile)
             action("Live captions", detail: "Mic, system audio, or both", symbol: .liveCaptions, id: "home.live", run: actions.startLive)
             action(
-                "Capture a meeting", detail: "Zoom and Teams, ask first", symbol: .record, id: "home.meeting", run: actions.captureMeeting)
+                "Capture a meeting", detail: HomeCopy.meetingDetail, symbol: .record, id: "home.meeting", run: actions.captureMeeting)
             action(
                 "Dictation", detail: actions.toggleDictation == nil ? "Set up in Settings" : "Speak into the focused app",
                 symbol: .dictation, id: "home.dictation",

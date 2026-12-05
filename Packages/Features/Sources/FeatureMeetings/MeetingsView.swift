@@ -138,21 +138,18 @@ struct MeetingPolicyMenu: View {
     var body: some View {
         let summary = MeetingApp.allCases.map { "\($0.badgeTitle) \(model.policy(for: $0).behavior.title)" }.joined(separator: ", ")
         Menu {
+            // An inline picker per app: the menu draws its own checkmark on the selected behaviour.
             ForEach(MeetingApp.allCases, id: \.self) { app in
-                let current = model.policy(for: app).behavior
                 Section(app.title) {
-                    ForEach(MeetingBehavior.allCases, id: \.self) { behavior in
-                        Button {
-                            Task { await model.setBehavior(behavior, for: app) }
-                        } label: {
-                            if current == behavior {
-                                Label(behavior.title, systemImage: "checkmark")
-                            } else {
-                                Text(behavior.title)
-                            }
+                    Picker(app.title, selection: Binding(get: { model.policy(for: app).behavior }, set: { model.select($0, for: app) })) {
+                        ForEach(MeetingBehavior.allCases, id: \.self) { behavior in
+                            Text(behavior.title)
+                                .tag(behavior)
+                                .accessibilityIdentifier("meetings.policy.\(app.rawValue).\(behavior.rawValue)")
                         }
-                        .accessibilityIdentifier("meetings.policy.\(app.rawValue).\(behavior.rawValue)")
                     }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
                 }
             }
         } label: {
@@ -245,7 +242,19 @@ struct CurrentMeetingCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: DSSpacing.md) {
             header
-            if case .capturing = current.phase { LiveTranscriptView(lines: model.lines) }
+            if let ending = model.ending { endingNotice(ending) }
+            if let hint = model.headphoneHint {
+                Text(hint).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                    .accessibilityIdentifier("meetings.current.headphoneHint")
+            }
+            ForEach(model.captureNotices, id: \.self) { notice in
+                CaptureNoticeRow(notice: notice)
+            }
+            if offersCaptionTakeover {
+                Button("Stop captions and transcribe this meeting") { Task { await model.stopCaptionsAndTranscribe() } }
+                    .accessibilityIdentifier("meetings.current.takeOverCaptions")
+            }
+            if case .capturing = current.phase, model.showsLiveTranscript { LiveTranscriptView(lines: model.lines) }
             if let id = model.finishedTranscriptID, current.phase == .detected {
                 Button("Open last transcript", symbol: MeetingsSymbol.openTranscript) { onOpenTranscript(id) }
                     .accessibilityIdentifier("meetings.current.openTranscript")
@@ -257,6 +266,30 @@ struct CurrentMeetingCard: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Current meeting")
         .accessibilityIdentifier("meetings.current")
+    }
+
+    /// The user's own captions hold the live session, so this meeting has no live transcript.
+    private var offersCaptionTakeover: Bool {
+        guard model.captionsRunning else { return false }
+        switch current.phase {
+        case .capturing: return !model.showsLiveTranscript
+        case .failed: return true
+        case .detected, .starting, .stopping: return false
+        }
+    }
+
+    private func endingNotice(_ ending: MeetingsModel.EndingCountdown) -> some View {
+        HStack(spacing: DSSpacing.md) {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let left = max(0, Int(ending.deadline.timeIntervalSince(context.date).rounded()))
+                Text("Meeting ended, stopping in \(left) s").font(DSTypography.body).monospacedDigit()
+            }
+            Spacer()
+            Button("Keep recording") { model.keepRecordingAfterEnd() }
+                .accessibilityIdentifier("meetings.current.keepRecording")
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("meetings.current.ending")
     }
 
     private var header: some View {
@@ -297,17 +330,37 @@ struct CurrentMeetingCard: View {
                 .dsProminentButton().tint(DSColor.recording)
                 .accessibilityIdentifier("meetings.current.record")
         case .capturing:
-            Button("Notes and chat", systemImage: "note.text") {  // stock-chrome: workspace glyph
-                Task { if let id = await model.liveTranscriptID() { onOpenTranscript(id) } }
+            if model.showsLiveTranscript {
+                Button("Notes and chat", systemImage: "note.text") {  // stock-chrome: workspace glyph
+                    Task { if let id = await model.liveTranscriptID() { onOpenTranscript(id) } }
+                }
+                .help("Write notes, add slides or ask about what was said so far, while the meeting runs")
+                .accessibilityIdentifier("meetings.current.workspace")
             }
-            .help("Write notes, add slides or ask about what was said so far, while the meeting runs")
-            .accessibilityIdentifier("meetings.current.workspace")
             Button("Stop", systemImage: MeetingsSymbol.stop) { Task { await model.stopCapture() } }
                 .accessibilityIdentifier("meetings.current.stop")
         case .failed:
             Button("Dismiss") { model.dismissError() }.accessibilityIdentifier("meetings.current.dismissFailure")
         case .starting, .stopping:
             ProgressView().controlSize(.small)
+        }
+    }
+}
+
+struct CaptureNoticeRow: View {
+    let notice: String
+
+    var body: some View {
+        if notice == MeetingNotice.microphoneChanged {
+            Label(notice, systemImage: "mic")  // stock-chrome: microphone glyph
+                .font(DSTypography.caption)
+                .foregroundStyle(DSColor.secondaryText)
+                .accessibilityIdentifier("meetings.current.notice")
+        } else {
+            Label(notice, systemImage: "exclamationmark.triangle")  // stock-chrome: warning glyph
+                .font(DSTypography.caption)
+                .foregroundStyle(DSColor.danger)
+                .accessibilityIdentifier("meetings.current.notice")
         }
     }
 }

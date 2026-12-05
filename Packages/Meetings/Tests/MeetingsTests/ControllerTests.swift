@@ -1,6 +1,7 @@
 import AppCore
 import AppCoreTesting
 import Foundation
+import Synchronization
 import Testing
 import os
 
@@ -30,12 +31,26 @@ private final class FakeSources: MeetingAudioSourceProviding {
     let remoteFailure: AppError?
     let log: CallLog
     let hold: Latch?
+    let remoteHealth = AsyncStream.makeStream(of: AudioSourceHealth.self)
+    /// Whether these sources can share a clock, and what they were told.
+    let shares = Mutex(false)
+    let origins = Mutex<[UInt64?]>([])
+    /// Chunks the microphone has ready the moment it starts, and a remote source that is slow to start.
+    let micChunks = Mutex(0)
+    let remoteDelay = Mutex<Latch?>(nil)
+    func shareCaptureOrigin(_ hostTime: UInt64?) async -> Bool {
+        guard shares.withLock({ $0 }) else { return false }
+        origins.withLock { $0.append(hostTime) }
+        return true
+    }
     init(remoteFailure: AppError? = nil, log: CallLog, hold: Latch? = nil) {
         self.remoteFailure = remoteFailure
         self.log = log
         self.hold = hold
     }
-    func micSource(deviceUID: String?) -> any AudioSource { StubSource(tag: .mic(deviceUID: nil), failure: nil, name: "mic", log: log) }
+    func micSource(deviceUID: String?) -> any AudioSource {
+        StubSource(tag: .mic(deviceUID: nil), failure: nil, name: "mic", log: log, chunks: micChunks.withLock { $0 })
+    }
     /// The Meetings override from Settings > Audio.
     func preferredMicDeviceUID() async -> String? { "usb-meetings" }
     func makeMicSource() async -> any AudioSource {
@@ -44,7 +59,9 @@ private final class FakeSources: MeetingAudioSourceProviding {
         return micSource(deviceUID: await preferredMicDeviceUID())
     }
     func remoteSource(for app: MeetingApp) -> any AudioSource {
-        StubSource(tag: .app(bundleID: app.bundleIDs[0]), failure: remoteFailure, name: "remote", log: log)
+        StubSource(
+            tag: .app(bundleID: app.bundleIDs[0]), failure: remoteFailure, name: "remote", log: log, healthFeed: remoteHealth,
+            hold: remoteDelay.withLock { $0 })
     }
 }
 
@@ -53,7 +70,17 @@ private final class StubSource: AudioSource {
     let failure: AppError?
     let name: String
     let log: CallLog
-    init(tag: AudioSourceTag, failure: AppError?, name: String, log: CallLog) {
+    let healthFeed: (stream: AsyncStream<AudioSourceHealth>, continuation: AsyncStream<AudioSourceHealth>.Continuation)?
+    let chunks: Int
+    let hold: Latch?
+    fileprivate init(
+        tag: AudioSourceTag, failure: AppError?, name: String, log: CallLog,
+        healthFeed: (stream: AsyncStream<AudioSourceHealth>, continuation: AsyncStream<AudioSourceHealth>.Continuation)? = nil,
+        chunks: Int = 0, hold: Latch? = nil
+    ) {
+        self.chunks = chunks
+        self.hold = hold
+        self.healthFeed = healthFeed
         self.tag = tag
         self.failure = failure
         self.name = name
@@ -62,11 +89,27 @@ private final class StubSource: AudioSource {
     func start() async throws -> AsyncStream<AudioChunk> {
         if let failure { throw failure }
         await log.add("\(name).start")
-        return AsyncStream { _ in }
+        await hold?.wait()
+        let count = chunks
+        let tag = tag
+        // Like a real source, only a few seconds are kept for a consumer that is not reading.
+        return AsyncStream(bufferingPolicy: .bufferingNewest(64)) { continuation in
+            guard count > 0 else { return }
+            Task {
+                for index in 0..<count {
+                    continuation.yield(AudioChunk(samples: [0.1], startSeconds: Double(index) / 10, source: tag))
+                    try? await Task.sleep(for: .milliseconds(1))
+                }
+                continuation.finish()
+            }
+        }
     }
-    func stop() async { await log.add("\(name).stop") }
+    func stop() async {
+        healthFeed?.continuation.yield(.stopped)
+        await log.add("\(name).stop")
+    }
     var levels: AsyncStream<Float> { AsyncStream { $0.finish() } }
-    var health: AsyncStream<AudioSourceHealth> { AsyncStream { $0.finish() } }
+    var health: AsyncStream<AudioSourceHealth> { healthFeed?.stream ?? AsyncStream { $0.finish() } }
 }
 
 private final class FakeRecorder: BookmarkingRecorder {
@@ -77,17 +120,25 @@ private final class FakeRecorder: BookmarkingRecorder {
         self.log = log
         self.failStart = failStart
     }
+    let micStarts = Mutex<[TimeInterval]>([])
+    let micDrain = Mutex<Task<Void, Never>?>(nil)
     func start(config: RecordingConfig, mic: AsyncStream<AudioChunk>, remote: AsyncStream<AudioChunk>) async throws {
+        let reader = Task { for await chunk in mic { micStarts.withLock { $0.append(chunk.startSeconds) } } }
+        micDrain.withLock { $0 = reader }
         if failStart { throw RecorderError.insufficientDiskSpace(availableBytes: 1, requiredBytes: 2) }
         state.withLock { $0.started = true }
         await log.add("recorder.start:\(config.directory.lastPathComponent):video=\(config.includeVideo)")
     }
+    let stopHold = Mutex<Latch?>(nil)
     func stop() async throws -> Recording {
         await log.add("recorder.stop")
+        await stopHold.withLock { $0 }?.wait()
         return Recording(tracks: [RecordingTrack(role: .mix, relativePath: "mix.m4a")], duration: 42)
     }
     var isRecording: Bool { state.withLock { $0.started } }
     func addBookmark(at time: TimeInterval, note: String) async { state.withLock { $0.bookmarks.append((time, note)) } }
+    let liveStart = Mutex<TimeInterval?>(nil)
+    func setLiveStartOffset(_ seconds: TimeInterval) async { liveStart.withLock { $0 = seconds } }
 }
 
 private actor FakeJobs: JobQueue {
@@ -111,16 +162,35 @@ private actor FakeJobs: JobQueue {
 private final class FakeLive: LiveSessionControlling {
     let log: CallLog
     let transcriptID = TranscriptID()
+    /// Holds `start` (the engine loading) or the next transcript ID query.
+    let startHold = Mutex<Latch?>(nil)
+    let idHold = Mutex<Latch?>(nil)
+    private let active = Mutex<TranscriptID?>(nil)
     init(log: CallLog) { self.log = log }
+    /// What the orchestrator reports as running: the meeting's own session, the user's, or nothing.
+    func setActive(_ id: TranscriptID?) { active.withLock { $0 = id } }
+    func activeTranscriptID() async -> TranscriptID? {
+        await idHold.withLock { $0 }?.wait()
+        return active.withLock { $0 }
+    }
     func start(_ config: LiveSessionConfig) async throws {
         await log.add("live.start:diarize=\(config.diarize):save=\(config.saveAsTranscript)")
+        setActive(transcriptID)
+        await startHold.withLock { $0 }?.wait()
         if case .micAndSystem(let uid, _) = config.source { await log.add("live.mic=\(uid ?? "default")") }
     }
     func stop() async -> TranscriptID? {
         await log.add("live.stop")
         return transcriptID
     }
-    func state() -> AsyncStream<LiveSessionState> { AsyncStream { $0.finish() } }
+    let reportedState = Mutex<LiveSessionState>(.idle)
+    func state() -> AsyncStream<LiveSessionState> {
+        let current = reportedState.withLock { $0 }
+        return AsyncStream {
+            $0.yield(current)
+            $0.finish()
+        }
+    }
     func lines() -> AsyncStream<[CaptionLine]> { AsyncStream { $0.finish() } }
 }
 
@@ -138,15 +208,19 @@ private struct Rig {
 
     let latch = Latch()
 
+    let sources: FakeSources
+
     init(remoteFailure: AppError? = nil, recorderFails: Bool = false, holdStart: Bool = false) {
         let log = CallLog()
         self.live = FakeLive(log: log)
         let recorder = FakeRecorder(log: log, failStart: recorderFails)
         self.recorder = recorder
         let policies = MeetingPolicyStore(store: settings)
+        let sources = FakeSources(remoteFailure: remoteFailure, log: log, hold: holdStart ? latch : nil)
+        self.sources = sources
         controller = MeetingSessionController(
             detector: detector, policies: policies, consent: MeetingConsentStore(store: settings),
-            sources: FakeSources(remoteFailure: remoteFailure, log: log, hold: holdStart ? latch : nil), makeRecorder: { _ in recorder },
+            sources: sources, makeRecorder: { _ in recorder },
             recordingsRoot: { URL(fileURLWithPath: "/tmp/earmark-test-root") }, meetings: meetings, jobs: jobs, live: live,
             transcripts: transcripts, clock: clock)
         sessionEvents = Collector(controller.events())
@@ -162,7 +236,161 @@ private struct Rig {
 
 @Suite("Meeting session controller", .timeLimit(.minutes(1)))
 struct ControllerTests {
+    @Test("captions already running: the meeting records without them and says so")
+    func captionsAlreadyRunningRecord() async throws {
+        let rig = Rig()
+        rig.live.reportedState.withLock { $0 = .running }  // an unsaved session: no transcript ID
+        await rig.controller.startSession(app: .zoom, transcribe: true, record: true)
+        #expect(await rig.controller.currentSession?.recording == true)
+        #expect(await rig.controller.currentSession?.transcribing == false)
+        #expect(await !rig.controller.ownsLiveSession())
+        let events = await rig.sessionEvents.settled()
+        #expect(events.contains(.liveTranscriptUnavailable(message: MeetingSessionController.captionsBusyRecording)))
+        _ = await rig.controller.stopSession()
+        let log = await rig.logRef.entries
+        #expect(!log.contains { $0.hasPrefix("live.") })
+        #expect(try await rig.meetings.meetings().first?.transcriptID == nil)
+    }
+
+    @Test("the user can hand the live session to a recording that started without it")
+    func attachLiveTranscript() async throws {
+        let rig = Rig()
+        rig.live.setActive(TranscriptID())
+        rig.live.reportedState.withLock { $0 = .running }
+        await rig.controller.startSession(app: .zoom, transcribe: true, record: true)
+        #expect(await rig.controller.ownsLiveSession() == false)
+        rig.live.reportedState.withLock { $0 = .idle }
+        #expect(await rig.controller.attachLiveTranscript())
+        #expect(await rig.controller.ownsLiveSession())
+        #expect(rig.recorder.liveStart.withLock { $0 } != nil)
+        #expect(await rig.controller.currentSession?.transcribing == true)
+        await rig.controller.stopSession()
+        #expect(try await rig.meetings.meetings().first?.transcriptID == rig.live.transcriptID)
+    }
+
+    @Test("captions already running: a transcribe-only meeting does not start, and is not turned into a recording")
+    func captionsAlreadyRunningTranscribeOnly() async {
+        let rig = Rig()
+        rig.live.setActive(TranscriptID())
+        rig.live.reportedState.withLock { $0 = .running }
+        await rig.controller.startSession(app: .zoom, transcribe: true, record: false)
+        #expect(await rig.controller.currentSession == nil)
+        let events = await rig.sessionEvents.settled()
+        #expect(events.contains(.failed(reason: MeetingSessionController.captionsBusyTranscribeOnly)))
+        let log = await rig.logRef.entries
+        #expect(!log.contains { $0.hasPrefix("live.") || $0.hasPrefix("recorder.") })
+    }
+
+    @Test("stopping a record-only meeting leaves the user's captions running")
+    func recordOnlyDoesNotStopCaptions() async {
+        let rig = Rig()
+        rig.live.setActive(TranscriptID())
+        await rig.controller.startSession(app: .zoom, transcribe: false, record: true)
+        _ = await rig.controller.stopSession()
+        #expect(await !rig.logRef.entries.contains("live.stop"))
+    }
+
+    @Test("captions the user restarted survive the meeting, which keeps its own transcript")
+    func restartedCaptionsSurvive() async throws {
+        let rig = Rig()
+        await rig.setBehavior(.autoTranscribe)
+        await rig.zoomStarted()
+        rig.live.setActive(TranscriptID())  // meeting captions stopped, the user's own started
+        _ = await rig.controller.stopSession()
+        #expect(await !rig.logRef.entries.contains("live.stop"))
+        let meeting = try #require(try await rig.meetings.meetings().first)
+        #expect(meeting.transcriptID == rig.live.transcriptID)
+    }
+
+    @Test("the live transcript belongs to the meeting from the start, so a crash does not strand its notes")
+    func adoptsAtStart() async throws {
+        let rig = Rig()
+        await rig.setBehavior(.autoTranscribe)
+        try await rig.transcripts.save(Transcript(id: rig.live.transcriptID, title: "Live captions now", source: .liveCaptions))
+        await rig.zoomStarted()
+        let meeting = try #require(try await rig.meetings.meetings().first)
+        #expect(meeting.transcriptID == rig.live.transcriptID)
+        let draft = try #require(try await rig.transcripts.transcript(rig.live.transcriptID))
+        #expect(draft.source == .meeting && draft.meetingID == meeting.id)
+        #expect(draft.title == MeetingFinalizer.title(for: meeting))
+    }
+
+    @Test("a name given during the meeting is kept at stop")
+    func keepsUserTitle() async throws {
+        let rig = Rig()
+        await rig.setBehavior(.autoTranscribe)
+        try await rig.transcripts.save(Transcript(id: rig.live.transcriptID, title: "Live captions now", source: .liveCaptions))
+        await rig.zoomStarted()
+        var draft = try #require(try await rig.transcripts.transcript(rig.live.transcriptID))
+        draft.title = "Roadmap review"
+        try await rig.transcripts.save(draft)
+        _ = await rig.controller.stopSession()
+        #expect(try await rig.transcripts.transcript(rig.live.transcriptID)?.title == "Roadmap review")
+    }
+
     // MTG-AC-03 / -04
+    @Test("a recorded meeting saves where the live clock started on the recording's")
+    func liveStartOffsetSaved() async {
+        let rig = Rig()
+        await rig.controller.startSession(app: .zoom, transcribe: true, record: true)
+        #expect(rig.recorder.liveStart.withLock { $0 } == 0)
+        await rig.controller.stopSession()
+    }
+
+    @Test("sources and live captions count from the recording's origin")
+    func sharedOrigin() async throws {
+        let rig = Rig()
+        rig.sources.shares.withLock { $0 = true }
+        await rig.controller.startSession(app: .zoom, transcribe: true, record: true)
+        let origins = rig.sources.origins.withLock { $0 }
+        // Set and cleared for the sources, then again for the captions.
+        #expect(origins.map { $0 != nil } == [true, false, true, false])
+        #expect(origins[0] == origins[2])
+        #expect(rig.recorder.liveStart.withLock { $0 } == 0)
+        await rig.controller.stopSession()
+    }
+
+    @Test("on a shared clock the draft starts when the recording did, so times inserted on its page match")
+    func draftStartsWithTheRecording() async throws {
+        let rig = Rig()
+        rig.sources.shares.withLock { $0 = true }
+        let began = rig.clock.now()
+        // The draft is created later than the recording: engines take a while to load.
+        try await rig.transcripts.save(
+            Transcript(id: rig.live.transcriptID, title: "Live captions now", source: .liveCaptions, createdAt: began.addingTimeInterval(8)))
+        await rig.controller.startSession(app: .zoom, transcribe: true, record: true)
+        #expect(try await rig.transcripts.transcript(rig.live.transcriptID)?.createdAt == began)
+        await rig.controller.stopSession()
+    }
+
+    @Test("a computer audio source that is slow to start does not cost the start of the microphone")
+    func slowRemoteStart() async throws {
+        let rig = Rig()
+        let latch = Latch()
+        rig.sources.micChunks.withLock { $0 = 200 }
+        rig.sources.remoteDelay.withLock { $0 = latch }
+        let starting = Task { await rig.controller.startSession(app: .zoom, transcribe: false, record: true) }
+        try await Task.sleep(for: .seconds(1))  // far more than the source itself keeps
+        await latch.open()
+        _ = await starting.value
+        await rig.recorder.micDrain.withLock { $0 }?.value
+        #expect(rig.recorder.micStarts.withLock { $0.count } == 200)
+        #expect(rig.recorder.micStarts.withLock { $0.first } == 0)
+        await rig.controller.stopSession()
+    }
+
+    @Test("computer audio that is being retried is reported, then said to be back")
+    func remoteInterrupted() async {
+        let rig = Rig()
+        await rig.controller.startSession(app: .zoom, transcribe: false, record: true)
+        rig.sources.remoteHealth.continuation.yield(.interrupted)
+        rig.sources.remoteHealth.continuation.yield(.running)
+        let events = await rig.sessionEvents.settled()
+        #expect(events.contains(.remoteAudioInterrupted))
+        #expect(events.last == .remoteAudioResumed)
+        await rig.controller.stopSession()
+    }
+
     @Test("default policy prompts instead of starting")
     func askFirstPrompts() async {
         let rig = Rig()
@@ -232,8 +460,8 @@ struct ControllerTests {
     @Test("two concurrent starts open exactly one recording")
     func concurrentStartsAreRejected() async {
         let rig = Rig()
-        async let first: Void = rig.controller.startSession(app: .zoom, transcribe: true, record: true)
-        async let second: Void = rig.controller.startSession(app: .zoom, transcribe: true, record: true)
+        async let first = rig.controller.startSession(app: .zoom, transcribe: true, record: true)
+        async let second = rig.controller.startSession(app: .zoom, transcribe: true, record: true)
         _ = await (first, second)
         let log = await rig.logRef.entries
         #expect(log.filter { $0 == "mic.start" }.count == 1)
@@ -253,6 +481,85 @@ struct ControllerTests {
         #expect(await rig.controller.currentSession == nil, "the ended meeting must not stay recording")
         let log = await rig.logRef.entries
         #expect(log.contains("recorder.stop") && log.contains("live.stop") && log.contains("mic.stop"))
+    }
+
+    private func logged(_ rig: Rig, _ prefix: String) async throws {
+        while await !rig.logRef.entries.contains(where: { $0.hasPrefix(prefix) }) { try await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    @Test("captions still starting already belong to the meeting, and a stop then ends the session")
+    func pendingLiveStartIsOwned() async throws {
+        let rig = Rig()
+        let hold = Latch()
+        rig.live.startHold.withLock { $0 = hold }
+        let starting = Task { await rig.controller.startSession(app: .zoom, transcribe: true, record: true) }
+        try await logged(rig, "live.start")
+        #expect(await rig.controller.ownsLiveSession())
+        let stopping = Task { await rig.controller.stopSession() }
+        try await Task.sleep(for: .milliseconds(60))
+        await hold.open()
+        _ = await stopping.value
+        #expect(await starting.value)
+        #expect(await rig.controller.currentSession == nil)
+        let log = await rig.logRef.entries
+        #expect(log.contains("live.stop") && log.contains("recorder.stop"))
+    }
+
+    @Test("quitting while a meeting starts waits for it and then stops it")
+    func shutdownDuringStart() async throws {
+        let rig = Rig(holdStart: true)
+        let starting = Task { await rig.controller.startSession(app: .zoom, transcribe: false, record: true) }
+        try await logged(rig, "mic.device=")
+        #expect(await rig.controller.hasUnfinishedWork)
+        let quitting = Task { await rig.controller.shutdown() }
+        try await Task.sleep(for: .milliseconds(60))
+        await rig.latch.open()
+        await quitting.value
+        #expect(await rig.logRef.entries.contains("recorder.stop"))
+        #expect(await rig.jobs.enqueued.count == 1)
+        _ = await starting.value
+    }
+
+    @Test("quitting while a meeting stops waits for the recording and its job")
+    func shutdownDuringStop() async throws {
+        let rig = Rig()
+        let hold = Latch()
+        rig.recorder.stopHold.withLock { $0 = hold }
+        await rig.controller.startSession(app: .zoom, transcribe: false, record: true)
+        let stopping = Task { await rig.controller.stopSession() }
+        try await logged(rig, "recorder.stop")
+        #expect(await rig.controller.hasUnfinishedWork)
+        let quitting = Task {
+            await rig.controller.shutdown()
+            return await rig.jobs.enqueued.count
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        await hold.open()
+        #expect(await quitting.value == 1)
+        _ = await stopping.value
+        #expect(await !rig.controller.hasUnfinishedWork)
+    }
+
+    @Test("a stop while the captions are being attached ends them and keeps the ended meeting")
+    func stopDuringAttach() async throws {
+        let rig = Rig()
+        rig.live.setActive(TranscriptID())
+        rig.live.reportedState.withLock { $0 = .running }
+        await rig.controller.startSession(app: .zoom, transcribe: true, record: true)
+        rig.live.reportedState.withLock { $0 = .idle }
+        let hold = Latch()
+        rig.live.idHold.withLock { $0 = hold }
+        let attaching = Task { await rig.controller.attachLiveTranscript() }
+        try await logged(rig, "live.mic=")
+        try await Task.sleep(for: .milliseconds(30))
+        let stopping = Task { await rig.controller.stopSession() }
+        try await Task.sleep(for: .milliseconds(60))
+        await hold.open()
+        _ = await stopping.value
+        #expect(await !attaching.value)
+        #expect(await rig.logRef.entries.contains("live.stop"))
+        let meeting = try #require(try await rig.meetings.meetings().first)
+        #expect(meeting.endedAt != nil && meeting.recording != nil)
     }
 
     // MTG-AC-06
@@ -318,6 +625,23 @@ struct ControllerTests {
         #expect(await rig.controller.currentSession?.recording == true)
         await rig.controller.handle(.ended(.zoom, at: rig.clock.now()))
         #expect(await rig.sessionEvents.settled().contains(.promptDismissed(.zoom)) == false)
+    }
+
+    @Test("computer audio that gives up mid-meeting is reported; the meeting's own stop is not")
+    func remoteDiesMidMeeting() async {
+        let rig = Rig()
+        await rig.setBehavior(.autoTranscribeAndRecord)
+        await rig.zoomStarted()
+        rig.sources.remoteHealth.continuation.yield(.stopped)
+        let events = await rig.sessionEvents.settled()
+        #expect(events.contains { if case .remoteAudioUnavailable = $0 { true } else { false } })
+
+        let clean = Rig()
+        await clean.setBehavior(.autoTranscribeAndRecord)
+        await clean.zoomStarted()
+        _ = await clean.controller.stopSession()
+        let after = await clean.sessionEvents.settled()
+        #expect(!after.contains { if case .remoteAudioUnavailable = $0 { true } else { false } })
     }
 
     // MTG-AC-16

@@ -1,4 +1,5 @@
 import AppCore
+import AudioCapture
 @preconcurrency import CoreML
 import FluidAudio
 import Foundation
@@ -15,25 +16,23 @@ enum FluidStreamRunner {
                 do {
                     let diarizer = try await makeEngine()
                     var pipeline: LiveTurnPipeline?
-                    var offset: TimeInterval = 0
-                    var fedSamples = 0
+                    // The engine counts the audio it was fed; chunk time may jump.
+                    var timeline = ChunkTimeline()
 
                     func emit(_ update: DiarizerTimelineUpdate?) {
                         guard let update, var current = pipeline else { return }
                         let events = current.ingest(
-                            tentative: update.tentativeSegments.map(Self.raw), finalized: update.finalizedSegments.map(Self.raw))
+                            tentative: update.tentativeSegments.flatMap { Self.place(Self.raw($0), on: timeline) },
+                            finalized: update.finalizedSegments.flatMap { Self.place(Self.raw($0), on: timeline) })
                         pipeline = current
                         for event in events { continuation.yield(event) }
                     }
 
                     for await chunk in audio {
                         if Task.isCancelled { break }
-                        if pipeline == nil {
-                            offset = chunk.startSeconds
-                            pipeline = LiveTurnPipeline(configuration: .init(options: options), timeOffset: offset)
-                        }
+                        if pipeline == nil { pipeline = LiveTurnPipeline(configuration: .init(options: options)) }
+                        timeline.feed(chunk)
                         try diarizer.addAudio(chunk.samples, sourceSampleRate: AudioChunk.sampleRate)
-                        fedSamples += chunk.samples.count
                         while let update = try diarizer.process() { emit(update) }
                     }
                     if Task.isCancelled {
@@ -42,7 +41,7 @@ enum FluidStreamRunner {
                     }
                     emit(try diarizer.finalizeSession())
                     if var current = pipeline {
-                        for event in current.finish(totalDuration: offset + Double(fedSamples) / AudioChunk.sampleRate) {
+                        for event in current.finish(totalDuration: timeline.end(timeline.fed)) {
                             continuation.yield(event)
                         }
                     }
@@ -57,6 +56,12 @@ enum FluidStreamRunner {
             }
             continuation.onTermination = { _ in task.cancel() }
         }
+    }
+
+    /// An engine segment on chunk time, split where it runs across a gap.
+    static func place(_ segment: RawLiveSegment, on timeline: ChunkTimeline) -> [RawLiveSegment] {
+        timeline.ranges(from: segment.start, to: segment.end)
+            .map { RawLiveSegment(slot: segment.slot, start: $0.start, end: $0.end) }
     }
 
     static func raw(_ segment: DiarizerSegment) -> RawLiveSegment {

@@ -84,12 +84,32 @@ public protocol MeetingCapturing: Sendable {
     func state() -> AsyncStream<MeetingCaptureState>
     /// Live caption lines with speaker labels (mic is "You", remote speakers are provisional slots).
     func lines() -> AsyncStream<[CaptionLine]>
+    /// What is wrong right now while capture carries on (no computer audio, video failed, disk full), worded for the
+    /// user. Each value is the whole current list, so a problem that clears disappears.
+    func notices() -> AsyncStream<[String]>
+    /// Whether the running live caption session is the meeting's own transcript. Live and the menu bar then stop the
+    /// whole meeting, never just its transcription.
+    func ownsLiveSession() async -> Bool
+    /// The meeting being captured now, so its row is not shown as a finished one.
+    func activeMeetingID() async -> MeetingID?
+    /// Gives a recording that has no live transcript one, stopping the captions that held the live session.
+    func attachLiveTranscript() async -> Bool
 }
 
 extension MeetingCapturing {
+    public func notices() -> AsyncStream<[String]> { AsyncStream { $0.finish() } }
+    public func ownsLiveSession() async -> Bool { false }
+    public func activeMeetingID() async -> MeetingID? { nil }
+    public func attachLiveTranscript() async -> Bool { false }
+
     public func start(app: MeetingApp, mode: MeetingCaptureMode, targetBundleID: String?) async throws {
         try await start(app: app, mode: mode)
     }
+}
+
+/// Notices that report a change rather than a fault, so they are not shown as warnings.
+public enum MeetingNotice {
+    public static let microphoneChanged = "The microphone changed. Capture continues with the current input device."
 }
 
 // MARK: - Detect meetings
@@ -137,6 +157,11 @@ public protocol MeetingScanning: Sendable {
 /// Actions offered on the "meeting detected" notification (MTG-AC-04).
 public enum MeetingPromptAction: String, CaseIterable, Codable, Sendable {
     case record, transcribeOnly, ignoreThisMeeting, alwaysForApp, neverForApp
+    /// Offered when a meeting being captured has ended and the stop countdown is running.
+    case keepRecording
+
+    /// The actions on a "meeting detected" notification.
+    public static let detectionActions: [MeetingPromptAction] = [.record, .transcribeOnly, .ignoreThisMeeting, .alwaysForApp, .neverForApp]
 
     /// UNNotificationAction identifier.
     public var identifier: String { "earmark.meeting.action.\(rawValue)" }
@@ -153,6 +178,7 @@ public enum MeetingPromptAction: String, CaseIterable, Codable, Sendable {
         case .ignoreThisMeeting: "Ignore this meeting"
         case .alwaysForApp: "Always transcribe \(app.badgeTitle)"
         case .neverForApp: "Never ask for \(app.badgeTitle)"
+        case .keepRecording: "Keep recording"
         }
     }
 
@@ -192,7 +218,14 @@ public protocol MeetingPromptPresenting: Sendable {
     func withdraw(app: MeetingApp) async
     /// One-time reminder that the user must tell participants (auto-record path, MTG-AC-05).
     func remindConsent(app: MeetingApp) async
+    /// The captured meeting ended; capture stops in `seconds` unless the user answers ``MeetingPromptAction/keepRecording``.
+    /// Withdrawn with ``withdraw(app:)``.
+    func announceEnding(app: MeetingApp, seconds: Int) async
     func responses() -> AsyncStream<MeetingPromptResponse>
+}
+
+extension MeetingPromptPresenting {
+    public func announceEnding(app: MeetingApp, seconds: Int) async {}
 }
 
 // MARK: - Speaker reconciliation (DIA-AC-06)

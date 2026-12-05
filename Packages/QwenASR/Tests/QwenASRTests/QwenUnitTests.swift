@@ -220,6 +220,24 @@ struct QwenSinhalaEngineTests {
         #expect(rec.calls.first.map { $0.maxTokens > 64 } == true)
     }
 
+    @Test("a jump in chunk time ends the utterance and keeps later speech on its own time")
+    func jump() async throws {
+        let (stream, continuation) = AsyncStream<AudioChunk>.makeStream()
+        // No pause before the gap: the first utterance can only be ended by the jump.
+        continuation.yield(AudioChunk(samples: tone(1.5), startSeconds: 0, source: .mic(deviceUID: nil)))
+        continuation.yield(AudioChunk(samples: tone(1.5) + silence(1), startSeconds: 60, source: .mic(deviceUID: nil)))
+        continuation.finish()
+        var finals: [Segment] = []
+        for try await event in engine(ScriptedRecognizer([], byDuration: { _ in "ok" }))
+            .stream(audio: stream, options: TranscriptionOptions(languageMode: .single("si"), useCase: .live))
+        {
+            if case .final(let segment) = event { finals.append(segment) }
+        }
+        #expect(finals.count == 2)
+        #expect((finals.first?.end ?? 99) <= 1.6)
+        #expect(abs((finals.last?.start ?? 0) - 60) < 0.2)
+    }
+
     @Test("other single languages are rejected, multilingual and autoDetect are accepted")
     func languageModes() async throws {
         let rec = ScriptedRecognizer(["ok"])

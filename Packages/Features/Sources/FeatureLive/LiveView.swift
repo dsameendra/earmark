@@ -57,6 +57,7 @@ public struct LiveView: View {
         .task { await model.watchNotices() }
         .task { await model.watchDevices() }
         .task { await model.watchLanguageChoices() }
+        .task { await model.watchMeeting() }
         .task { await model.permissionGate.load() }
     }
 
@@ -110,11 +111,13 @@ public struct LiveView: View {
                 }
             }
             ToolbarItem(placement: .primaryAction) {
-                Button { Task { await model.stop() } } label: { DSToolbarLabel("Stop", systemImage: LiveSymbol.stop) }
+                Button { Task { await model.stop() } } label: {
+                    DSToolbarLabel(model.meetingOwnsSession ? "Stop meeting" : "Stop", systemImage: LiveSymbol.stop)
+                }
                     .labelStyle(.titleAndIcon)
                     .dsToolbarControl()
                     .keyboardShortcut(.return, modifiers: [.command])
-                    .help("Stop live captions")
+                    .help(model.meetingOwnsSession ? "Stop the meeting's recording and transcript" : "Stop live captions")
                     .accessibilityIdentifier("live.stop")
             }
         } else {

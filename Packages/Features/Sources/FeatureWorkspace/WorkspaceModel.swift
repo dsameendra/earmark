@@ -97,6 +97,7 @@ public final class WorkspaceModel {
         }
         tasks = [liveWatcher, eventWatcher, jobWatcher]
         await refreshLive()
+        await redirectIfSuperseded()
     }
 
     public func stop() async {
@@ -128,12 +129,42 @@ public final class WorkspaceModel {
             if job.state == .completed, let final = job.transcriptID, final != transcriptID {
                 isFinalizing = false
                 trackedJobs.remove(job.id)
-                onSuperseded(final)
+                Task { await supersede(by: final) }
             } else if !ongoing {
                 isFinalizing = false
                 trackedJobs.remove(job.id)
             }
         }
+    }
+
+    /// A draft opened after its meeting was finished ("Open last transcript", a search result) hands over at once.
+    private func redirectIfSuperseded() async {
+        guard !isLive, let draft = try? await services.transcripts.transcript(transcriptID), let meetingID = draft.meetingID,
+            let meeting = try? await services.meetings.meetings().first(where: { $0.id == meetingID }),
+            let final = meeting.transcriptID, final != transcriptID,
+            let replacement = try? await services.transcripts.transcript(final), replacement.revisionOf == transcriptID
+        else { return }
+        await supersede(by: final)
+    }
+
+    /// Whatever was typed on the draft after its page was moved goes to the final transcript before opening it.
+    private func supersede(by final: TranscriptID) async {
+        await notes.flush()
+        let repository = services.workspace.notes
+        if let late = try? await repository.notes(for: transcriptID) {
+            let current = try? await repository.notes(for: final)
+            let isNewer = late.updatedAt >= (current?.updatedAt ?? .distantPast)
+            if isNewer, late.markdown != current?.markdown {
+                if let current, !current.markdown.isEmpty {
+                    try? await repository.save(NotesVersion(transcriptID: final, markdown: current.markdown, reason: .checkpoint))
+                }
+                var moved = late
+                moved.transcriptID = final
+                try? await repository.save(moved)
+            }
+        }
+        try? await repository.moveWorkspace(from: transcriptID, to: final)
+        onSuperseded(final)
     }
 
     private func refreshLive() async {

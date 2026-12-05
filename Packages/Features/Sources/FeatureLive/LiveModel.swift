@@ -107,6 +107,9 @@ public final class LiveModel {
     /// Microphone and System Audio Recording; the banner shows only what the chosen source needs.
     @ObservationIgnored public let permissionGate: PermissionGateModel
     @ObservationIgnored private let live: any LiveSessionControlling
+    @ObservationIgnored private let meetingCapture: (any MeetingCapturing)?
+    /// The captions on screen belong to a running meeting: Stop here stops that meeting.
+    public private(set) var meetingOwnsSession = false
     @ObservationIgnored private let extras: (any LiveSessionExtras)?
     @ObservationIgnored private let models: any ModelManaging
     @ObservationIgnored private let settings: any SettingsStore
@@ -117,6 +120,7 @@ public final class LiveModel {
     public init(services: AppServices) {
         translation = services.translation
         live = services.live
+        meetingCapture = services.meetingCapture
         extras = services.liveExtras
         settings = services.settings
         models = services.models
@@ -143,7 +147,9 @@ public final class LiveModel {
     /// Follows session state until cancelled.
     public func watchState() async {
         for await next in live.state() {
-            state = next
+            // A later session (also one started from the menu bar) reports its own failures.
+            if next == .starting || next == .running { startFailure = nil }
+            if case .failed = next, let startFailure { state = .failed(startFailure) } else { state = next }
             if !isRunning {
                 level = 0
                 isPaused = false
@@ -283,6 +289,7 @@ public final class LiveModel {
     // MARK: Actions
 
     public func start() async {
+        startFailure = nil
         notice = nil
         savedTranscriptID = nil
         await translationSaveTask?.value
@@ -300,9 +307,20 @@ public final class LiveModel {
         do {
             try await live.start(config)
         } catch {
-            state = .failed(Self.describe(error))
+            let usesComputer = source != .mic
+            let message = CaptureErrorText.message(for: error, microphone: source.usesMicrophone, computerAudio: usesComputer)
+            guard let message else { return }
+            startFailure = message
+            state = .failed(message)
+            return
+        }
+        if source == .micAndSystem, let hint = await HeadphoneHint.take(devices: audioDevices, settings: settings) {
+            notice = LiveNotice(kind: .info, message: hint)
         }
     }
+
+    /// The worded reason a start failed; the session's own state stream only has the technical one.
+    @ObservationIgnored private var startFailure: String?
 
     /// Installs only the explicitly requested Apple translation pair through the system sheet.
     public func prepareTranslation() async {
@@ -328,7 +346,19 @@ public final class LiveModel {
         }
     }
 
+    /// Follows meeting capture while Live is open.
+    public func watchMeeting() async {
+        guard let meetingCapture else { return }
+        for await _ in meetingCapture.state() { meetingOwnsSession = await meetingCapture.ownsLiveSession() }
+    }
+
     public func stop() async {
+        if let meetingCapture, await meetingCapture.ownsLiveSession() {
+            let finished = await meetingCapture.stop()
+            meetingOwnsSession = false
+            savedTranscriptID = finished
+            return
+        }
         let id = await live.stop()
         if saveAsTranscript { savedTranscriptID = id }
     }
@@ -368,9 +398,4 @@ public final class LiveModel {
     }
 
     @ObservationIgnored private var pendingCommit: Task<Void, Never>?
-
-    static func describe(_ error: any Error) -> String {
-        if let app = error as? AppError { return String(describing: app) }
-        return String(describing: error)
-    }
 }

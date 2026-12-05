@@ -376,6 +376,22 @@ Dictation changes; a lane or track per app; per-app volume or mute; single brows
 18. **Transcript view while the meeting runs:** no Speakers, Translate, Export or Summarise until it ends (proposed).
 19. **Tab name:** "Slides" in the meeting screen; the transcript view keeps "Files" (proposed).
 
+## Progress
+
+Status on `feature/1.2.4`, 2026-12-05. "Done" means code and unit tests; nothing here has been checked on a real meeting or on screen yet.
+
+| Done | Register items |
+|---|---|
+| Auto-stop with countdown; stop only what the meeting started | B-29, B-30 |
+| Detection menu uses a native selection | B-43 (screenshot check pending) |
+| Transcript linked at start; titles kept; language and translation settings used | B-33, B-34, B-60, B-62, B-63 |
+| Video joined to audio and attached; Retina size | B-44, B-46, B-51, B-52 |
+| Capture problems shown on the meeting card | B-35, B-36, B-45 |
+| Live and menu bar stop the whole meeting | B-31, B-38 |
+| Live transcript follows, with a listening state | B-71, B-72, B-73 |
+
+Waiting for the owner at the Mac: the UI test run (UI automation prompt), real-meeting checks, and the spikes that record audio or prompt for permission.
+
 ## Appendix: bug register
 
 Status: **code** from the audits; **code\*** also re-read while planning; **reported** or **inferred** need the named spike; **owner** reported by the owner. Paths are shortened; full lines are in the audits. "Ref" points to audit capture bug (A), meetings audit section (M), research finding (N, V) or planning (P).

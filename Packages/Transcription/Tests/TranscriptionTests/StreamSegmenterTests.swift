@@ -22,6 +22,31 @@ struct StreamSegmenterTests {
         }
     }
 
+    @Test("a jump ends the pending utterance before the new audio is taken up")
+    func jumpFinalisesFirst() throws {
+        var segmenter = StreamSegmenter()
+        feed(&segmenter, tone(1), from: 0)
+        #expect(segmenter.finalizationPoint() == nil)
+        segmenter.append(AudioChunk(samples: tone(0.1), startSeconds: 30, source: .mic(deviceUID: nil)))
+        let end = try #require(segmenter.finalizationPoint())
+        #expect(segmenter.time(at: segmenter.utteranceStart) == 0)
+        #expect(segmenter.samples(upTo: end).count == 16_000)
+        segmenter.consume(upTo: end)
+        #expect(segmenter.hasSpeech)
+        #expect(segmenter.bufferStart == 30)
+        #expect(segmenter.finalizationPoint() == nil)
+    }
+
+    @Test("a jump during silence moves the clock without keeping the audio before it")
+    func jumpInSilence() {
+        var segmenter = StreamSegmenter()
+        feed(&segmenter, silence(1), from: 0)
+        feed(&segmenter, tone(0.5), from: 30)
+        #expect(segmenter.finalizationPoint() == nil)
+        #expect(segmenter.time(at: segmenter.utteranceStart) == 30)
+        #expect(abs(segmenter.endTime - 30.5) < 0.001)
+    }
+
     @Test("long silence keeps memory bounded and does not look like speech")
     func silenceBounded() {
         var segmenter = StreamSegmenter()

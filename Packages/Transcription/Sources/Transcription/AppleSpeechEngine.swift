@@ -1,7 +1,9 @@
 @preconcurrency import AVFoundation
 import AppCore
+import AudioCapture
 import Foundation
 import Speech
+import Synchronization
 
 /// Install state of the on-device speech assets for one language.
 public enum AppleSpeechAssetStatus: Sendable, Equatable {
@@ -142,12 +144,12 @@ public actor AppleSpeechEngine: TranscriptionEngine {
         if let context = Self.contextualContext(options.vocabulary) { try await analyzer.setContext(context) }
         let (inputs, inputContinuation) = AsyncStream<AnalyzerInput>.makeStream()
         let wantWords = options.wordTimestamps
-        let baseBox = BaseTime()
+        let timeline = SharedTimeline()
         let results = Task {
-            // Result times are relative to the first sample fed; the first chunk's start shifts them onto the media timeline.
+            // Result times count the audio fed; the timeline puts them back on chunk time, gaps included.
             for try await result in transcriber.results {
                 Self.emit(
-                    result, offset: baseBox.current ?? 0, language: language, words: wantWords, continuation: continuation)
+                    result, timeline: timeline.current, language: language, words: wantWords, continuation: continuation)
             }
         }
 
@@ -157,7 +159,7 @@ public actor AppleSpeechEngine: TranscriptionEngine {
                 var fed = false
                 for await chunk in audio {
                     try Task.checkCancellation()
-                    baseBox.setIfNeeded(chunk.startSeconds)
+                    timeline.feed(chunk)
                     if let buffer = try converter.convert(chunk.samples) {
                         fed = true
                         inputContinuation.yield(AnalyzerInput(buffer: buffer))
@@ -195,18 +197,18 @@ public actor AppleSpeechEngine: TranscriptionEngine {
     }
 
     private static func emit(
-        _ result: SpeechTranscriber.Result, offset: TimeInterval, language: LanguageCode, words: Bool,
+        _ result: SpeechTranscriber.Result, timeline: ChunkTimeline, language: LanguageCode, words: Bool,
         continuation: AsyncThrowingStream<TranscriptionEvent, any Error>.Continuation
     ) {
         if result.isFinal {
-            if let segment = segment(from: result, offset: offset, language: language, words: words) {
+            if let segment = segment(from: result, timeline: timeline, language: language, words: words) {
                 continuation.yield(.final(segment))
             }
             return
         }
         let text = String(result.text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
         if !text.isEmpty {
-            continuation.yield(.partial(PartialSegment(text: text, start: offset + result.range.start.seconds, languageCode: language)))
+            continuation.yield(.partial(PartialSegment(text: text, start: timeline.start(result.range.start.seconds), languageCode: language)))
         }
     }
 
@@ -224,7 +226,7 @@ public actor AppleSpeechEngine: TranscriptionEngine {
 
     /// Builds a final `Segment` with per-word timings from an attributed transcriber result.
     private static func segment(
-        from result: SpeechTranscriber.Result, offset: TimeInterval, language: LanguageCode, words includeWords: Bool
+        from result: SpeechTranscriber.Result, timeline: ChunkTimeline, language: LanguageCode, words includeWords: Bool
     ) -> Segment? {
         let text = String(result.text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
@@ -234,12 +236,12 @@ public actor AppleSpeechEngine: TranscriptionEngine {
                 guard let range = run.audioTimeRange else { continue }
                 let word = String(result.text[run.range].characters).trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !word.isEmpty else { continue }
-                words.append(Word(text: word, start: offset + range.start.seconds, end: offset + range.end.seconds))
+                words.append(Word(text: word, start: timeline.start(range.start.seconds), end: timeline.end(range.end.seconds)))
             }
         }
         return Segment(
-            start: offset + result.range.start.seconds, end: offset + result.range.end.seconds, text: text, languageCode: language,
-            words: words)
+            start: timeline.start(result.range.start.seconds), end: timeline.end(result.range.end.seconds), text: text,
+            languageCode: language, words: words)
     }
 }
 
@@ -296,18 +298,9 @@ private final class ChunkConverter {
     }
 }
 
-/// Records the media time of the first chunk so result times can be shifted onto the media timeline.
-private final class BaseTime: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value: TimeInterval?
-    func setIfNeeded(_ time: TimeInterval) {
-        lock.lock()
-        defer { lock.unlock() }
-        if value == nil { value = time }
-    }
-    var current: TimeInterval? {
-        lock.lock()
-        defer { lock.unlock() }
-        return value
-    }
+/// The ``ChunkTimeline`` of the audio fed to the analyzer, shared by the feeding loop and the results task.
+private final class SharedTimeline: Sendable {
+    private let value = Mutex(ChunkTimeline())
+    func feed(_ chunk: AppCore.AudioChunk) { _ = value.withLock { $0.feed(chunk) } }
+    var current: ChunkTimeline { value.withLock { $0 } }
 }

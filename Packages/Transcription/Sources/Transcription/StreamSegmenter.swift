@@ -1,4 +1,5 @@
 import AppCore
+import AudioCapture
 import Foundation
 
 /// Energy-VAD segmentation of a live 16 kHz mono stream into utterances (used by ``WhisperKitEngine/stream``).
@@ -11,6 +12,9 @@ import Foundation
 /// - when the utterance reaches `maxUtterance`, in which case it is cut at the quietest frame so no word is split mid-way.
 ///
 /// Buffered audio is therefore bounded by `maxUtterance` plus the endpoint silence, and leading silence is discarded.
+///
+/// A chunk that jumps forward in time never joins the audio before it: a pending utterance becomes due at once, and the
+/// new audio is taken up when that utterance is consumed. Callers drain `finalizationPoint()` after every `append`.
 struct StreamSegmenter: Sendable {
     struct Config: Sendable {
         var frameSeconds: TimeInterval = 0.05
@@ -37,6 +41,8 @@ struct StreamSegmenter: Sendable {
     private var rms: [Float] = []
     private var speech: [Bool] = []
     private var noiseFloor: Float = 0.003
+    /// The first chunk after a jump, waiting for the utterance before it to be consumed.
+    private var held: AppCore.AudioChunk?
 
     init(config: Config = Config()) {
         self.config = config
@@ -53,8 +59,25 @@ struct StreamSegmenter: Sendable {
         if !started {
             started = true
             bufferStart = chunk.startSeconds
+        } else if held == nil, chunk.startSeconds - endTime > ChunkTimeline.tolerance {
+            guard !hasSpeech else {
+                held = chunk
+                return
+            }
+            restart(at: chunk.startSeconds)
         }
-        buffer.append(contentsOf: chunk.samples)
+        take(chunk.samples)
+    }
+
+    private mutating func restart(at time: TimeInterval) {
+        buffer.removeAll()
+        rms.removeAll()
+        speech.removeAll()
+        bufferStart = time
+    }
+
+    private mutating func take(_ samples: [Float]) {
+        buffer.append(contentsOf: samples)
         while (rms.count + 1) * frameLength <= buffer.count {
             let start = rms.count * frameLength
             var sum: Float = 0
@@ -106,6 +129,7 @@ struct StreamSegmenter: Sendable {
     /// End index to finalise through, or `nil` while the utterance is still open.
     func finalizationPoint() -> Int? {
         guard let first = firstSpeechFrame, let last = lastSpeechFrame else { return nil }
+        if held != nil { return buffer.count }
         let lastEnd = (last + 1) * frameLength
         let trailing = Double(buffer.count - lastEnd) / sampleRate
         let length = Double(lastEnd - first * frameLength) / sampleRate
@@ -125,6 +149,12 @@ struct StreamSegmenter: Sendable {
 
     /// Drops everything before `index` (frame aligned) and re-evaluates the remaining frames.
     mutating func consume(upTo index: Int) {
+        if let next = held, index >= buffer.count {
+            held = nil
+            restart(at: next.startSeconds)
+            take(next.samples)
+            return
+        }
         let drop = min(buffer.count, (index / frameLength) * frameLength)
         guard drop > 0 else { return }
         buffer.removeFirst(drop)

@@ -1,4 +1,5 @@
 import AppCore
+import AudioCapture
 import Foundation
 
 /// One run of speech cut out of a longer stream, with its position on the media timeline.
@@ -34,6 +35,14 @@ struct UtteranceSegmenter: Sendable {
 
     var bufferedSeconds: TimeInterval { Double(buffer.count) / AudioChunk.sampleRate }
     var bufferEnd: TimeInterval { bufferStart + bufferedSeconds }
+
+    /// Whether `chunk` jumps forward from the buffered audio. Drain with `final: true` and `reset()` before appending it.
+    func jumps(_ chunk: AudioChunk) -> Bool {
+        !buffer.isEmpty && chunk.startSeconds - bufferEnd > ChunkTimeline.tolerance
+    }
+
+    /// Drops the buffered audio; the next chunk sets the time.
+    mutating func reset() { buffer.removeAll() }
 
     mutating func append(_ chunk: AudioChunk) {
         if !started {

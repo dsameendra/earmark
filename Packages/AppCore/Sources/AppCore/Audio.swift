@@ -12,6 +12,9 @@ public enum AudioSourceTag: Hashable, Codable, Sendable {
 }
 
 /// A block of 16 kHz mono Float32 audio. This is the single audio currency between modules.
+///
+/// SCR-022: `startSeconds` is monotonic but **may jump forward** (the source was waiting, restarting or paused). A
+/// consumer that derives time must rebase on a jump rather than count samples from the first chunk.
 public struct AudioChunk: Sendable {
     public static let sampleRate: Double = 16_000
     public var samples: [Float]

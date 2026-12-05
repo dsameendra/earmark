@@ -1,5 +1,6 @@
 @preconcurrency import AVFoundation
 import AppCore
+import AudioCapture
 import FluidAudio
 import Foundation
 import Synchronization
@@ -81,6 +82,47 @@ public actor ParakeetEOUEngine: TranscriptionEngine {
         return (words.dropFirst(consumedWords).joined(separator: " "), words.count)
     }
 
+    /// Cuts the model's cumulative transcript into segments on chunk time. The model only counts the audio it was fed, so
+    /// a jump in chunk time ends the utterance heard so far and starts the next one after the gap.
+    struct Cutter {
+        static let language: LanguageCode = "en"
+        private(set) var timeline = ChunkTimeline()
+        private var consumedWords = 0
+        /// In fed seconds.
+        private var lastEnd = 0.0
+        private var latest = ""
+
+        /// Call before the model gets the chunk. Returns the utterance a gap ended.
+        mutating func feed(_ chunk: AppCore.AudioChunk) -> Segment? {
+            let before = timeline.fed
+            guard timeline.feed(chunk) else { return nil }
+            let segment = finalize(latest, end: before)
+            lastEnd = before
+            return segment
+        }
+
+        mutating func partial(_ full: String) -> PartialSegment? {
+            latest = full
+            let result = ParakeetEOUEngine.pending(full, consumedWords: consumedWords)
+            guard !result.text.isEmpty else { return nil }
+            return PartialSegment(text: result.text, start: timeline.start(lastEnd), languageCode: Self.language)
+        }
+
+        /// `end` is in fed seconds.
+        mutating func finalize(_ full: String, end: TimeInterval) -> Segment? {
+            latest = full
+            let result = ParakeetEOUEngine.pending(full, consumedWords: consumedWords)
+            consumedWords = result.wordCount
+            guard !result.text.isEmpty else { return nil }
+            let until = max(lastEnd, end)
+            let start = timeline.start(lastEnd)
+            let segment = Segment(
+                start: start, end: max(start, timeline.end(until)), text: result.text, languageCode: Self.language, words: [])
+            lastEnd = until
+            return segment
+        }
+    }
+
     private func run(
         audio: AsyncStream<AppCore.AudioChunk>, options: TranscriptionOptions,
         output: AsyncThrowingStream<TranscriptionEvent, any Error>.Continuation
@@ -101,40 +143,29 @@ public actor ParakeetEOUEngine: TranscriptionEngine {
             let notes = Notes()
             await active.setPartialCallback { notes.add(.partial($0)) }
             await active.setEouCallback { notes.add(.utterance($0)) }
-            var consumedWords = 0
-            var lastEnd = 0.0
-            var fed = 0.0
-            let language: LanguageCode = "en"
-
-            func finalize(_ full: String, end: Double) -> Segment? {
-                let result = Self.pending(full, consumedWords: consumedWords)
-                consumedWords = result.wordCount
-                guard !result.text.isEmpty else { return nil }
-                let segment = Segment(start: lastEnd, end: max(lastEnd, end), text: result.text, languageCode: language, words: [])
-                lastEnd = segment.end
-                return segment
-            }
+            var cutter = Cutter()
 
             for await chunk in audio {
                 try Task.checkCancellation()
                 guard let buffer = Self.buffer(chunk.samples) else { continue }
-                fed += Double(chunk.samples.count) / AppCore.AudioChunk.sampleRate
+                if let segment = cutter.feed(chunk) { output.yield(.final(segment)) }
                 _ = try await active.process(audioBuffer: buffer)
                 var rearm = false
                 for note in notes.take() {
                     switch note {
                     case .partial(let full):
-                        let result = Self.pending(full, consumedWords: consumedWords)
-                        if !result.text.isEmpty { output.yield(.partial(PartialSegment(text: result.text, start: lastEnd, languageCode: language))) }
+                        if let partial = cutter.partial(full) { output.yield(.partial(partial)) }
                     case .utterance(let full):
-                        if let segment = finalize(full, end: max(lastEnd, fed - Self.debounceSeconds)) { output.yield(.final(segment)) }
+                        if let segment = cutter.finalize(full, end: cutter.timeline.fed - Self.debounceSeconds) {
+                            output.yield(.final(segment))
+                        }
                         rearm = true
                     }
                 }
                 if rearm { try await active.rearm(keepTranscript: true) }
             }
             let full = try await active.finish()
-            if let segment = finalize(full, end: fed) { output.yield(.final(segment)) }
+            if let segment = cutter.finalize(full, end: cutter.timeline.fed) { output.yield(.final(segment)) }
             await active.reset()
             await gate.release()
         } catch {

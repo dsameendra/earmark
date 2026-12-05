@@ -1,4 +1,5 @@
 import AppCore
+import AudioCapture
 import Foundation
 import SpeechNative
 
@@ -200,6 +201,7 @@ public actor NativeSpeechEngine: TranscriptionEngine {
 
             for await chunk in audio {
                 try Task.checkCancellation()
+                emitter.feed(chunk).forEach { output.yield($0) }
                 pending.append(contentsOf: Self.clamp(chunk.samples))
                 while pending.count >= SpeechWire.maximumFrameSamples {
                     let frame = Array(pending.prefix(SpeechWire.maximumFrameSamples))
@@ -240,8 +242,33 @@ public actor NativeSpeechEngine: TranscriptionEngine {
         let language: LanguageCode
         private var consumed = 0
         private var lastEnd = 0.0
+        private var committed = ""
+        /// The worker counts the audio it was sent; this puts that back on chunk time.
+        private var timeline = ChunkTimeline()
 
         init(language: LanguageCode) { self.language = language }
+
+        /// Call for each chunk before it is sent. A jump ends the committed text heard so far.
+        mutating func feed(_ chunk: AppCore.AudioChunk) -> [TranscriptionEvent] {
+            let before = timeline.fed
+            guard timeline.feed(chunk) else { return [] }
+            var events: [TranscriptionEvent] = []
+            let pending = String(committed.dropFirst(consumed)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !pending.isEmpty {
+                consumed = committed.count
+                events.append(finalEvent(pending, end: before))
+            }
+            lastEnd = max(lastEnd, before)
+            return events
+        }
+
+        /// `end` and `lastEnd` are in fed seconds; the segment is on chunk time.
+        private mutating func finalEvent(_ text: String, end: TimeInterval) -> TranscriptionEvent {
+            let until = max(lastEnd, end)
+            let start = timeline.start(lastEnd)
+            lastEnd = until
+            return .final(Segment(start: start, end: max(start, timeline.end(until)), text: text, languageCode: language, words: []))
+        }
 
         private static func endsSentence(_ text: String) -> Bool {
             guard let last = text.last else { return false }
@@ -250,7 +277,7 @@ public actor NativeSpeechEngine: TranscriptionEngine {
 
         mutating func events(_ snapshot: SpeechNativeSnapshot, final: Bool) -> [TranscriptionEvent] {
             var events: [TranscriptionEvent] = []
-            let committed = snapshot.committedText
+            committed = snapshot.committedText
             if committed.count < consumed { consumed = 0 }
             let now = max(lastEnd, Double(max(snapshot.audioCommittedMS, 0)) / 1000)
             let pending = String(committed.dropFirst(consumed)).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -262,13 +289,12 @@ public actor NativeSpeechEngine: TranscriptionEngine {
                 consumed = committed.count
                 if !text.isEmpty {
                     let end = final ? max(now, Double(snapshot.inputReceivedMS) / 1000) : now
-                    events.append(.final(Segment(start: lastEnd, end: max(lastEnd, end), text: text, languageCode: language, words: [])))
-                    lastEnd = max(lastEnd, end)
+                    events.append(finalEvent(text, end: end))
                 }
                 return events
             }
             let shown = [pending, snapshot.tentativeText.trimmingCharacters(in: .whitespacesAndNewlines)].filter { !$0.isEmpty }.joined(separator: " ")
-            if !shown.isEmpty { events.append(.partial(PartialSegment(text: shown, start: lastEnd, languageCode: language))) }
+            if !shown.isEmpty { events.append(.partial(PartialSegment(text: shown, start: timeline.start(lastEnd), languageCode: language))) }
             return events
         }
     }

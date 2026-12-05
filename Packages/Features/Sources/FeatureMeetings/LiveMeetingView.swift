@@ -50,6 +50,7 @@ struct MeetingWarnings: View {
                 .accessibilityIdentifier("meetings.current.headphoneHint")
         }
         ForEach(model.captureNotices, id: \.self) { CaptureNoticeRow(notice: $0) }
+        if model.videoState.problem != nil { VideoProblemRow(model: model) }
         if model.captionsRunning && !model.showsLiveTranscript { CaptionTakeoverButton(model: model) }
     }
 
@@ -67,6 +68,62 @@ struct MeetingWarnings: View {
         .background(DSColor.accentTint, in: RoundedRectangle(cornerRadius: DSRadius.medium))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("meetings.current.ending")
+    }
+}
+
+/// What happened to the video, with the ways out. Never colour alone: a glyph and words.
+struct VideoProblemRow: View {
+    let model: MeetingsModel
+
+    var body: some View {
+        let state = model.videoState
+        VStack(alignment: .leading, spacing: DSSpacing.xs) {
+            Label(state.title, systemImage: state == .paused ? "pause.circle" : "exclamationmark.triangle")  // stock-chrome: video state glyph
+                .font(DSTypography.body.weight(.medium))
+            Text(state.problem ?? "").font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            if state.canRetry {
+                HStack(spacing: DSSpacing.sm) {
+                    Button("Try the meeting window again") { Task { await model.setVideo(true) } }
+                        .accessibilityIdentifier("meetings.video.retry")
+                    Button("Turn video off") { Task { await model.setVideo(false) } }
+                        .accessibilityIdentifier("meetings.video.turnOff")
+                }
+            }
+        }
+        .padding(DSSpacing.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(DSColor.accentTint, in: RoundedRectangle(cornerRadius: DSRadius.medium))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("meetings.video.problem")
+    }
+}
+
+/// Off or the meeting window, changeable while the meeting records.
+struct LiveVideoControl: View {
+    let model: MeetingsModel
+
+    var body: some View {
+        let state = model.videoState
+        VStack(alignment: .leading, spacing: DSSpacing.xxs) {
+            Text("Video").font(DSTypography.caption).foregroundStyle(DSColor.secondaryText).accessibilityHidden(true)
+            DSMenuField(value: state.isOn ? "Meeting window" : "Off") {
+                Picker("Video", selection: Binding(get: { model.videoState.isOn }, set: { on in Task { await model.setVideo(on) } })) {
+                    Text("Off").tag(false).accessibilityIdentifier("meetings.current.video.off")
+                    Text("Meeting window").tag(true).accessibilityIdentifier("meetings.current.video.meetingWindow")
+                }
+                .pickerStyle(.inline).labelsHidden()
+            }
+            .disabled(state == .unavailable || !model.isRecording)
+            .accessibilityLabel("Video")
+            .accessibilityValue(state.isOn ? "Meeting window" : "Off")
+            .accessibilityIdentifier("meetings.current.video")
+            if state != .off && state != .unavailable {
+                Text(state.title).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                    .accessibilityIdentifier("meetings.current.video.state")
+            }
+        }
+        .fixedSize()
     }
 }
 
@@ -290,7 +347,7 @@ struct LiveMeetingSources: View {
         HStack(alignment: .top, spacing: DSSpacing.xl) {
             fact("Microphone", model.microphoneName, id: "microphone")
             fact("Computer audio", computerAudio, id: "computer")
-            fact("Video", model.isRecordingVideo ? "Meeting window" : "Off", id: "video")
+            LiveVideoControl(model: model)
         }
     }
 
@@ -305,7 +362,9 @@ struct LiveMeetingSources: View {
             records
             ? MeetingSourceText.computerAudioNote(audio, app: current.app, targetBundleID: model.captureTargetBundleID)
             : "Everything the Mac plays is transcribed. Nothing is recorded."
-        return heard + " Sources are chosen before the meeting starts."
+        guard records else { return heard }
+        return heard + " Audio sources are chosen before the meeting starts; video can change at any time. "
+            + MeetingSourceText.videoConsentNote
     }
 
     private var captions: some View {

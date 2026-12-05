@@ -250,6 +250,7 @@ public final class MeetingsSettingsModel {
     public private(set) var policies: [MeetingApp: MeetingPolicy] = [:]
     public let consentNotice: Pref<Bool>
     public let storageLocation: Pref<String>
+    public let videoQuality: Pref<MeetingVideoQuality>
 
     @ObservationIgnored private let store: any SettingsStore
     @ObservationIgnored private var lastSave: Task<Void, Never>?
@@ -258,6 +259,7 @@ public final class MeetingsSettingsModel {
         self.store = store
         consentNotice = Pref(SettingsKey.meetingConsentNotice, default: true, store: store)
         storageLocation = Pref(SettingsKey.meetingStorageLocation, default: "", store: store)
+        videoQuality = Pref(SettingsKey.meetingVideoQuality, default: .suggested(), store: store)
         for app in MeetingApp.allCases { policies[app] = MeetingPolicy(app: app) }
     }
 
@@ -268,6 +270,7 @@ public final class MeetingsSettingsModel {
         }
         await consentNotice.load()
         await storageLocation.load()
+        await videoQuality.load()
     }
 
     public func policy(for app: MeetingApp) -> MeetingPolicy { policies[app] ?? MeetingPolicy(app: app) }

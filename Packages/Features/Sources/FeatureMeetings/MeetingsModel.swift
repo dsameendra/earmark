@@ -142,7 +142,9 @@ public final class MeetingsModel {
     public private(set) var meetingTitle = ""
     /// The transcript the running meeting is writing, if it has one.
     public private(set) var liveDraftID: TranscriptID?
-    public private(set) var isRecordingVideo = false
+    public private(set) var videoState = MeetingVideoState.off
+    public var isRecordingVideo: Bool { videoState == .recording }
+    public private(set) var videoQuality = MeetingVideoQuality.suggested()
     /// Notes, chat and slides of the running meeting's transcript. Held here, not by the page, so they carry on when the
     /// page is left.
     public private(set) var workspace: WorkspaceModel?
@@ -324,6 +326,7 @@ public final class MeetingsModel {
             group.addTask { await self.watchTranscriptPanel() }
             group.addTask { await self.watchOverlay() }
             group.addTask { await self.watchChoices() }
+            group.addTask { await self.watchVideo() }
         }
     }
 
@@ -372,6 +375,8 @@ public final class MeetingsModel {
         microphoneUID = await settings.value(for: SettingsKey.meetingsInputDeviceUID, as: String.self) ?? ""
         globalMicrophoneUID = await settings.value(for: SettingsKey.inputDeviceUID, as: String.self) ?? ""
         showsTranscriptPanel = await settings.value(for: SettingsKey.meetingShowsTranscript, as: Bool.self) ?? true
+        videoQuality =
+            await settings.value(for: SettingsKey.meetingVideoQuality, as: MeetingVideoQuality.self) ?? .suggested()
         if let extras { overlayEnabled = await extras.isOverlayEnabled() }
     }
 
@@ -392,7 +397,7 @@ public final class MeetingsModel {
 
     /// Settings, the menu bar and a plugged-in device change the same values this screen shows.
     private func watchChoices() async {
-        var keys = [SettingsKey.meetingsInputDeviceUID, SettingsKey.inputDeviceUID]
+        var keys = [SettingsKey.meetingsInputDeviceUID, SettingsKey.inputDeviceUID, SettingsKey.meetingVideoQuality]
         for app in MeetingApp.allCases + [.browser] {
             keys.append(SettingsKey.meetingPolicy(app.rawValue))
             keys.append(SettingsKey.meetingSources(app.rawValue))
@@ -501,10 +506,9 @@ public final class MeetingsModel {
     }
 
     private func refreshRunningMeeting() async {
-        guard let capture else { return }
+        guard capture != nil else { return }
         liveDraftID = await liveTranscriptID()
         await openWorkspace(for: liveDraftID)
-        isRecordingVideo = await capture.recordsVideo()
         if let extras { overlayEnabled = await extras.isOverlayEnabled() }
     }
 
@@ -655,11 +659,28 @@ public final class MeetingsModel {
         }
     }
 
+    private func watchVideo() async {
+        guard let capture else { return }
+        for await state in capture.videoStates() { videoState = state }
+    }
+
+    /// Video of the running meeting only: the app's own setting is not changed.
+    public func setVideo(_ on: Bool) async {
+        guard isRecording else { return }
+        await capture?.setVideo(on)
+    }
+
+    public func chooseVideoQuality(_ quality: MeetingVideoQuality) {
+        videoQuality = quality
+        save { settings in await settings.set(quality, for: SettingsKey.meetingVideoQuality) }
+    }
+
+    public func levels() async -> MeetingLevels? { await capture?.levels() }
+
     private func watchNotices() async {
         guard let capture else { return }
         for await current in capture.notices() {
             captureNotices = current
-            if isCapturing { isRecordingVideo = await capture.recordsVideo() }
         }
     }
 
@@ -703,7 +724,7 @@ public final class MeetingsModel {
             meetingTitle = ""
             captureTargetBundleID = nil
             liveDraftID = nil
-            isRecordingVideo = false
+            videoState = .off
             closeWorkspace()
         }
         switch next {

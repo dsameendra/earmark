@@ -39,7 +39,9 @@ public enum MeetingSourceText {
         }
     }
 
-    public static let videoOnNote = "Video of the meeting window is recorded with Transcribe and record, about 700 MB an hour."
+    public static func videoOnNote(_ quality: MeetingVideoQuality) -> String {
+        "Video of the meeting window is recorded with Transcribe and record. " + quality.estimate + "."
+    }
     public static let videoConsentNote = "Video of the meeting window is recorded too."
 
     public static func captureState(recording: Bool, video: Bool) -> String {

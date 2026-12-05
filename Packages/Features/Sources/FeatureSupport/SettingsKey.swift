@@ -68,6 +68,10 @@ public enum SettingsKey {
     public static func meetingSources(_ appRawValue: String) -> String { "meetings.sources.\(appRawValue)" }
     /// `Bool`; the live transcript panel on the running meeting screen is shown (default `true`).
     public static let meetingShowsTranscript = "meetings.showTranscript"
+    /// `MeetingVideoQuality` for window video. Absent means the suggestion for this Mac's memory.
+    public static let meetingVideoQuality = "meetings.videoQuality"
+    /// `Bool`; floating meeting controls while Earmark is not in front (default `false`).
+    public static let meetingCompanion = "meetings.companion"
     /// `Bool`; show the one-time recording consent notice (default `true`).
     public static let meetingConsentNotice = "meetings.consentNotice"
     /// `String`; folder for meeting recordings (empty means the library default).

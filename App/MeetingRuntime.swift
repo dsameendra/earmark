@@ -46,7 +46,9 @@ enum MeetingRuntimeFactory {
                 permissions: permissions, settings: settings, targets: targets, liveAudio: liveAudio),
             // Video is opt-in (policy `recordVideo`): the recorder only starts it when the session asks for it, which is
             // when the policy allows it; Screen Recording permission is requested at that first start, never at launch.
-            makeRecorder: { session in MeetingRecorder(session: session, video: ScreenCaptureVideoRecorder()) },
+            makeRecorder: { session in
+                MeetingRecorder(session: session, video: ScreenCaptureVideoRecorder(encoding: { await videoEncoding(settings: settings) }))
+            },
             recordingsRoot: root, meetings: database.meetings, jobs: jobs, live: live, transcripts: database.transcripts,
             captionSettings: {
                 let language = await settings.value(for: SettingsKey.languageMode, as: LanguageMode.self) ?? .default
@@ -57,6 +59,12 @@ enum MeetingRuntimeFactory {
             controller: controller, policies: policies, meetings: database.meetings, live: live, prompts: prompts, targets: targets,
             permissions: permissions, settings: settings)
         return MeetingRuntime(detector: detector, controller: controller, capture: capture, recordingsRoot: root)
+    }
+
+    /// The quality setting as the recorder encodes it.
+    static func videoEncoding(settings: any SettingsStore) async -> VideoEncoding {
+        let quality = await settings.value(for: SettingsKey.meetingVideoQuality, as: MeetingVideoQuality.self) ?? .suggested()
+        return VideoEncoding(maxLongEdge: quality.maxLongEdge, bitRate: quality.bitRate)
     }
 
     /// `meetings.storageLocation`, else `<library location or Application Support/Earmark>/Meetings`.
@@ -226,7 +234,8 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
     private let noticeState = OSAllocatedUnfairLock<[(kind: String, text: String)]>(initialState: [])
     private let permissions: any PermissionsServicing
     private let settings: any SettingsStore
-    private let videoRunning = OSAllocatedUnfairLock(initialState: false)
+    private let videoBus = FeatureSupport.Broadcaster<MeetingVideoState>()
+    private let video = OSAllocatedUnfairLock(initialState: MeetingVideoState.off)
     private let current = OSAllocatedUnfairLock<MeetingCaptureState>(initialState: .idle)
     private let log = AppLog.logger("meetings.capture")
 
@@ -270,6 +279,7 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
         lastFailure.withLock { $0 = nil }
         clearNotices()
         publish(.starting)
+        publishVideo(.off)
         let video = mode.recordsAudio ? await policies.policy(for: app).recordVideo : false
         let started = await controller.startSession(app: app, transcribe: true, record: mode.recordsAudio, video: video)
         guard started else {
@@ -315,7 +325,20 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
     }
 
     func setTitle(_ title: String?) async { await controller.rename(title) }
-    func recordsVideo() async -> Bool { videoRunning.withLock { $0 } }
+    func videoStates() -> AsyncStream<MeetingVideoState> { videoBus.stream(initial: video.withLock { $0 }) }
+    func setVideo(_ on: Bool) async { await controller.setVideo(on) }
+
+    func levels() async -> MeetingLevels? {
+        guard let levels = await controller.levels() else { return nil }
+        // Peaks on a 50 dB scale, so ordinary speech fills a good part of the meter.
+        let scale: (Float) -> Double = { max(0, min(1, (20 * log10(max(Double($0), 0.000_01)) + 50) / 50)) }
+        return MeetingLevels(microphone: scale(levels.microphone), computer: scale(levels.computer))
+    }
+
+    private func publishVideo(_ state: MeetingVideoState) {
+        video.withLock { $0 = state }
+        videoBus.send(state)
+    }
     func bookmarkMoment() async { await controller.addBookmark() }
 
     /// `HotkeyAction.bookmarkMoment` (MTG-AC-14): a bookmark at the current time of the running capture.
@@ -331,11 +354,17 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
     private func handle(_ event: MeetingSessionEvent) async {
         switch event {
         case .sessionStarted(let info):
-            videoRunning.withLock { $0 = info.recordsVideo }
+            let current = video.withLock { $0 }
+            if !info.recording {
+                publishVideo(.unavailable)
+            } else if current == .unavailable || current == .off {
+                // The recorder's own events can arrive before this one: they are not overwritten.
+                publishVideo(info.recordsVideo ? .starting : .off)
+            }
             publish(
                 .capturing(info.app, mode: info.recording ? .transcribeAndRecord : .transcribeOnly, since: info.startedAt))
         case .sessionEnded:
-            videoRunning.withLock { $0 = false }
+            publishVideo(.off)
             clearNotices()
             publish(.idle)
         case .consentNoticeRequired:
@@ -365,18 +394,21 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
             notice("interrupted", nil)
         case .microphoneChanged:
             notice("device", MeetingNotice.microphoneChanged)
+        case .recorder(.videoStarting): publishVideo(.starting)
+        case .recorder(.videoStarted), .recorder(.videoResumed): publishVideo(.recording)
+        case .recorder(.videoStopped): publishVideo(.off)
+        case .recorder(.videoPaused): publishVideo(.paused)
+        case .recorder(.videoWindowClosed): publishVideo(.windowClosed)
+        case .recorder(.videoDiskLow): publishVideo(.diskLow)
         case .recorder(.videoFailed(let reason)):
-            videoRunning.withLock { $0 = false }
             log.error("video failed: \(reason, privacy: .public)")
-            if reason == MeetingRecorder.noWindowReason {
-                notice("video", "No meeting window was found, so video is not being recorded. Audio continues.")
-            } else {
-                notice("video", "Video is not being recorded. Audio continues.")
-            }
+            let missing = reason == MeetingRecorder.noWindowReason
+            publishVideo(.failed(missing ? "No meeting window was found." : "Video could not be recorded."))
         case .recorder(.stoppedLowDisk):
-            videoRunning.withLock { $0 = false }
+            publishVideo(.unavailable)
             notice("disk", "Recording stopped: the disk is almost full. What was recorded is kept.")
         case .recorder(.writeFailed(let reason)):
+            publishVideo(.unavailable)
             report("Recording stopped, the file could not be written: \(reason)")
         case .recorder(.mixFailed(let reason)):
             log.error("mix failed: \(reason, privacy: .public)")

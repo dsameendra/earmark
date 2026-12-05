@@ -41,6 +41,13 @@ private struct SlideFiles: AppCore.AttachmentFileManaging {
 }
 
 private final class DraftCapture: MeetingCapturing {
+    private let videoBus = Broadcaster<MeetingVideoState>()
+    let videoChoices = OSAllocatedUnfairLock<[Bool]>(initialState: [])
+    func videoStates() -> AsyncStream<MeetingVideoState> { videoBus.stream(initial: .off) }
+    func setVideo(_ on: Bool) async {
+        videoChoices.withLock { $0.append(on) }
+        videoBus.send(on ? .recording : .windowClosed)
+    }
     private let bus = Broadcaster<MeetingCaptureState>()
     let subscribed = OSAllocatedUnfairLock(initialState: false)
     func start(app: MeetingApp, mode: MeetingCaptureMode) async throws { bus.send(.capturing(app, mode: mode, since: Date())) }
@@ -187,5 +194,48 @@ struct InMeetingWorkspaceTests {
         await model.stopCapture()
         #expect(model.workspace == nil)
         #expect(try await services.workspace.notes.notes(for: header.id)?.markdown == "typed just before Stop")
+    }
+}
+
+@MainActor @Suite("Meeting video controls", .timeLimit(.minutes(1)))
+struct MeetingVideoControlTests {
+    @Test("video changes apply to this meeting only, and the quality is remembered")
+    func video() async {
+        var services = AppServices.preview()
+        let capture = DraftCapture()
+        let settings = InMemorySettingsStore()
+        services.meetingCapture = capture
+        services.settings = settings
+        let model = MeetingsModel(services: services)
+        let following = Task { await model.run() }
+        defer { following.cancel() }
+        await settle { capture.subscribed.withLock { $0 } }
+        await model.consent.acknowledge()
+        await model.setVideo(true)
+        #expect(capture.videoChoices.withLock { $0 }.isEmpty, "nothing is recording")
+        await model.startCapture(.zoom, mode: .transcribeAndRecord)
+        await settle { model.isRecording }
+        await model.setVideo(true)
+        await settle { model.videoState == .recording }
+        #expect(model.isRecordingVideo)
+        await model.setVideo(false)
+        await settle { model.videoState == .windowClosed }
+        #expect(!model.isRecordingVideo && model.videoState.canRetry)
+        #expect(await settings.value(for: SettingsKey.meetingPolicy("zoom"), as: MeetingPolicy.self)?.recordVideo != true)
+
+        model.chooseVideoQuality(.sharp)
+        await model.loadSources()
+        #expect(model.videoQuality == .sharp)
+        #expect(await settings.value(for: SettingsKey.meetingVideoQuality, as: MeetingVideoQuality.self) == .sharp)
+    }
+
+    @Test("every video state has its own words, and every estimate says it is one")
+    func words() {
+        let states: [MeetingVideoState] = [.off, .starting, .recording, .paused, .windowClosed, .failed("x"), .diskLow]
+        #expect(Set(states.map(\.title)).count == states.count)
+        for state in states where state.canRetry { #expect(state.problem != nil) }
+        for quality in MeetingVideoQuality.allCases { #expect(quality.estimate.hasPrefix("Estimate")) }
+        #expect(MeetingVideoQuality.suggested(physicalMemory: 8 * 1_073_741_824) == .small)
+        #expect(MeetingVideoQuality.suggested(physicalMemory: 16 * 1_073_741_824) == .standard)
     }
 }

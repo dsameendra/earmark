@@ -209,6 +209,32 @@ struct RecorderTests {
         #expect(await RecordingRecovery.recover(in: root, meetings: repo).isEmpty)
     }
 
+    @Test("recovery keeps and lists a video it cannot play, so nothing recorded is lost")
+    func recoveryKeepsUnplayableVideo() async throws {
+        let root = tempDirectory("root")
+        let dir = root.appendingPathComponent("m1")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let writer = try CAFTrackWriter(url: dir.appendingPathComponent("mic.caf"))
+        try writer.append(tone(seconds: 1).samples)
+        try writer.flush()
+        let video = dir.appendingPathComponent("video.mov")
+        try Data("cut off before its index".utf8).write(to: video)
+        try RecordingManifest(
+            version: 1, meetingID: MeetingID(), app: .teams, startedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            state: .recording,
+            tracks: [RecordingTrack(role: .mic, relativePath: "mic.caf"), RecordingTrack(role: .video, relativePath: "video.mov")],
+            includesVideo: true, wantsMix: true, keepSeparateTracks: true, duration: 0, bookmarks: [], haltedReason: nil,
+            relativeDirectory: "m1"
+        ).write(to: dir)
+
+        let recovered = await RecordingRecovery.recover(in: root, meetings: InMemoryMeetings())
+
+        let tracks = try #require(recovered.first?.meeting.recording?.tracks)
+        #expect(tracks.first { $0.role == .video }?.relativePath == "m1/video.mov")
+        #expect(try Data(contentsOf: video) == Data("cut off before its index".utf8))
+        #expect(try RecordingManifest.read(from: dir).tracks.contains { $0.role == .video })
+    }
+
     @Test("flush cadence follows media time, not wall time")
     func flushCadence() async throws {
         let dir = tempDirectory()

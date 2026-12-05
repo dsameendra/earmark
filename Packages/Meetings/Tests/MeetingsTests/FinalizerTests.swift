@@ -118,6 +118,9 @@ struct FinalizerTests {
         #expect(await rig.media.assets.first?.kind == .audio)
         #expect(FileManager.default.fileExists(atPath: rig.dir.appendingPathComponent("video.mov").path))
         #expect(result.warnings.contains { if case .videoNotAttached = $0 { true } else { false } })
+        // Still listed, so a permanent delete of the meeting removes it.
+        let saved = try #require(await rig.meetings.saved.last)
+        #expect(saved.recording?.tracks.first { $0.role == .video }?.relativePath == "Meetings/x/video.mov")
     }
 
     @Test("the recording is persisted on the meeting before any slow step")

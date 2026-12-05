@@ -465,15 +465,9 @@ public enum RecordingRecovery {
             }.value
             let existing = try? await meetings?.meetings().first { $0.id == manifest.meetingID }
             var meeting = existing ?? Meeting(id: manifest.meetingID, app: manifest.app, startedAt: manifest.startedAt)
-            var recording = outcome.recording
-            // An interrupted movie can be unplayable. Nothing can show it, and left unlisted it would also survive a
-            // permanent delete of the meeting, so it is removed.
-            if let video = outcome.manifest.tracks.first(where: { $0.role == .video }),
-                await !Self.isPlayableVideo(dir.appendingPathComponent(video.relativePath))
-            {
-                recording.tracks.removeAll { $0.role == .video }
-                try? FileManager.default.removeItem(at: dir.appendingPathComponent(video.relativePath))
-            }
+            // The video stays listed even when it cannot be played: recordings are never deleted automatically, and a
+            // permanent delete of the meeting only removes what is listed. Finalization warns and uses the audio.
+            let recording = outcome.recording
             meeting.endedAt = meeting.endedAt ?? manifest.startedAt.addingTimeInterval(recording.duration)
             meeting.recording = recording
             do { try await meetings?.save(meeting) } catch {
@@ -481,7 +475,6 @@ public enum RecordingRecovery {
                 continue
             }
             var finished = outcome.manifest
-            if !recording.tracks.contains(where: { $0.role == .video }) { finished.tracks.removeAll { $0.role == .video } }
             if outcome.mixError == nil {
                 finished.state = .finalized
                 try? finished.write(to: dir)
@@ -489,15 +482,6 @@ public enum RecordingRecovery {
             out.append(RecoveredRecording(directory: dir, meeting: meeting, manifest: finished))
         }
         return out
-    }
-
-    /// A video track with a length can be played; a file cut off before its index was written cannot.
-    static func isPlayableVideo(_ url: URL) async -> Bool {
-        let asset = AVURLAsset(url: url)
-        guard let tracks = try? await asset.loadTracks(withMediaType: .video), !tracks.isEmpty,
-            let duration = try? await asset.load(.duration).seconds
-        else { return false }
-        return duration > 0
     }
 
     private static let log = AppLog.logger("meetings.recovery")

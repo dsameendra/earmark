@@ -66,18 +66,6 @@ struct VideoMuxerTests {
         #expect(abs(duration - 4) < 0.3)
     }
 
-    @Test("recovery only claims video that can be played")
-    func playability() async throws {
-        let dir = try folder()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let good = dir.appendingPathComponent("video.mov")
-        let bad = dir.appendingPathComponent("cut.mov")
-        try await writeVideo(good, seconds: 1)
-        try Data("cut off".utf8).write(to: bad)
-        #expect(await RecordingRecovery.isPlayableVideo(good))
-        #expect(await !RecordingRecovery.isPlayableVideo(bad))
-    }
-
     @Test("an unreadable video leaves no half-written movie behind")
     func badInput() async throws {
         let dir = try folder()

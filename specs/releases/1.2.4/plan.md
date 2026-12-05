@@ -403,7 +403,7 @@ Status on `feature/1.2.4`, 2026-12-05. "Done" means code and unit tests; nothing
 | A replaced draft hands over to the final transcript, with late notes; a failed move keeps the draft listed | B-67, B-68, B-69 |
 | Speakers, Translate, Export and Re-transcribe wait for the session to end; names and title refresh; a stale page no longer overwrites finished values | B-70, B-74, B-75 |
 | Indicator for live and transcribe-only meetings; running row says "In progress"; chosen browser not kept; microphone changes on the card; menu bar row only when there is a transcript | B-39, B-61, B-27, B-37, B-81 |
-| Video starts in the background; browser calls record the chosen browser; missing window is said; recovery removes an unplayable video instead of claiming it | B-57, B-49, B-55 |
+| Video starts in the background; browser calls record the chosen browser; missing window is said; recovery keeps an unplayable video on disk, listed on the meeting; finalization warns and uses the audio | B-57, B-49, B-55 |
 | A computer-audio track of only zeros is not claimed after a normal stop (crash recovery unchanged; the captured-app label is Stage 2) | B-83 (silent track) |
 | The tap is rebuilt after an audio service restart (not tried on hardware) | B-13 |
 

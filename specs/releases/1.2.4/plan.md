@@ -509,13 +509,27 @@ On `feature/1.2.4-finish`, 2026-12-05. "Built" means code with unit tests, fakes
 
 | Stage | Built | Not built | Gate |
 |---|---|---|---|
-| 1. Fix what is broken | The register items marked above | B-76; items that need hardware (B-06, B-07, B-10, B-11, rest of B-05, B-53, the B-43 screenshot) | G1 open |
-| 2. Per-app audio | SCR-022 types, resolver and app directory, source model, shared source (not wired), ADR-010, feature specs | Reconciler, health monitor, retargeting, fan-out wiring (N7), source picker | G0 not run |
+| 1. Fix what is broken | The register items marked above | B-76; items that need hardware (rest of B-05, B-53, the B-43 screenshot). B-06, B-07, B-10 and B-11 are built behind flags, unproven | G1 open |
+| 2. Per-app audio | SCR-022 types, resolver and app directory, source model, engine and fan-out (see below, unproven on hardware), ADR-010, feature specs | Source picker and the rest of task 2.5 | G0 not run |
 | 3. Meetings redesign | Tasks 3.1 to 3.4 as in the table above; test support | Changing audio sources while running, choosing a browser; UI tests not run | G3 open |
 | 4. Video controls | Video events, Off or Meeting window mid-meeting, joining, presets, low-disk handling, free space | System content picker, window, screen or region choice, attaching old silent videos | GV and G4 not run |
 | 5. In-meeting workspace | Inspector with chat and slides, quick actions, capture slide, chat waiting for transcription, companion panel (off until chosen) | 8 GB rule | S4, S5, S9 and G5 not run |
 
-`AppCore` changes are SCR-022, SCR-023 and SCR-024. The `feature/1.2.4-gaps` work has not been compiled with Xcode 26.
+`AppCore` changes are SCR-022, SCR-023, SCR-024 and SCR-025. The `feature/1.2.4-gaps` work has not been compiled with Xcode 26.
+
+### Engine, fan-out and flagged capture fixes
+
+On `feature/1.2.4-engine`, 2026-12-05. The owner authorised building what had been gated on spikes; each such part has a flag ([release defaults](#release-defaults)). **No spike has run, so gate G0 is still open.** Everything was proven with a fake audio hardware layer, scripted sources and an injected clock. No tap or aggregate was created, nothing was recorded, no prompt was raised, the app was not launched and no UI test was run.
+
+| Task | State |
+|---|---|
+| 2.3 Engine | Built. A chosen app that is not open is waited for with no tap at all; the process set is followed by a listener, debounced (0.3 s, at most 2 s) with rebuilds at least 2 s apart and at most 10 a minute; tap and aggregate are rebuilt through the session, so the timeline jumps forward. In-place update (`liveRetargeting`) only for a process-list tap that has delivered audio, read back, with a 2 s limit, rebuild otherwise. States of 3.3 are emitted and worded in Live and on the meeting card (no Retry or Switch source buttons). All apps except (`allExcept`) is an exclusive tap with bundle IDs and process objects; an excluded app that starts later may be heard until the tap is rebuilt. `retarget` exists on the source; no session or interface calls it |
+| 2.4 Fan-out | Wired behind `meetingTranscriptUsesMeetingApp`: one capture per source for recorder and captions, transcript hears the meeting's choice (N7). If the recording's computer audio fails, the transcript is microphone only. A browser call whose browser is unknown still guesses Chrome (B-24 open), which the transcript now follows |
+| B-06, B-07, B-10 | Code and tests behind their flags. B-06 keeps averaging when the tap cannot be told from the device (equal channel counts, for example a stereo headset). Reading the aggregate's rate is not flagged |
+| B-11 | Code and tests behind its flag: the request starts IO, waits at most 90 s and takes only macOS's answer |
+| Directory | Listens for process, output and app launch or quit changes instead of polling |
+
+Differences from 4.3: the tap is still a stereo mixdown; there are no rate or format listeners with `b07AggregateRate` off; there is no ScreenCaptureKit audio for All apps beyond what existed. Thresholds (quiet 3 s at start and 10 s after audio, stall 5 s, zeros 10 s, 30 s between rebuilds) are guesses until E10 and E11. B-01, B-14, B-16 (start failures only) and B-22 have code where listed above and are not proven on audio; B-23 to B-26 and B-28 are open. Not compiled with Xcode 26 (`bundleIDs` and `isProcessRestoreEnabled` are used in one place, `TapHardware.swift`).
 
 ### Gaps that needed no hardware
 

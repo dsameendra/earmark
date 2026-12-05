@@ -48,7 +48,7 @@ Primary signal: the app's own audio process has input **and** output running at 
 | MTG-AC-27 | A chat answer waits to start while live transcription is falling behind, says so, and can be stopped; one answer is written at a time | unit (fakes) |
 | MTG-AC-28 | Optional floating controls, off until chosen, with a warning that they may appear when the screen is shared | unit / manual |
 
-**Limits.** The live transcript hears all computer audio even when the recording captures only the meeting app (until the shared capture is wired). Audio sources cannot change during a meeting. The backlog behind MTG-AC-27 counts audio an engine has not taken yet, so an engine that buffers audio itself can look caught up.
+**Limits.** The live transcript hears the meeting's computer-audio choice through the recording's own captures; with the `meetingTranscriptUsesMeetingApp` flag off it hears all computer audio. Audio sources cannot change during a meeting. The backlog behind MTG-AC-27 counts audio an engine has not taken yet, so an engine that buffers audio itself can look caught up.
 
 **Not built:** choosing which browser from the Change control, a per-app picker, a system content picker, choosing another window or screen for video, region or webcam capture, attaching old silent videos, a separate 8 GB limit on chat.
 

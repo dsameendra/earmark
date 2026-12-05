@@ -288,12 +288,18 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
         Task { [weak self] in
             for await event in events { await self?.handle(event) }
         }
-        // A transcribe-only meeting has no recorder: its device changes come from the live session it owns.
+        // A transcribe-only meeting has no recorder: its device changes and capture states come from the live session it owns.
         let liveEvents = live.events()
         Task { [weak self] in
             for await event in liveEvents {
-                guard case .deviceFallback = event, let self, await self.controller.ownsLiveSession() else { continue }
-                self.notice("device", MeetingNotice.microphoneChanged)
+                guard let self, await self.controller.ownsLiveSession() else { continue }
+                switch event {
+                case .deviceFallback: self.notice("device", MeetingNotice.microphoneChanged)
+                // A recording says the same of its own sources, under the same kinds, so nothing is shown twice.
+                case .captureState(let health): await self.handle(.remoteAudioState(health))
+                case .captureResumed: self.notice("silent", nil)
+                default: break
+                }
             }
         }
     }

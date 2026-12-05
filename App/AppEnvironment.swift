@@ -296,6 +296,8 @@ final class AppEnvironment {
             translation: translation.service,
             mediaRoots: { [recordings = meetings.recordingsRoot] in [await recordings()] + MediaFiles.defaultRoots })
         services.workspace = makeWorkspace(database: database, settings: settings)
+        // Live transcription has priority over chat.
+        services.workspace.transcriptionBehind = { [session = live.session] in session.transcriptionBehind() }
         var settingsDependencies = SettingsDependencies(
             store: settings, models: models, hardware: hardware, audioDevices: audioDevices, permissions: permissions,
             rules: database.rules, presets: database.presets, transcripts: database.transcripts,

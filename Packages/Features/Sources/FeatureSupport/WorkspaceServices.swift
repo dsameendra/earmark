@@ -66,6 +66,9 @@ public struct WorkspaceServices: Sendable {
     public let sessions = WorkspaceSessions()
     /// Deletes attached files when a transcript is permanently deleted; `nil` where there are no files on disk.
     public var attachmentPurge: AttachmentPurge?
+    /// Whether live transcription is falling behind, starting with the current answer. Chat waits while it is, so
+    /// transcription has the machine first. `nil` where there is no live session to watch.
+    public var transcriptionBehind: (@Sendable () -> AsyncStream<Bool>)?
 
     public init(
         folders: any FolderRepository, notes: any NotesRepository, attachments: any AttachmentRepository, chat: any ChatRepository,

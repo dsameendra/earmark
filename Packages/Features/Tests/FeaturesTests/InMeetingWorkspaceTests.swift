@@ -249,6 +249,31 @@ struct InMeetingWorkspaceTests {
         #expect(page.notice == nil)
     }
 
+    @Test("an answer waits while transcription is behind, can be stopped, and starts once it has caught up")
+    func chatWaitsForTranscription() async throws {
+        let held = HeldIntelligence()
+        let load = Broadcaster<Bool>()
+        let transcript = Transcript(title: "Live", source: .meeting)
+        var services = services(held, [transcript])
+        services.workspace.transcriptionBehind = { load.stream(initial: true) }
+        let chat = ChatModel.shared(for: transcript.id, services: services)
+        chat.ask("Catch me up")
+        await settle { chat.isWaitingForTranscription }
+        #expect(chat.isWaitingForTranscription && held.asked == 0)
+        chat.stop()
+        #expect(!chat.isWaitingForTranscription && !chat.isAnswering)
+
+        chat.ask("Decisions so far")
+        await settle { chat.isWaitingForTranscription }
+        #expect(held.asked == 0)
+        load.send(false)
+        await settle { held.asked == 1 }
+        #expect(held.asked == 1 && !chat.isWaitingForTranscription)
+        held.release(0, "Done")
+        await settle { !chat.isAnswering }
+        #expect(chat.messages.last?.text == "Done")
+    }
+
     @Test("live sessions offer the three quick actions")
     func quickActions() {
         let live = ChatModel.suggestions(for: .meeting, hasFiles: false, isLive: true)

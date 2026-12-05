@@ -22,6 +22,9 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
     private let linesBus = Broadcaster<[CaptionLine]>(initial: [], buffering: 1)
     private let eventBus = Broadcaster<LiveSessionEvent>(buffering: 32, replayLatest: false)
     private let pauseGate = PauseGate()
+    private let load = TranscriptionLoad()
+    /// Audio an engine has not taken yet is kept up to this many chunks, the oldest dropped first.
+    private static let engineBuffer = 64
 
     private var currentState: LiveSessionState = .idle
     private var session: SessionContext?
@@ -53,6 +56,8 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
     public nonisolated func events() -> AsyncStream<LiveSessionEvent> { eventBus.subscribe() }
     /// `true` while capture is paused (audio is discarded, not transcribed).
     public nonisolated var isPaused: Bool { pauseGate.isPaused }
+    /// Starts with the current answer: `true` while live transcription is falling behind, so other on-device work can wait.
+    public nonisolated func transcriptionBehind() -> AsyncStream<Bool> { load.changes.subscribe() }
 
     /// Provisional speaker turns of the most recent session, for `SpeakerReconciler` once the offline pass exists.
     public func liveSpeakerTurns() -> [SpeakerTurn] { session?.timeline.turns ?? lastTurns }
@@ -177,6 +182,7 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
         for lane in ctx.lanes { await lane.source.stop() }
         ctx.sourcesStopped = true
         cancelAll(ctx)
+        load.reset()
         ctx.phase = .finished
         if session === ctx { session = nil }
     }
@@ -187,7 +193,8 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
         lane index: Int, _ lane: LiveAudioLane, chunks: AsyncStream<AudioChunk>, engine: any TranscriptionEngine,
         options transcriptionOptions: TranscriptionOptions, ctx: SessionContext
     ) {
-        let (engineIn, engineOut) = AsyncStream.makeStream(of: AudioChunk.self, bufferingPolicy: .bufferingNewest(64))
+        let capacity = Self.engineBuffer
+        let (engineIn, engineOut) = AsyncStream.makeStream(of: AudioChunk.self, bufferingPolicy: .bufferingNewest(capacity))
         var diarIn: AsyncStream<AudioChunk>?
         var diarOut: AsyncStream<AudioChunk>.Continuation?
         if ctx.config.diarize, lane.diarize, diarizer != nil {
@@ -197,14 +204,22 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
             ctx.diarizedLanes.insert(index)
         }
         let gate = pauseGate
+        let load = load
         let clock = ctx.clock
         let diarContinuation = diarOut
         ctx.pumpTasks.append(
             Task.detached {
                 for await chunk in chunks {
                     clock.advance(to: chunk.startSeconds + chunk.duration)
-                    if gate.isPaused { continue }
-                    engineOut.yield(chunk)
+                    if gate.isPaused {
+                        load.report(lane: index, waiting: 0)
+                        continue
+                    }
+                    switch engineOut.yield(chunk) {
+                    case .enqueued(let room): load.report(lane: index, waiting: Double(capacity - room) * chunk.duration)
+                    case .dropped: load.report(lane: index, waiting: Double(capacity) * chunk.duration)
+                    default: break
+                    }
                     diarContinuation?.yield(chunk)
                 }
                 engineOut.finish()
@@ -336,6 +351,7 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
         // Unstructured on purpose: a cancelled caller (view teardown, app quit) must not drop the last flush.
         _ = await Task { await self.checkpoint(ctx) }.value
         lastTurns = ctx.timeline.turns
+        load.reset()
         ctx.phase = .finished
         if session === ctx { session = nil }
         pauseGate.set(false)

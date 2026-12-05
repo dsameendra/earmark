@@ -269,7 +269,9 @@ private struct StreamingAnswer: View {
             if chat.partial.isEmpty {
                 HStack(spacing: DSSpacing.xs) {
                     ProgressView().controlSize(.small)
-                    Text("Reading the transcript…").font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                    Text(chat.isWaitingForTranscription ? "Waiting for the transcript to catch up…" : "Reading the transcript…")
+                        .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             } else {
                 Text(chat.partial).font(DSTypography.body).textSelection(.enabled)

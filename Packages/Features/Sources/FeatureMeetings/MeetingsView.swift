@@ -245,6 +245,7 @@ struct CurrentMeetingCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: DSSpacing.md) {
             header
+            if let ending = model.ending { endingNotice(ending) }
             if case .capturing = current.phase { LiveTranscriptView(lines: model.lines) }
             if let id = model.finishedTranscriptID, current.phase == .detected {
                 Button("Open last transcript", symbol: MeetingsSymbol.openTranscript) { onOpenTranscript(id) }
@@ -257,6 +258,20 @@ struct CurrentMeetingCard: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Current meeting")
         .accessibilityIdentifier("meetings.current")
+    }
+
+    private func endingNotice(_ ending: MeetingsModel.EndingCountdown) -> some View {
+        HStack(spacing: DSSpacing.md) {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let left = max(0, Int(ending.deadline.timeIntervalSince(context.date).rounded()))
+                Text("Meeting ended, stopping in \(left) s").font(DSTypography.body).monospacedDigit()
+            }
+            Spacer()
+            Button("Keep recording") { model.keepRecordingAfterEnd() }
+                .accessibilityIdentifier("meetings.current.keepRecording")
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("meetings.current.ending")
     }
 
     private var header: some View {

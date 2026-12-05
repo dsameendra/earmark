@@ -64,6 +64,8 @@ public actor MeetingSessionController {
         /// When capture actually began; bookmark times and the recording timeline are measured from here, not from the
         /// detector's (earlier) meeting start.
         var timelineStart: Date
+        var startedLive = false
+        var liveTranscriptID: TranscriptID?
         var bookmarks: [RecordingManifest.Bookmark] = []
     }
 
@@ -197,6 +199,9 @@ public actor MeetingSessionController {
                     LiveSessionConfig(
                         source: .micAndSystem(deviceUID: await sources.preferredMicDeviceUID(), lanes: true), diarize: true,
                         saveAsTranscript: true))
+                // Remember which live session is this meeting's, so stopping the meeting never touches another one.
+                state.startedLive = true
+                state.liveTranscriptID = await live.activeTranscriptID()
             } catch {
                 broadcaster.send(.failed(reason: "Live transcription failed to start: \(error)"))
                 info.transcribing = false
@@ -286,7 +291,7 @@ public actor MeetingSessionController {
                 broadcaster.send(.recordingFailed(reason: String(describing: error)))
             }
         }
-        let liveID = await live?.stop()
+        let liveID = await stopOwnLiveSession(state)
         if recording == nil, let liveID, let transcripts {
             // A transcribe-only meeting has no finalization pass, so its live transcript is the meeting: name it as one.
             if var header = try? await transcripts.transcript(liveID) {
@@ -318,6 +323,15 @@ public actor MeetingSessionController {
         }
         broadcaster.send(.sessionEnded(meetingID: state.meeting.id, finalizationJob: jobID))
         return jobID
+    }
+
+    /// Stops the live session this meeting started, and only that one. Captions the user started (before the meeting, or
+    /// after stopping the meeting's own) keep running; the meeting still keeps the transcript it wrote.
+    private func stopOwnLiveSession(_ state: Active) async -> TranscriptID? {
+        guard state.startedLive, let live else { return nil }
+        let running = await live.activeTranscriptID()
+        if let own = state.liveTranscriptID, running != own { return own }
+        return await live.stop() ?? state.liveTranscriptID
     }
 
     /// Bookmark at the current capture time (MTG-AC-14). Recorded sessions keep it in the crash-safe manifest (and the

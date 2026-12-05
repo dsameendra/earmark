@@ -572,3 +572,102 @@ private func following(
         #expect(MeetingBehavior.askFirst.title == "Ask first" && MeetingApp.teams.title == "Microsoft Teams")
     }
 }
+
+// MARK: - Auto-stop (MTG-AC-07)
+
+/// A countdown the test finishes by hand.
+private final class ManualSleep: Sendable {
+    private let waiting = OSAllocatedUnfairLock<[CheckedContinuation<Void, Never>]>(initialState: [])
+    var count: Int { waiting.withLock { $0.count } }
+    func sleep() async throws {
+        await withCheckedContinuation { continuation in waiting.withLock { $0.append(continuation) } }
+        try Task.checkCancellation()
+    }
+    func fire() {
+        let all = waiting.withLock { list in
+            let all = list
+            list = []
+            return all
+        }
+        for continuation in all { continuation.resume() }
+    }
+}
+
+@Suite @MainActor struct MeetingAutoStopTests {
+    private func rig() async -> (MeetingsModel, FakeCapture, FakePrompter, ManualSleep) {
+        let capture = FakeCapture()
+        let prompter = FakePrompter()
+        let sleep = ManualSleep()
+        var services = AppServices.preview()
+        services.settings = InMemorySettingsStore()
+        services.meetingCapture = capture
+        services.meetingPrompts = prompter
+        let model = MeetingsModel(services: services, sleep: { _ in try await sleep.sleep() })
+        model.start()
+        _ = await following(capture: capture, prompter: prompter)
+        return (model, capture, prompter, sleep)
+    }
+
+    private func capturing(_ model: MeetingsModel, _ app: MeetingApp = .zoom) async {
+        await model.handle(started(app))
+        await model.startCapture(app, mode: .transcribeOnly)
+        _ = await eventually { if case .capturing = model.captureState { true } else { false } }
+    }
+
+    @Test func endedMeetingStopsAfterTheCountdown() async {
+        let (model, _, _, sleep) = await rig()
+        await capturing(model)
+        await model.handle(ended())
+        #expect(model.ending?.app == .zoom)
+        #expect(await eventually { sleep.count == 1 })
+        sleep.fire()
+        #expect(await eventually { model.captureState == .idle })
+        #expect(model.finishedTranscriptID != nil)
+        #expect(model.ending == nil)
+    }
+
+    @Test func keepRecordingCancelsAndStaysOffForThatCapture() async {
+        let (model, _, _, sleep) = await rig()
+        await capturing(model)
+        await model.handle(ended())
+        #expect(await eventually { sleep.count == 1 })
+        await model.handle(MeetingPromptResponse(app: .zoom, action: .keepRecording))
+        sleep.fire()
+        await model.handle(started())
+        await model.handle(ended())
+        #expect(model.ending == nil)
+        #expect(model.captureState.isActive)
+        #expect(model.finishedTranscriptID == nil)
+    }
+
+    @Test func callComingBackCancelsTheCountdownWithoutAskingAgain() async {
+        let (model, _, prompter, sleep) = await rig()
+        await capturing(model)
+        let prompts = prompter.presented.count
+        await model.handle(ended())
+        #expect(await eventually { sleep.count == 1 })
+        await model.handle(started())
+        sleep.fire()
+        #expect(model.ending == nil)
+        #expect(model.captureState.isActive)
+        #expect(prompter.presented.count == prompts)
+    }
+
+    @Test func anotherAppEndingStopsNothing() async {
+        let (model, _, _, _) = await rig()
+        await capturing(model)
+        await model.handle(started(.teams))
+        await model.handle(ended(.teams))
+        #expect(model.ending == nil)
+        #expect(model.captureState.isActive)
+    }
+
+    @Test func manualStopCancelsTheCountdown() async {
+        let (model, _, _, _) = await rig()
+        await capturing(model)
+        await model.handle(ended())
+        await model.stopCapture()
+        #expect(model.ending == nil)
+        #expect(model.captureState == .idle)
+    }
+}

@@ -123,7 +123,25 @@ public final class MeetingsModel {
     @ObservationIgnored private var quietUntil: [MeetingApp: Date] = [:]
     static let reDetectionQuietPeriod: TimeInterval = 5 * 60
 
-    public init(services: AppServices, clock: @escaping @Sendable () -> Date = { Date() }, calendar: Calendar = .current) {
+    /// A detected meeting has ended and capture stops at `deadline` unless the user keeps recording.
+    public struct EndingCountdown: Equatable, Sendable {
+        public var app: MeetingApp
+        public var deadline: Date
+    }
+    /// Time to press Keep recording, on top of the app's end grace: a listen-only call can look ended.
+    public static let autoStopCountdown: TimeInterval = 30
+    public private(set) var ending: EndingCountdown?
+    @ObservationIgnored private var endingTask: Task<Void, Never>?
+    /// Set by Keep recording: auto-stop stays off until this capture ends.
+    @ObservationIgnored private var keepRecording = false
+    @ObservationIgnored private var endedWhileStarting: MeetingApp?
+    @ObservationIgnored private let sleep: @Sendable (TimeInterval) async throws -> Void
+
+    public init(
+        services: AppServices, clock: @escaping @Sendable () -> Date = { Date() }, calendar: Calendar = .current,
+        sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
+    ) {
+        self.sleep = sleep
         repository = services.meetings
         transcripts = services.transcripts
         detector = services.meetingDetector
@@ -317,11 +335,64 @@ public final class MeetingsModel {
 
     private func apply(captureState next: MeetingCaptureState) {
         captureState = next
-        if case .capturing(let app, _, _) = next { lastApp = app }
+        if case .capturing(let app, _, _) = next {
+            lastApp = app
+            // The call ended while capture was still starting: count down as soon as there is something to stop.
+            if endedWhileStarting == app {
+                endedWhileStarting = nil
+                beginEnding(app)
+            }
+        }
         if next == .idle {
             lines = []
             usesLiveFallback = false
         }
+        switch next {
+        case .idle, .failed:
+            cancelEnding()
+            keepRecording = false
+            endedWhileStarting = nil
+        case .starting, .capturing, .stopping:
+            break
+        }
+    }
+
+    // MARK: Auto-stop (MTG-AC-07)
+
+    private func beginEnding(_ app: MeetingApp) {
+        guard ending == nil, !keepRecording else { return }
+        ending = EndingCountdown(app: app, deadline: clock().addingTimeInterval(Self.autoStopCountdown))
+        let sleep = sleep
+        endingTask = Task { [weak self] in
+            do { try await sleep(Self.autoStopCountdown) } catch { return }
+            guard !Task.isCancelled else { return }
+            await self?.finishEnding(app)
+        }
+        Task { [prompter] in await prompter?.announceEnding(app: app, seconds: Int(Self.autoStopCountdown)) }
+    }
+
+    private func finishEnding(_ app: MeetingApp) async {
+        guard ending?.app == app else { return }
+        // Forget the task before stopping: stopping cancels any countdown, and this is the countdown.
+        endingTask = nil
+        ending = nil
+        await prompter?.withdraw(app: app)
+        await stopCapture()
+    }
+
+    private func cancelEnding() {
+        endingTask?.cancel()
+        endingTask = nil
+        guard let app = ending?.app else { return }
+        ending = nil
+        Task { [prompter] in await prompter?.withdraw(app: app) }
+    }
+
+    /// "Keep recording": cancels the countdown and turns auto-stop off for the rest of this capture.
+    public func keepRecordingAfterEnd() {
+        guard captureState.isActive else { return }
+        keepRecording = true
+        cancelEnding()
     }
 
     // MARK: Detector events and policy
@@ -331,6 +402,9 @@ public final class MeetingsModel {
     public func handle(_ event: MeetingEvent) async {
         switch event {
         case .started(let app, let date):
+            // The call came back: it had not ended after all.
+            if ending?.app == app { cancelEnding() }
+            if endedWhileStarting == app { endedWhileStarting = nil }
             guard detections[app] == nil else { return }
             let policy = await loadPolicy(app)
             policies[app] = policy
@@ -338,6 +412,11 @@ public final class MeetingsModel {
             var detected = DetectedMeeting(app: app, startedAt: date, decision: decision)
             if decision == .prompt, let until = quietUntil[app], date < until { detected.isDismissed = true }
             detections[app] = detected
+            // Already capturing this app (Keep recording, or a short gap): nothing to ask.
+            if case .capturing(let current, _, _) = captureState, current == app {
+                detections[app]?.isDismissed = true
+                return
+            }
             lastApp = app
             if detected.isDismissed { return }
             switch decision {
@@ -350,6 +429,11 @@ public final class MeetingsModel {
             detections[app] = nil
             if pendingRecording?.app == app { pendingRecording = nil }
             await prompter?.withdraw(app: app)
+            switch captureState {
+            case .capturing(let current, _, _) where current == app: beginEnding(app)
+            case .starting where lastApp == app: endedWhileStarting = app
+            default: break
+            }
         }
     }
 
@@ -365,6 +449,7 @@ public final class MeetingsModel {
         case .record: await startCapture(app, mode: .transcribeAndRecord)
         case .transcribeOnly, .alwaysForApp: await startCapture(app, mode: .transcribeOnly)
         case .ignoreThisMeeting, .neverForApp: await dismissDetection(app)
+        case .keepRecording: keepRecordingAfterEnd()
         }
     }
 

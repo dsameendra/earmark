@@ -30,7 +30,7 @@ final class SystemMeetingPrompter: NSObject, MeetingPromptPresenting, UNUserNoti
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         let categories = MeetingApp.allCases.map { app in
-            let actions = MeetingPromptAction.allCases.map { action in
+            let actions = MeetingPromptAction.detectionActions.map { action in
                 UNNotificationAction(
                     identifier: action.identifier, title: action.title(for: app),
                     options: action.opensApp ? [.foreground] : [])
@@ -39,9 +39,16 @@ final class SystemMeetingPrompter: NSObject, MeetingPromptPresenting, UNUserNoti
                 identifier: Self.category(for: app), actions: actions, intentIdentifiers: [], options: [])
         }
         // No other feature registers notification categories today; merge here if one ever does.
-        center.setNotificationCategories(Set(categories))
+        let keep = MeetingPromptAction.keepRecording
+        let ending = UNNotificationCategory(
+            identifier: Self.endingCategory,
+            actions: [UNNotificationAction(identifier: keep.identifier, title: keep.title(for: .zoom), options: [])],
+            intentIdentifiers: [], options: [])
+        center.setNotificationCategories(Set(categories + [ending]))
     }
 
+    private static let endingCategory = "earmark.meeting.ending"
+    private static func endingIdentifier(for app: MeetingApp) -> String { "\(endingCategory).\(app.rawValue)" }
     private static func category(for app: MeetingApp) -> String { "\(MeetingPrompt.categoryPrefix).\(app.rawValue)" }
 
     /// Asks for notification permission once, while the user is in Earmark (launch with meeting detection on), not
@@ -94,9 +101,23 @@ final class SystemMeetingPrompter: NSObject, MeetingPromptPresenting, UNUserNoti
 
     func withdraw(app: MeetingApp) async {
         let center = UNUserNotificationCenter.current()
-        let id = MeetingPrompt.identifier(for: app)
-        center.removeDeliveredNotifications(withIdentifiers: [id])
-        center.removePendingNotificationRequests(withIdentifiers: [id])
+        let ids = [MeetingPrompt.identifier(for: app), Self.endingIdentifier(for: app)]
+        center.removeDeliveredNotifications(withIdentifiers: ids)
+        center.removePendingNotificationRequests(withIdentifiers: ids)
+    }
+
+    func announceEnding(app: MeetingApp, seconds: Int) async {
+        guard await authorized() else {
+            await requestAttention()
+            return
+        }
+        let content = UNMutableNotificationContent()
+        content.title = "\(app.occurrenceName) ended"
+        content.body = "Earmark stops capturing in \(seconds) seconds."
+        content.categoryIdentifier = Self.endingCategory
+        content.userInfo = ["app": app.rawValue]
+        content.sound = .default
+        await add(UNNotificationRequest(identifier: Self.endingIdentifier(for: app), content: content, trigger: nil))
     }
 
     func remindConsent(app: MeetingApp) async {
@@ -126,7 +147,8 @@ final class SystemMeetingPrompter: NSObject, MeetingPromptPresenting, UNUserNoti
         let content = response.notification.request.content
         let actionIdentifier = response.actionIdentifier
         let app = (content.userInfo["app"] as? String).flatMap(MeetingApp.init(rawValue:))
-        if content.categoryIdentifier.hasPrefix(MeetingPrompt.categoryPrefix), let app {
+        if content.categoryIdentifier.hasPrefix(MeetingPrompt.categoryPrefix) || content.categoryIdentifier == Self.endingCategory,
+            let app {
             switch actionIdentifier {
             case UNNotificationDefaultActionIdentifier: bus.send(MeetingPromptResponse(app: app, action: nil))
             case UNNotificationDismissActionIdentifier: break

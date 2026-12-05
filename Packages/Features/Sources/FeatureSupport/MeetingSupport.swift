@@ -137,6 +137,11 @@ public protocol MeetingScanning: Sendable {
 /// Actions offered on the "meeting detected" notification (MTG-AC-04).
 public enum MeetingPromptAction: String, CaseIterable, Codable, Sendable {
     case record, transcribeOnly, ignoreThisMeeting, alwaysForApp, neverForApp
+    /// Offered when a meeting being captured has ended and the stop countdown is running.
+    case keepRecording
+
+    /// The actions on a "meeting detected" notification.
+    public static let detectionActions: [MeetingPromptAction] = [.record, .transcribeOnly, .ignoreThisMeeting, .alwaysForApp, .neverForApp]
 
     /// UNNotificationAction identifier.
     public var identifier: String { "earmark.meeting.action.\(rawValue)" }
@@ -153,6 +158,7 @@ public enum MeetingPromptAction: String, CaseIterable, Codable, Sendable {
         case .ignoreThisMeeting: "Ignore this meeting"
         case .alwaysForApp: "Always transcribe \(app.badgeTitle)"
         case .neverForApp: "Never ask for \(app.badgeTitle)"
+        case .keepRecording: "Keep recording"
         }
     }
 
@@ -192,7 +198,14 @@ public protocol MeetingPromptPresenting: Sendable {
     func withdraw(app: MeetingApp) async
     /// One-time reminder that the user must tell participants (auto-record path, MTG-AC-05).
     func remindConsent(app: MeetingApp) async
+    /// The captured meeting ended; capture stops in `seconds` unless the user answers ``MeetingPromptAction/keepRecording``.
+    /// Withdrawn with ``withdraw(app:)``.
+    func announceEnding(app: MeetingApp, seconds: Int) async
     func responses() -> AsyncStream<MeetingPromptResponse>
+}
+
+extension MeetingPromptPresenting {
+    public func announceEnding(app: MeetingApp, seconds: Int) async {}
 }
 
 // MARK: - Speaker reconciliation (DIA-AC-06)

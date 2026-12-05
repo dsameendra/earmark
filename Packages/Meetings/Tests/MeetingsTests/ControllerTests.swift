@@ -1,6 +1,7 @@
 import AppCore
 import AppCoreTesting
 import Foundation
+import Synchronization
 import Testing
 import os
 
@@ -111,9 +112,14 @@ private actor FakeJobs: JobQueue {
 private final class FakeLive: LiveSessionControlling {
     let log: CallLog
     let transcriptID = TranscriptID()
+    private let active = Mutex<TranscriptID?>(nil)
     init(log: CallLog) { self.log = log }
+    /// What the orchestrator reports as running: the meeting's own session, the user's, or nothing.
+    func setActive(_ id: TranscriptID?) { active.withLock { $0 = id } }
+    func activeTranscriptID() async -> TranscriptID? { active.withLock { $0 } }
     func start(_ config: LiveSessionConfig) async throws {
         await log.add("live.start:diarize=\(config.diarize):save=\(config.saveAsTranscript)")
+        setActive(transcriptID)
         if case .micAndSystem(let uid, _) = config.source { await log.add("live.mic=\(uid ?? "default")") }
     }
     func stop() async -> TranscriptID? {
@@ -162,6 +168,27 @@ private struct Rig {
 
 @Suite("Meeting session controller", .timeLimit(.minutes(1)))
 struct ControllerTests {
+    @Test("stopping a record-only meeting leaves the user's captions running")
+    func recordOnlyDoesNotStopCaptions() async {
+        let rig = Rig()
+        rig.live.setActive(TranscriptID())
+        await rig.controller.startSession(app: .zoom, transcribe: false, record: true)
+        _ = await rig.controller.stopSession()
+        #expect(await !rig.logRef.entries.contains("live.stop"))
+    }
+
+    @Test("captions the user restarted survive the meeting, which keeps its own transcript")
+    func restartedCaptionsSurvive() async throws {
+        let rig = Rig()
+        await rig.setBehavior(.autoTranscribe)
+        await rig.zoomStarted()
+        rig.live.setActive(TranscriptID())  // meeting captions stopped, the user's own started
+        _ = await rig.controller.stopSession()
+        #expect(await !rig.logRef.entries.contains("live.stop"))
+        let meeting = try #require(try await rig.meetings.meetings().first)
+        #expect(meeting.transcriptID == rig.live.transcriptID)
+    }
+
     // MTG-AC-03 / -04
     @Test("default policy prompts instead of starting")
     func askFirstPrompts() async {

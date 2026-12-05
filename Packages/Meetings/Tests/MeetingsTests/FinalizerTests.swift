@@ -29,7 +29,7 @@ private struct Rig {
     func finalizer(
         engine: ScriptedEngine? = nil, diarizer: FakeDiarizer? = nil, embeddings: FakeEmbeddings? = nil, profiles: [VoiceProfile] = [],
         models: (any ModelManaging)? = nil, config: FinalizationConfig = FinalizationConfig(), workspace: (any NotesRepository)? = nil,
-        attachments: (any AttachmentRepository)? = nil
+        attachments: (any AttachmentRepository)? = nil, chat: (any ChatRepository)? = nil
     ) -> MeetingFinalizer {
         let eng =
             engine
@@ -39,7 +39,7 @@ private struct Rig {
         return MeetingFinalizer(
             dependencies: FinalizerDependencies(
                 engine: eng, diarizer: diarizer, embeddings: embeddings, transcripts: transcripts, meetings: meetings, media: media,
-                voiceProfiles: InMemoryProfiles(profiles), models: models, workspace: workspace, attachments: attachments),
+                voiceProfiles: InMemoryProfiles(profiles), models: models, workspace: workspace, attachments: attachments, chat: chat),
             config: config)
     }
 
@@ -580,6 +580,39 @@ struct LiveCarryOverTests {
         #expect(await slides.saved.map(\.time) == [8])
     }
 
+    @Test("the times of chat sources move with the chat, once (B-77)")
+    func chatSources() async throws {
+        let rig = Rig()
+        let draft = TranscriptID()
+        await rig.transcripts.seed(draft, segments: [segment(0, 2, "live words")])
+        let chat = DraftChat(
+            ChatMessage(
+                transcriptID: draft, role: .assistant, text: "Moved.",
+                sources: [ChatSource(kind: .transcript, label: "00:58", time: 58), ChatSource(kind: .notes, label: "Notes")]))
+        var input = rig.input
+        input.live = LiveContext(transcriptID: draft)
+        input.liveStartOffset = 3
+        let result = try await rig.finalizer(workspace: MovingNotes(), chat: chat).finalize(input)
+        let moved = try #require(await chat.saved.last)
+        #expect(await chat.saved.count == 1)
+        #expect(moved.transcriptID == result.transcriptID)
+        #expect(moved.sources.map(\.label) == ["01:01", "Notes"])
+        #expect(moved.sources.first?.time == 61)
+    }
+
+    @Test("a chat that could not be moved keeps its times")
+    func chatNotShiftedWhenTheMoveFails() async throws {
+        let rig = Rig()
+        let draft = TranscriptID()
+        let chat = DraftChat(
+            ChatMessage(transcriptID: draft, role: .assistant, text: "x", sources: [ChatSource(kind: .transcript, label: "00:58", time: 58)]))
+        var input = rig.input
+        input.live = LiveContext(transcriptID: draft)
+        input.liveStartOffset = 3
+        _ = try await rig.finalizer(workspace: MovingNotes(fails: true), chat: chat).finalize(input)
+        #expect(await chat.saved.isEmpty)
+    }
+
     @Test("time links in notes move onto the recording's clock")
     func noteTimes() {
         let notes = "Budget [00:58], later [1:00:00]. [link](https://example.com)"
@@ -617,6 +650,17 @@ struct LiveCarryOverTests {
         #expect(header.revisionOf == nil)
         #expect(result.warnings.contains { if case .notesNotMoved = $0 { true } else { false } })
     }
+}
+
+/// One answer on the draft.
+private actor DraftChat: ChatRepository {
+    private let message: ChatMessage
+    var saved: [ChatMessage] = []
+    init(_ message: ChatMessage) { self.message = message }
+    func messages(for transcript: TranscriptID) async throws -> [ChatMessage] { transcript == message.transcriptID ? [message] : [] }
+    func save(_ message: ChatMessage) async throws { saved.append(message) }
+    func clear(for transcript: TranscriptID) async throws {}
+    func clearAll() async throws {}
 }
 
 /// One slide file with one link on the draft.

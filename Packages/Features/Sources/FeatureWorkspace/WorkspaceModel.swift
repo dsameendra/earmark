@@ -35,6 +35,8 @@ public final class WorkspaceModel {
     public private(set) var language: LanguageCode?
     public private(set) var hasSegments = false
     public private(set) var isFinalizing = false
+    /// What could not be done when this transcript was made from a meeting.
+    public private(set) var notice: MeetingFinalizationNotice?
 
     // Slides
     public private(set) var deck: Attachment?
@@ -109,6 +111,7 @@ public final class WorkspaceModel {
         tasks = [liveWatcher, eventWatcher, jobWatcher]
         await refreshLive()
         await redirectIfSuperseded()
+        await refreshFinalizationNotice()
     }
 
     public func stop() async {
@@ -167,7 +170,11 @@ public final class WorkspaceModel {
     private func supersede(by final: TranscriptID) async {
         await notes.flush()
         let repository = services.workspace.notes
-        if let late = try? await repository.notes(for: transcriptID) {
+        // Everything still on the draft was written on the live clock.
+        let offset = await services.settings.value(for: SettingsKey.meetingLiveStartOffset(transcriptID), as: TimeInterval.self) ?? 0
+        let asked = (try? await services.workspace.chat.messages(for: transcriptID)) ?? []
+        if var late = try? await repository.notes(for: transcriptID) {
+            late.markdown = LiveClock.shifting(late.markdown, by: offset)
             let current = try? await repository.notes(for: final)
             let isNewer = late.updatedAt >= (current?.updatedAt ?? .distantPast)
             if isNewer, late.markdown != current?.markdown {
@@ -179,7 +186,20 @@ public final class WorkspaceModel {
                 try? await repository.save(moved)
             }
         }
-        try? await repository.moveWorkspace(from: transcriptID, to: final)
+        do {
+            try await repository.moveWorkspace(from: transcriptID, to: final)
+            for message in asked {
+                var moved = LiveClock.shifting(message, by: offset)
+                guard moved.sources != message.sources else { continue }
+                moved.transcriptID = final
+                try? await services.workspace.chat.save(moved)
+            }
+        } catch {
+            // The draft keeps what it has; the final transcript says where it is.
+            var notice = await finalizationNotice(of: final)
+            notice.notesLeftOn = transcriptID
+            await services.settings.set(notice, for: SettingsKey.meetingFinalizationNotice(final))
+        }
         onSuperseded(final)
     }
 
@@ -187,6 +207,44 @@ public final class WorkspaceModel {
         let active = await services.live.activeTranscriptID()
         isLive = active == transcriptID
         await refreshTranscript()
+    }
+
+    // MARK: What finalization could not do
+
+    private func finalizationNotice(of id: TranscriptID) async -> MeetingFinalizationNotice {
+        await services.settings.value(for: SettingsKey.meetingFinalizationNotice(id), as: MeetingFinalizationNotice.self)
+            ?? MeetingFinalizationNotice()
+    }
+
+    /// Reads the notice for this transcript. A draft that no longer holds anything (moved on a later try) is forgotten.
+    public func refreshFinalizationNotice() async {
+        var notice = await finalizationNotice(of: transcriptID)
+        if let draft = notice.notesLeftOn, await isEmptyWorkspace(draft) {
+            notice.notesLeftOn = nil
+            await services.settings.set(notice, for: SettingsKey.meetingFinalizationNotice(transcriptID))
+        }
+        self.notice = notice.isEmpty ? nil : notice
+    }
+
+    /// False when anything is there or cannot be read.
+    private func isEmptyWorkspace(_ id: TranscriptID) async -> Bool {
+        do {
+            let page = try await services.workspace.notes.notes(for: id)
+            let files = try await services.workspace.attachments.attachments(for: id)
+            let chat = try await services.workspace.chat.messages(for: id)
+            return (page?.markdown.isEmpty ?? true) && files.isEmpty && chat.isEmpty
+        } catch {
+            return false
+        }
+    }
+
+    public func dismissNotice() async {
+        notice = nil
+        await services.settings.set(MeetingFinalizationNotice(), for: SettingsKey.meetingFinalizationNotice(transcriptID))
+    }
+
+    public func openDraft() {
+        if let draft = notice?.notesLeftOn { onSuperseded(draft) }
     }
 
     // MARK: Summarise gating

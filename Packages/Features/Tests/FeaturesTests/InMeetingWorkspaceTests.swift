@@ -11,9 +11,9 @@ private final class HeldIntelligence: IntelligenceServicing {
     private let base = ScriptedIntelligence()
     private let waiting = OSAllocatedUnfairLock<[AsyncThrowingStream<ChatEvent, any Error>.Continuation]>(initialState: [])
     var asked: Int { waiting.withLock { $0.count } }
-    func release(_ index: Int, _ text: String) {
+    func release(_ index: Int, _ text: String, sources: [ChatSource] = []) {
         let continuation = waiting.withLock { $0[index] }
-        continuation.yield(.finished(text: text, sources: [], upTo: 40))
+        continuation.yield(.finished(text: text, sources: sources, upTo: 40))
         continuation.finish()
     }
     func availability() async -> IntelligenceAvailability { .available }
@@ -181,12 +181,60 @@ struct InMeetingWorkspaceTests {
         let final = Transcript(title: "Final", source: .meeting, meetingID: meetingID, revisionOf: draft.id)
         var services = services(held, [draft, final])
         services.meetings = InMemoryMeetings(items: [Meeting(id: meetingID, app: .zoom, startedAt: Date(), transcriptID: final.id)])
+        await services.settings.set(3.0, for: SettingsKey.meetingLiveStartOffset(draft.id))
         let chat = ChatModel.shared(for: draft.id, services: services)
         chat.ask("Catch me up")
         await settle { held.asked == 1 }
-        held.release(0, "Late answer")
+        held.release(0, "Late answer", sources: [ChatSource(kind: .transcript, label: "00:20", time: 20)])
         await settle { !chat.isAnswering }
-        #expect(try await services.workspace.chat.messages(for: final.id).map(\.text) == ["Late answer"])
+        let stored = try await services.workspace.chat.messages(for: final.id)
+        #expect(stored.map(\.text) == ["Late answer"])
+        #expect(stored.first?.sources.map(\.label) == ["00:23"])
+    }
+
+    @Test("notes typed on the draft after it was moved arrive on the recording's clock (B-77)")
+    func lateNotesAreShifted() async throws {
+        let meetingID = MeetingID()
+        let draft = Transcript(title: "Draft", source: .meeting, meetingID: meetingID)
+        let final = Transcript(title: "Final", source: .meeting, meetingID: meetingID, revisionOf: draft.id)
+        var services = services(ScriptedIntelligence(), [draft, final])
+        services.meetings = InMemoryMeetings(items: [Meeting(id: meetingID, app: .zoom, startedAt: Date(), transcriptID: final.id)])
+        await services.settings.set(3.0, for: SettingsKey.meetingLiveStartOffset(draft.id))
+        try await services.workspace.notes.save(TranscriptNotes(transcriptID: draft.id, markdown: "Decided [00:58]"))
+        let page = WorkspaceModel(transcriptID: draft.id, services: services)
+        let opened = OSAllocatedUnfairLock<TranscriptID?>(initialState: nil)
+        page.onSuperseded = { id in opened.withLock { $0 = id } }
+        await page.start()
+        #expect(opened.withLock { $0 } == final.id)
+        #expect(try await services.workspace.notes.notes(for: final.id)?.markdown == "Decided [01:01]")
+        await page.stop()
+    }
+
+    @Test("the finished transcript says its notes stayed on the draft, until they are moved or dismissed (B-69)")
+    func notesLeftOnDraftNotice() async throws {
+        let draft = TranscriptID()
+        let final = Transcript(title: "Final", source: .meeting)
+        let services = services(ScriptedIntelligence(), [final])
+        try await services.workspace.notes.save(TranscriptNotes(transcriptID: draft, markdown: "kept"))
+        let key = SettingsKey.meetingFinalizationNotice(final.id)
+        await services.settings.set(MeetingFinalizationNotice(notesLeftOn: draft), for: key)
+        let page = WorkspaceModel(transcriptID: final.id, services: services)
+        var opened: TranscriptID?
+        page.onSuperseded = { opened = $0 }
+        await page.refreshFinalizationNotice()
+        #expect(page.notice?.notesLeftOn == draft)
+        page.openDraft()
+        #expect(opened == draft)
+        // Nothing left on the draft: nothing to say.
+        try await services.workspace.notes.save(TranscriptNotes(transcriptID: draft, markdown: ""))
+        await page.refreshFinalizationNotice()
+        #expect(page.notice == nil)
+        await services.settings.set(MeetingFinalizationNotice(videoNotAttached: true), for: key)
+        await page.refreshFinalizationNotice()
+        #expect(page.notice?.videoNotAttached == true)
+        await page.dismissNotice()
+        await page.refreshFinalizationNotice()
+        #expect(page.notice == nil)
     }
 
     @Test("live sessions offer the three quick actions")

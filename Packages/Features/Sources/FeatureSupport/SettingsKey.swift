@@ -74,6 +74,10 @@ public enum SettingsKey {
     public static let meetingCompanion = "meetings.companion"
     /// `Bool`; show the one-time recording consent notice (default `true`).
     public static let meetingConsentNotice = "meetings.consentNotice"
+    /// `TimeInterval`; how long after the recording began a meeting's live draft did. Written when the meeting is finalized.
+    public static func meetingLiveStartOffset(_ draft: TranscriptID) -> String { "meetings.liveStartOffset.\(draft)" }
+    /// `MeetingFinalizationNotice` (JSON): what could not be done for this finished transcript.
+    public static func meetingFinalizationNotice(_ final: TranscriptID) -> String { "meetings.finalizationNotice.\(final)" }
     /// `String`; folder for meeting recordings (empty means the library default).
     public static let meetingStorageLocation = "meetings.storageLocation"
     /// `String` (UUID) of the active live-caption preset.

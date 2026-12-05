@@ -108,7 +108,11 @@ public final class ChatModel {
     /// A meeting can be finalized while its answer is written: the conversation has then moved to the final transcript.
     private func store(_ answer: ChatMessage) async {
         var answer = answer
-        if let final = await replacement() { answer.transcriptID = final }
+        if let final = await replacement() {
+            let offset = await services.settings.value(for: SettingsKey.meetingLiveStartOffset(transcriptID), as: TimeInterval.self)
+            answer = LiveClock.shifting(answer, by: offset ?? 0)
+            answer.transcriptID = final
+        }
         try? await services.workspace.chat.save(answer)
     }
 

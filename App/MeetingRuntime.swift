@@ -520,7 +520,7 @@ struct MeetingFinalization: Sendable {
                     engine: engine, diarizer: diarizer, embeddings: embeddings, matcher: DiarizationVoiceMatcher(),
                     transcripts: database.transcripts, meetings: database.meetings, media: database.media,
                     voiceProfiles: database.voiceProfiles, models: models, workspace: database.notes,
-                    attachments: database.attachments),
+                    attachments: database.attachments, chat: database.chat),
                 config: config)
             let progress = finalizer.progress()
             let follower = Task {
@@ -531,7 +531,14 @@ struct MeetingFinalization: Sendable {
             let draftID = context.job.transcriptID
             var draftLines: [Segment] = []
             if let draftID { draftLines = (try? await database.transcripts.segments(for: draftID)) ?? [] }
+            // Saved before anything moves, so what a page writes on the draft afterwards can be put on the right clock.
+            if let draftID, let directory = context.job.input,
+                let offset = (try? RecordingManifest.read(from: directory))?.liveStartOffset
+            {
+                await settings.set(offset, for: SettingsKey.meetingLiveStartOffset(draftID))
+            }
             let result = try await finalizer.run(job: context.job)
+            await keepNotice(of: result, draft: draftID)
             if let draftID, draftID != result.transcriptID {
                 await carryHighlights(from: draftID, lines: draftLines, to: result.transcriptID, directory: context.job.input)
             }
@@ -539,6 +546,22 @@ struct MeetingFinalization: Sendable {
             Task { await autoSummarize(result.transcriptID, draft: draft) }
             return JobHandlerResult(
                 transcriptID: result.transcriptID, title: MeetingFinalizer.title(for: result.meeting))
+        }
+    }
+
+    /// The finished transcript shows what could not be done (a later pass that succeeds clears it).
+    private func keepNotice(of result: FinalizationResult, draft: TranscriptID?) async {
+        var notice = MeetingFinalizationNotice()
+        for warning in result.warnings {
+            switch warning {
+            case .notesNotMoved: notice.notesLeftOn = draft
+            case .videoNotAttached: notice.videoNotAttached = true
+            default: break
+            }
+        }
+        let key = SettingsKey.meetingFinalizationNotice(result.transcriptID)
+        if await settings.value(for: key, as: MeetingFinalizationNotice.self) != nil || !notice.isEmpty {
+            await settings.set(notice, for: key)
         }
     }
 

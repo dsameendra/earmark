@@ -238,6 +238,43 @@ public struct WorkspaceFinalizingBanner: View {
     }
 }
 
+/// Says what could not be done when a meeting's transcript was made, and where the notes are.
+public struct WorkspaceNoticeBanner: View {
+    private let workspace: WorkspaceModel
+    public init(workspace: WorkspaceModel) { self.workspace = workspace }
+
+    public var body: some View {
+        if let notice = workspace.notice {
+            VStack(alignment: .leading, spacing: DSSpacing.xs) {
+                if notice.notesLeftOn != nil {
+                    message("Notes, files and chat could not be moved here. They are still on the live draft in the Library.")
+                }
+                if notice.videoNotAttached {
+                    message("All or part of the video could not be added. Its file is kept with the recording.")
+                }
+                HStack(spacing: DSSpacing.md) {
+                    if notice.notesLeftOn != nil {
+                        Button("Open live draft") { workspace.openDraft() }
+                            .accessibilityIdentifier("workspace.notice.openDraft")
+                    }
+                    Button("Dismiss") { Task { await workspace.dismissNotice() } }
+                        .accessibilityIdentifier("workspace.notice.dismiss")
+                }
+                .buttonStyle(.dsLink).font(DSTypography.caption)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, DSSpacing.md).padding(.vertical, DSSpacing.xs).background(DSColor.solidChrome)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("workspace.notice")
+        }
+    }
+
+    private func message(_ text: String) -> some View {
+        Label(text, systemImage: "exclamationmark.triangle")  // stock-chrome: warning glyph
+            .font(DSTypography.caption).foregroundStyle(DSColor.danger).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 /// Picks the icon-only or the title-and-icon label style at run time (the two styles are different types).
 private struct AnyLabelStyle: LabelStyle {
     let iconOnly: Bool

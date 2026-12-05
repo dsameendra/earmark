@@ -21,12 +21,16 @@ public struct CaptureConfiguration: Sendable, Equatable {
     public var chunkBufferCount: Int
     /// Consumer poll interval. The consumer is a normal task; the real-time producer never waits on it.
     public var pollInterval: Duration
+    /// Host time (`mach_absolute_time` units) that is `startSeconds` 0, shared by sources that must line up. Nil makes
+    /// the source's own first sample the origin.
+    public var originHostTime: UInt64?
 
     public init(
         chunkSeconds: TimeInterval = 0.1, silenceWindowSeconds: TimeInterval = 3, silenceThreshold: Float = 0,
         levelIntervalSeconds: TimeInterval = 0.05, ringSeconds: Double = 2, chunkBufferCount: Int = 64,
-        pollInterval: Duration = .milliseconds(10)
+        pollInterval: Duration = .milliseconds(10), originHostTime: UInt64? = nil
     ) {
+        self.originHostTime = originHostTime
         self.chunkSeconds = chunkSeconds
         self.silenceWindowSeconds = silenceWindowSeconds
         self.silenceThreshold = silenceThreshold
@@ -126,6 +130,7 @@ public final class AudioRenderSink: @unchecked Sendable {
             frames = min(frames, Int(buffer.mDataByteSize) / (MemoryLayout<Float>.size * channels))
         }
         guard totalChannels > 0, frames > 0, frames != Int.max else { return }
+        noteHost(hostTime)
         let scale = 1 / Float(totalChannels)
         var offset = 0
         while offset < frames {
@@ -145,15 +150,16 @@ public final class AudioRenderSink: @unchecked Sendable {
             ring.write(UnsafeBufferPointer(start: scratch, count: count))
             offset += count
         }
-        noteBlock(hostTime)
+        blocks.add(1, ordering: .relaxed)
     }
 
     /// Delivers interleaved Float32 frames; channels are averaged.
     public func deliver(interleaved samples: UnsafePointer<Float>, frames: Int, channels: Int, hostTime: UInt64) {
         guard frames > 0, channels > 0 else { return }
+        noteHost(hostTime)
         if channels == 1 {
             ring.write(UnsafeBufferPointer(start: samples, count: frames))
-            noteBlock(hostTime)
+            blocks.add(1, ordering: .relaxed)
             return
         }
         let scale = 1 / Float(channels)
@@ -169,14 +175,13 @@ public final class AudioRenderSink: @unchecked Sendable {
             ring.write(UnsafeBufferPointer(start: scratch, count: count))
             offset += count
         }
-        noteBlock(hostTime)
+        blocks.add(1, ordering: .relaxed)
     }
 
-    private func noteBlock(_ hostTime: UInt64) {
+    private func noteHost(_ hostTime: UInt64) {
         if hostTime != 0, firstHost.load(ordering: .relaxed) == 0 {
             firstHost.store(hostTime, ordering: .releasing)
         }
-        blocks.add(1, ordering: .relaxed)
     }
 }
 

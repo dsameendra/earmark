@@ -671,3 +671,19 @@ private final class ManualSleep: Sendable {
         #expect(model.captureState == .idle)
     }
 }
+
+@Suite @MainActor struct MeetingPolicySelectionTests {
+    @Test func selectionShowsAtOnceAndKeepsTheRestOfThePolicy() async {
+        let store = InMemorySettingsStore()
+        await store.set(MeetingPolicy(app: .zoom, recordVideo: true), for: SettingsKey.meetingPolicy(MeetingApp.zoom.rawValue))
+        let (model, _, _, _) = make(store: store)
+        await model.loadPolicies()
+        model.select(.autoTranscribe, for: .zoom)
+        #expect(model.policy(for: .zoom).behavior == .autoTranscribe)
+        #expect(
+            await eventually {
+                let saved = await store.value(for: SettingsKey.meetingPolicy(MeetingApp.zoom.rawValue), as: MeetingPolicy.self)
+                return saved?.behavior == .autoTranscribe && saved?.recordVideo == true
+            })
+    }
+}

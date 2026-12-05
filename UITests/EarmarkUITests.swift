@@ -486,6 +486,8 @@ final class EarmarkUITests: XCTestCase {
         // Menu items carry no custom identifier; the first section is Zoom's.
         let auto = app.menuItems["Auto-transcribe + record"].firstMatch
         XCTAssertTrue(auto.waitForExistence(timeout: 5), "policy choices must open")
+        Thread.sleep(forTimeInterval: 1)
+        capture(app, "meetings-policy-open")
         auto.click()
         Thread.sleep(forTimeInterval: 1)
         capture(app, "meetings-policy-after")

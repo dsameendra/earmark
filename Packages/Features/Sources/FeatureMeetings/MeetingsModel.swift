@@ -526,6 +526,14 @@ public final class MeetingsModel {
         await settings.set(policy, for: SettingsKey.meetingPolicy(app.rawValue))
     }
 
+    /// The Detection menu's selection: shown at once, then saved.
+    public func select(_ behavior: MeetingBehavior, for app: MeetingApp) {
+        var shown = policy(for: app)
+        shown.behavior = behavior
+        policies[app] = shown
+        Task { await setBehavior(behavior, for: app) }
+    }
+
     /// MTG-AC-17: flips between auto-record and ask-first for the app.
     public func toggleAutoRecord(for app: MeetingApp) async {
         await setBehavior(policy(for: app).behavior == .autoTranscribeAndRecord ? .askFirst : .autoTranscribeAndRecord, for: app)

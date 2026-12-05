@@ -522,6 +522,15 @@ enum RecordingFinisher {
     static func finish(directory: URL, manifest input: RecordingManifest, finalize: Bool = true) -> Outcome {
         var manifest = input
         let fm = FileManager.default
+        // A crash skips `stop()`, which drops a computer track of nothing but zeros: do the same here, before mixing. A manifest
+        // still saying "recording" is the only one `stop()` never saw. A track that cannot be read is left alone.
+        if input.state == .recording, manifest.tracks.contains(where: { $0.role == .remote }) {
+            let url = directory.appendingPathComponent(MeetingRecorder.remoteFile)
+            if isSilent(url) {
+                manifest.tracks.removeAll { $0.role == .remote }
+                try? fm.removeItem(at: url)
+            }
+        }
         var kept: [RecordingTrack] = []
         var audioURLs: [URL] = []
         var longestFrames = 0
@@ -574,6 +583,16 @@ enum RecordingFinisher {
         let prefix = manifest.relativeDirectory.map { $0.hasSuffix("/") ? $0 : $0 + "/" } ?? ""
         let published = kept.map { RecordingTrack(role: $0.role, relativePath: prefix + $0.relativePath) }
         return Outcome(recording: Recording(tracks: published, duration: duration), manifest: manifest, mixError: mixError)
+    }
+
+    /// True only when the whole track was read and every sample is zero.
+    private static func isSilent(_ url: URL) -> Bool {
+        guard (try? CAFTrackRecovery.repair(url)) != nil, let reader = try? CAFTrackReader(url: url) else { return false }
+        defer { reader.close() }
+        while reader.framesRemaining > 0 {
+            guard let samples = try? reader.read(maxFrames: 16_384), !samples.isEmpty, samples.allSatisfy({ $0 == 0 }) else { return false }
+        }
+        return true
     }
 }
 

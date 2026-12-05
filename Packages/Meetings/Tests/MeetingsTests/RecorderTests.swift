@@ -199,6 +199,32 @@ struct RecorderTests {
         #expect(RecordingRecovery.interruptedDirectories(in: root).isEmpty)
     }
 
+    @Test("recovery drops a computer track of nothing but zeros, as a normal stop does (B-83)", arguments: [false, true])
+    func recoverySilentTrack(heard: Bool) async throws {
+        let root = tempDirectory("root")
+        let dir = root.appendingPathComponent("m1")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        // Left open, as a crash leaves them. The silent microphone is never dropped.
+        let mic = try CAFTrackWriter(url: dir.appendingPathComponent("mic.caf"))
+        try mic.append([Float](repeating: 0, count: 16_000))
+        let remote = try CAFTrackWriter(url: dir.appendingPathComponent("remote.caf"))
+        var samples = [Float](repeating: 0, count: 16_000)
+        if heard { samples[15_999] = 2.0 / 32767 }  // the quietest sound there is, at the very end
+        try remote.append(samples)
+        try mic.flush()
+        try remote.flush()
+        try RecordingManifest(
+            version: 1, meetingID: MeetingID(), app: .zoom, startedAt: Date(), state: .recording,
+            tracks: [RecordingTrack(role: .mic, relativePath: "mic.caf"), RecordingTrack(role: .remote, relativePath: "remote.caf")],
+            includesVideo: false, wantsMix: true, keepSeparateTracks: true, duration: 0, bookmarks: [], haltedReason: nil,
+            relativeDirectory: nil
+        ).write(to: dir)
+        let recovered = try #require(await RecordingRecovery.recover(in: root, meetings: InMemoryMeetings()).first)
+        let roles = Set(recovered.meeting.recording?.tracks.map(\.role) ?? [])
+        #expect(roles == (heard ? [.mic, .remote, .mix] : [.mic, .mix]))
+        #expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent("remote.caf").path) == heard)
+    }
+
     @Test("recovery keeps an existing meeting record and ignores finalized recordings")
     func recoveryExistingMeeting() async throws {
         let root = tempDirectory("root")

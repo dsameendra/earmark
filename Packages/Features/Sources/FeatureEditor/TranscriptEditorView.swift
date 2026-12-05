@@ -410,19 +410,26 @@ private struct EditorContent: View {
         guard workspace.isLive else {
             if wasLive {
                 wasLive = false
-                model.setReadOnly(false)
+                model.setLiveSession(false)
                 await model.refreshSegmentsFromStore()
             }
             return
         }
         wasLive = true
-        model.setReadOnly(true)
+        model.setLiveSession(true)
+        // At most one reload a second, and always one after the last line: skipping lines would leave the newest unseen.
         let lines = services.live.lines()
-        var last = ContinuousClock.now
-        for await _ in lines {
-            if ContinuousClock.now - last < .seconds(1) { continue }
-            last = .now
+        let (changes, signal) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+        let forward = Task {
+            for await _ in lines { signal.yield() }
+            signal.finish()
+        }
+        defer { forward.cancel() }
+        await model.refreshSegmentsFromStore()
+        for await _ in changes {
             await model.refreshSegmentsFromStore()
+            try? await Task.sleep(for: .seconds(1))
+            if Task.isCancelled { return }
         }
     }
 
@@ -432,6 +439,11 @@ private struct EditorContent: View {
             EmptyState(
                 systemImage: "text.bubble", title: "Transcribing",
                 message: "Text appears here as each part of the recording is transcribed. You can already play the recording.")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if model.visibleSegments.isEmpty && model.isLiveSession {
+            EmptyState(
+                systemImage: "text.bubble", title: "Listening",
+                message: "Text appears here a few seconds after it is said.")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if model.visibleSegments.isEmpty && model.transcriptionInterrupted {
             EmptyState(

@@ -125,6 +125,14 @@ public final class TranscriptEditorModel {
     public var isReadOnly: Bool { explicitReadOnly || transcriptionJob != nil }
     public func setReadOnly(_ value: Bool) { explicitReadOnly = value }
 
+    /// A meeting or live caption session is writing this transcript now.
+    public private(set) var isLiveSession = false
+    public func setLiveSession(_ live: Bool) {
+        isLiveSession = live
+        setReadOnly(live)
+        if live { followsLatest = true }
+    }
+
     /// The file-transcription job that is still writing (or stopped writing) this transcript; `nil` for a finished transcript.
     public internal(set) var transcriptionJob: Job?
     /// Live mode: keep the newest segment in view until the user scrolls up.

@@ -171,8 +171,11 @@ extension TranscriptEditorModel {
         liveTailToken += 1
     }
 
+    /// Text is still arriving, from a file job or a live session, so the list follows it.
+    public var isReceivingText: Bool { isTranscribing || isLiveSession }
+
     public func userScrolledAwayFromLatest() {
-        guard isTranscribing, followsLatest else { return }
+        guard isReceivingText, followsLatest else { return }
         followsLatest = false
     }
 }

@@ -89,6 +89,8 @@ public actor MeetingSessionController {
         var recordingStartedAt: Date?
         /// The host time the recording counts from, when the sources share it.
         var captureOrigin: UInt64?
+        /// The live transcript counts on the recording's clock.
+        var liveSharesClock = false
         var startedLive = false
         var liveTranscriptID: TranscriptID?
         var bookmarks: [RecordingManifest.Bookmark] = []
@@ -288,6 +290,7 @@ public actor MeetingSessionController {
     /// started that long after the recorder did.
     private func noteLiveStart(_ state: inout Active, sharesClock: Bool) async {
         guard let began = state.recordingStartedAt else { return }
+        state.liveSharesClock = sharesClock
         await state.recorder?.setLiveStartOffset(sharesClock ? 0 : max(0, clock.now().timeIntervalSince(began)))
     }
 
@@ -510,6 +513,9 @@ public actor MeetingSessionController {
         header.title = MeetingFinalizer.title(for: state.meeting)
         header.source = .meeting
         header.meetingID = state.meeting.id
+        // The live page reads "now" as the time since the transcript was created (Insert time, slide marks, bookmarks),
+        // so on a shared clock the draft starts when the recording did.
+        if state.liveSharesClock, let began = state.recordingStartedAt { header.createdAt = began }
         try? await transcripts.save(header)
     }
 

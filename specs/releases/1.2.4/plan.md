@@ -407,7 +407,7 @@ Status on `feature/1.2.4`, 2026-12-05. "Done" means code and unit tests; nothing
 | A computer-audio track of only zeros is not claimed after a normal stop (crash recovery unchanged; the captured-app label is Stage 2) | B-83 (silent track) |
 | The tap is rebuilt after an audio service restart (not tried on hardware) | B-13 |
 | Lane times jump forward by what a restart lost; live engines and the diarizer follow the jump (not tried on hardware; a stall with no restart is still compressed, which needs spike E11) | B-09, B-19, B-20 |
-| Two live lanes, the recorder and a meeting's captions count from one host time; a slow computer-audio start keeps the microphone (not tried on hardware) | B-15, B-18 |
+| Two live lanes, the recorder and a meeting's captions count from one host time; a slow computer-audio start keeps the microphone; a recorded meeting's draft starts when the recording does (not tried on hardware) | B-15, B-18 |
 
 Not done in Stage 1: items waiting for hardware (B-06, B-07, B-10, B-11, the rest of B-05, B-53 with spike S7, the B-43 screenshot); B-76 (theoretical, needs a transactional save). B-82 belongs to Stage 5. SCR-022 is applied only as marked in its file; SCR-023 is not applied.
 

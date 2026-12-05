@@ -649,6 +649,8 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
             // The user may pin, file, rename or delete the transcript while it is still being written.
             if let stored = try await transcripts.transcript(id) {
                 header.title = stored.title
+                // A meeting moves its draft's start back to the recording's.
+                header.createdAt = stored.createdAt
                 // A meeting marks its live transcript as its own; a later checkpoint must not take that back.
                 header.source = stored.source
                 header.meetingID = stored.meetingID

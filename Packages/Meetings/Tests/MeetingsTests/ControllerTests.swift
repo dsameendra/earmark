@@ -341,6 +341,19 @@ struct ControllerTests {
         await rig.controller.stopSession()
     }
 
+    @Test("on a shared clock the draft starts when the recording did, so times inserted on its page match")
+    func draftStartsWithTheRecording() async throws {
+        let rig = Rig()
+        rig.sources.shares.withLock { $0 = true }
+        let began = rig.clock.now()
+        // The draft is created later than the recording: engines take a while to load.
+        try await rig.transcripts.save(
+            Transcript(id: rig.live.transcriptID, title: "Live captions now", source: .liveCaptions, createdAt: began.addingTimeInterval(8)))
+        await rig.controller.startSession(app: .zoom, transcribe: true, record: true)
+        #expect(try await rig.transcripts.transcript(rig.live.transcriptID)?.createdAt == began)
+        await rig.controller.stopSession()
+    }
+
     @Test("a computer audio source that is slow to start does not cost the start of the microphone")
     func slowRemoteStart() async throws {
         let rig = Rig()

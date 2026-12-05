@@ -122,8 +122,7 @@ public actor MeetingSessionController {
     private var stops = 0
     /// The meeting's live session is starting and not yet recorded on `active`; it already belongs to the meeting.
     private var liveStartPending = false
-    /// The meeting being started, so a stop that arrives meanwhile knows which one it stopped.
-    public private(set) var startingMeetingID: MeetingID?
+    private var startingMeetingID: MeetingID?
     /// The app whose session is being started, and whether the detector reported its meeting over meanwhile. Without
     /// this an `.ended` that lands while the (slow, suspending) start is in flight is dropped and the recording runs on.
     private var startingApp: MeetingApp?
@@ -166,6 +165,8 @@ public actor MeetingSessionController {
     /// A session is starting, stopping or taking over the captions.
     public var isBusy: Bool { starting || stops > 0 || attaching }
     /// Something quitting now would cut short.
+    /// The running or starting meeting, so a stop that arrives during a start knows which one it stopped.
+    public var activeOrStartingMeetingID: MeetingID? { active?.info.meetingID ?? startingMeetingID }
     public var hasUnfinishedWork: Bool { active != nil || isBusy }
 
     /// Waits for a start or stop in flight, never longer than `timeout`. Returns false when it ran out.

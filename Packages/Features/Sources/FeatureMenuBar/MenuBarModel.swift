@@ -283,7 +283,14 @@ public final class MenuBarModel {
     /// Starts dictation, or finishes the running session (MENU-AC-02: status shows "Dictation armed" while listening).
     public func toggleDictation() async { await services.dictation?.toggle() }
 
-    public func stopLive() async { _ = await services.live.stop() }
+    /// Captions that belong to a meeting (even one still starting) are only ever stopped with the whole meeting.
+    public func stopLive() async {
+        if let capture = services.meetingCapture, await capture.ownsLiveSession() {
+            _ = await capture.stop()
+            return
+        }
+        _ = await services.live.stop()
+    }
 
     /// The "Toggle live captions" shortcut: stops running captions, else starts them with the source last chosen in Live.
     /// While a meeting owns the captions it does nothing, so a captions key never ends a recording.

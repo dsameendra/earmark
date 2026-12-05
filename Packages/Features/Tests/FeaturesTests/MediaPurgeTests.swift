@@ -56,6 +56,15 @@ private func exists(_ root: URL, _ relative: String) -> Bool { FileManager.defau
         #expect(try await meetings.meetings().isEmpty)
     }
 
+    @Test func deletedRevisionsAreOneRowForAMeetingOnly() async throws {
+        for source in [TranscriptSource.meeting, .file] {
+            let draft = Transcript(title: "M", source: source, deletedAt: Self.deletedAt)
+            let final = Transcript(title: "M", source: source, revisionOf: draft.id, deletedAt: Self.deletedAt)
+            let rows = try await InMemoryTranscripts(items: [draft, final]).list(LibraryQuery(deletedOnly: true))
+            #expect(rows.count == (source == .meeting ? 1 : 2))
+        }
+    }
+
     @Test func purgeRemovesOwnedMeetingRecordingFilesAndFolder() async throws {  // B2
         let root = try tempRoot()
         defer { try? FileManager.default.removeItem(at: root) }

@@ -242,6 +242,33 @@ struct TranscriptRepositoryTests {
         #expect(try await repo.transcript(pair.draft.id) == nil)
     }
 
+    /// The finalizer copies the draft's deletion, so both rows are marked.
+    @Test func aMeetingWhoseRowsAreBothDeletedIsListedOnce() async throws {
+        let db = try makeDB()
+        let repo = db.transcripts
+        var pair = try await meetingPair(repo)
+        pair.draft.deletedAt = Date(timeIntervalSince1970: 100)
+        pair.final.deletedAt = Date(timeIntervalSince1970: 100)
+        try await repo.save(pair.draft)
+        try await repo.save(pair.final)
+        #expect(try await repo.list(LibraryQuery(deletedOnly: true)).map(\.id) == [pair.final.id])
+    }
+
+    @Test func aDeletedRevisionThatIsNotAMeetingKeepsBothRows() async throws {
+        let db = try makeDB()
+        let repo = db.transcripts
+        var original = makeTranscript()
+        original.source = .file
+        original.deletedAt = Date(timeIntervalSince1970: 100)
+        var revision = makeTranscript()
+        revision.source = .file
+        revision.revisionOf = original.id
+        revision.deletedAt = Date(timeIntervalSince1970: 100)
+        try await repo.save(original)
+        try await repo.save(revision)
+        #expect(try await repo.list(LibraryQuery(deletedOnly: true)).count == 2)
+    }
+
     @Test func retentionPurgeTakesTheDraftAndCountsTheMeetingOnce() async throws {
         let db = try makeDB()
         let repo = db.transcripts

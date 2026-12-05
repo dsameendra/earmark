@@ -548,9 +548,9 @@ public final class MeetingsModel {
         guard !isEnteringCapture else { return }
         isEnteringCapture = true
         defer { isEnteringCapture = false }
-        let pending = pendingRecording
         await consent.acknowledge()
-        guard let pending, !captureState.isActive else { return }
+        // Read after the await: the meeting may have ended, or the request been cancelled, meanwhile.
+        guard let pending = pendingRecording, !captureState.isActive else { return }
         pendingRecording = nil
         await begin(pending.app, mode: pending.mode, targetBundleID: pending.targetBundleID)
     }

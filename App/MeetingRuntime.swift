@@ -266,8 +266,7 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
 
     func stop() async -> TranscriptID? {
         publish(.stopping)
-        var meetingID = await controller.currentSession?.meetingID
-        if meetingID == nil { meetingID = await controller.startingMeetingID }
+        let meetingID = await controller.activeOrStartingMeetingID
         await controller.stopSession()
         publish(.idle)
         guard let meetingID else { return nil }

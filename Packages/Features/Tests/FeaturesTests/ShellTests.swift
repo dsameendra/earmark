@@ -177,5 +177,9 @@ private struct MockModelManagerForTests: ModelManaging {
         await shell.meetings.startCapture(.zoom, mode: .transcribeAndRecord)
         #expect(shell.meetings.pendingRecording != nil)
         #expect(shown == 1 && shell.selection == .meetings)
+        // The reopened window restores the stored section: it must not replace the one just chosen.
+        await services.settings.set("library", for: SettingsKey.lastSection)
+        await shell.restore()
+        #expect(shell.selection == .meetings)
     }
 }

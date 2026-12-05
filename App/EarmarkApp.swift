@@ -63,7 +63,6 @@ struct EarmarkApp: App {
                     .environment(\.accessibilityPolicyOverride, UITestConfiguration.accessibilityPolicy)
                     .background(UITestWindowPlacement())
                     .onboardingLauncher(settings: environment.services.settings)
-                    .mainWindowOpener(environment.shell)
                     .background { if let packs = environment.translationPacks { TranslationPackHost(installer: packs) } }
                     .tint(DSColor.accent)
             }

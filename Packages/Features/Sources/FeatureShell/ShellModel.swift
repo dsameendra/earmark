@@ -40,6 +40,7 @@ public final class ShellModel {
 
     @ObservationIgnored public let services: AppServices
     @ObservationIgnored private let persistence: SectionPersistence
+    @ObservationIgnored private var hasSelected = false
     @ObservationIgnored private var liveFollower: Task<Void, Never>?
 
     public init(services: AppServices) {
@@ -110,11 +111,16 @@ public final class ShellModel {
     }
 
     /// Restores the last-used section (Home on first launch).
-    public func restore() async { selection = await persistence.load() }
+    /// A section already chosen (also the one a reopened window was brought forward for) is kept.
+    public func restore() async {
+        let stored = await persistence.load()
+        if !hasSelected { selection = stored }
+    }
 
     /// Selects `section` and remembers it.
     public func select(_ section: AppSection) {
         isQuickOpenPresented = false
+        hasSelected = true
         selection = section
         openedTranscript = nil
         if section == .library { Task { await sidebar.reloadPinned() } }

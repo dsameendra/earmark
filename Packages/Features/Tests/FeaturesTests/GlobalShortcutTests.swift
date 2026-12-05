@@ -61,6 +61,15 @@ private final class FakeHotkeys: HotkeyServicing {
         #expect(capture.stopCount == 0)
     }
 
+    @Test func menuStopCaptionsStopsTheWholeMeetingThatOwnsThem() async {
+        let capture = FakeCapture()
+        var services = AppServices.preview()
+        services.meetingCapture = capture
+        capture.setOwnsLive(true)
+        await MenuBarModel(services: services).stopLive()
+        #expect(capture.stopCount == 1)
+    }
+
     @Test func meetingShortcutTranscribesTheDetectedMeetingThenStopsIt() async {
         let capture = FakeCapture()
         var services = AppServices.preview()

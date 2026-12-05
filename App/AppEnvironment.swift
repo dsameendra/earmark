@@ -122,7 +122,8 @@ final class AppEnvironment {
         // Quitting during a meeting stops and finalizes it (recorder closed, live transcript saved, finalization queued)
         // instead of leaving a half-written recording for the next launch to repair.
         AppDelegate.terminationWork = {
-            guard await controller.currentSession != nil else { return }
+            // Also a meeting that is still starting or stopping: `shutdown` waits for it, within a bound.
+            guard await controller.hasUnfinishedWork else { return }
             await controller.shutdown()
         }
         Task {

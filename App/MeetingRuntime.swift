@@ -256,8 +256,8 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
         clearNotices()
         publish(.starting)
         let video = mode.recordsAudio ? await policies.policy(for: app).recordVideo : false
-        await controller.startSession(app: app, transcribe: true, record: mode.recordsAudio, video: video)
-        guard await controller.currentSession != nil else {
+        let started = await controller.startSession(app: app, transcribe: true, record: mode.recordsAudio, video: video)
+        guard started else {
             let reason = lastFailure.withLock { $0 } ?? "The capture could not start. Check the microphone and audio permissions."
             publish(.failed(reason))
             throw AppError.other(reason)
@@ -266,7 +266,8 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
 
     func stop() async -> TranscriptID? {
         publish(.stopping)
-        let meetingID = await controller.currentSession?.meetingID
+        var meetingID = await controller.currentSession?.meetingID
+        if meetingID == nil { meetingID = await controller.startingMeetingID }
         await controller.stopSession()
         publish(.idle)
         guard let meetingID else { return nil }

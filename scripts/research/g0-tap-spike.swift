@@ -14,6 +14,7 @@
 //   --follow update|rebuild|off   when the matching processes change (default off)
 //   --tap-only        aggregate without the output device (default: with it, as Earmark does today)
 //   --seconds <n>     how long (default 60)
+//   --no-start        E8: create the tap, aggregate and IOProc but never start them
 //
 // This is a spike tool, not product code: the audio callback takes a lock, and matching by bundle ID prefix is good
 // enough to choose test processes, not to attribute them.
@@ -143,6 +144,7 @@ struct Options {
     var follow = "off"
     var tapOnly = false
     var seconds = 60
+    var noStart = false
 }
 
 final class Tap {
@@ -250,6 +252,10 @@ final class Tap {
             return
         }
         proc = id
+        if options.noStart {
+            print("created and not started: rate \(rate), processes \(objects.count)")
+            return
+        }
         let started = AudioDeviceStart(aggregate, id)
         print("started: status \(started), rate \(rate), processes \(objects.count)")
     }
@@ -360,6 +366,7 @@ case "capture":
         case "--follow": options.follow = value()
         case "--tap-only": options.tapOnly = true
         case "--seconds": options.seconds = Int(value()) ?? 60
+        case "--no-start": options.noStart = true
         default: fail("unknown option \(arguments[index])")
         }
         index += 1

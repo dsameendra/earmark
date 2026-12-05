@@ -135,6 +135,8 @@
         func levels() async -> MeetingLevels? { isCapturing ? MeetingLevels(microphone: 0.44, computer: 0.66) : nil }
 
         func ownsLiveSession() async -> Bool { isCapturing }
+
+        func recordingFreeBytes() async -> Int64? { 120_000_000_000 }
     }
 
     /// A live session that is the mock meeting's own transcript while it captures.

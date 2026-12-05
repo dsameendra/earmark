@@ -157,6 +157,24 @@ public enum MeetingVideoQuality: String, Codable, Sendable, CaseIterable {
         case .sharp: "Estimate: up to about 1.8 GB per hour"
         }
     }
+    /// What the free space means for video at this quality. The thresholds are the recorder's: nothing starts below
+    /// 1 GB, and video stops while there is still 200 MB plus as much as it has written, so it can be joined afterwards.
+    /// The hours are an estimate from the bit rate.
+    public func roomNote(freeBytes: Int64) -> String {
+        let free = freeBytes.formatted(.byteCount(style: .file))
+        let minimumToRecord: Int64 = 1_000_000_000
+        guard freeBytes >= minimumToRecord else {
+            return "\(free) free: not enough to record. At least 1 GB is needed."
+        }
+        let hourly: Int64 = Int64(bitRate / 8) * 3600
+        let margin: Int64 = 200_000_000
+        let forVideo: Int64 = (freeBytes - margin) / 2
+        let hours: Int64 = forVideo / hourly
+        let joining = "Joining it afterwards needs as much again."
+        if hours < 1 { return "\(free) free: less than an hour of video at this quality. \(joining)" }
+        let unit = hours == 1 ? "hour" : "hours"
+        return "\(free) free: room for about \(hours) \(unit) of video at this quality. \(joining)"
+    }
     /// Small on a Mac with 8 GB of memory or less, otherwise Standard.
     public static func suggested(physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) -> MeetingVideoQuality {
         physicalMemory <= 8 * 1_073_741_824 ? .small : .standard
@@ -178,10 +196,28 @@ public struct MeetingLevels: Sendable, Equatable {
 public struct MeetingSourceChoice: Codable, Sendable, Equatable {
     /// Only the choices proven to work today. Several apps wait for per-app audio (plan Stage 2).
     public enum ComputerAudio: String, Codable, Sendable, CaseIterable {
-        case meetingApp, allApps
+        case meetingApp, allApps, off
     }
     public var computerAudio: ComputerAudio
-    public init(computerAudio: ComputerAudio = .meetingApp) { self.computerAudio = computerAudio }
+    public var microphone: Bool
+    /// The spoken language of this app's meetings; `nil` follows Settings.
+    public var captionLanguage: LanguageMode?
+    public init(computerAudio: ComputerAudio = .meetingApp, microphone: Bool = true, captionLanguage: LanguageMode? = nil) {
+        self.computerAudio = computerAudio
+        self.microphone = microphone
+        self.captionLanguage = captionLanguage
+    }
+    /// A capture needs at least one audio part.
+    public var isValid: Bool { microphone || computerAudio != .off }
+
+    private enum CodingKeys: String, CodingKey { case computerAudio, microphone, captionLanguage }
+    /// A value saved before a field existed keeps what it did say.
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        computerAudio = try values.decodeIfPresent(ComputerAudio.self, forKey: .computerAudio) ?? .meetingApp
+        microphone = try values.decodeIfPresent(Bool.self, forKey: .microphone) ?? true
+        captionLanguage = try values.decodeIfPresent(LanguageMode.self, forKey: .captionLanguage)
+    }
 }
 
 /// Starts and stops a meeting capture: dual-track audio (mic = "You", remote diarized), live transcript, optional
@@ -215,6 +251,8 @@ public protocol MeetingCapturing: Sendable {
     func levels() async -> MeetingLevels?
     /// A bookmark at the current time of the running capture.
     func bookmarkMoment() async
+    /// Free space on the disk recordings are written to; `nil` when it cannot be read.
+    func recordingFreeBytes() async -> Int64?
 }
 
 extension MeetingCapturing {
@@ -227,6 +265,7 @@ extension MeetingCapturing {
     public func setVideo(_ on: Bool) async {}
     public func levels() async -> MeetingLevels? { nil }
     public func bookmarkMoment() async {}
+    public func recordingFreeBytes() async -> Int64? { nil }
 
     public func start(app: MeetingApp, mode: MeetingCaptureMode, targetBundleID: String?) async throws {
         try await start(app: app, mode: mode)

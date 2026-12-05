@@ -46,6 +46,8 @@ public final class MenuBarModel {
     /// The two caption switches offered while a meeting runs; the overlay is `nil` where it is unavailable.
     public private(set) var meetingOverlayEnabled: Bool?
     public private(set) var showsMeetingTranscript = true
+    /// The meeting's live transcription is paused (never the user's own captions).
+    public private(set) var meetingTranscriptionPaused = false
     /// The running session writes a transcript, so there is a page to open for notes and chat.
     public private(set) var hasLiveTranscript = false
     /// The one-time headphone suggestion for captions started here.
@@ -120,6 +122,23 @@ public final class MenuBarModel {
         followCaptureAndPreferences()
     }
 
+    /// The running meeting has a live transcript of its own that can be paused.
+    public var canPauseMeetingTranscription: Bool { isMeetingActive && meetingOwnsLive && services.liveExtras != nil }
+
+    public func setMeetingTranscriptionPaused(_ paused: Bool) async {
+        guard canPauseMeetingTranscription, let extras = services.liveExtras,
+            await services.meetingCapture?.ownsLiveSession() == true
+        else { return }
+        await extras.setPaused(paused)
+        await refreshMeetingPause()
+    }
+
+    private func refreshMeetingPause() async {
+        guard let extras = services.liveExtras else { return }
+        let paused = await extras.isPaused()
+        meetingTranscriptionPaused = canPauseMeetingTranscription && paused
+    }
+
     private func reloadCaptionSwitches() async {
         showsMeetingTranscript = await services.settings.value(for: SettingsKey.meetingShowsTranscript, as: Bool.self) ?? true
         if let extras = services.liveExtras { meetingOverlayEnabled = await extras.isOverlayEnabled() }
@@ -160,6 +179,16 @@ public final class MenuBarModel {
                             self?.inputs.isRecordingMeeting = false
                             self?.inputs.isTranscribingMeeting = false
                         }
+                        await self?.refreshMeetingPause()
+                    }
+                })
+        }
+        if let extras = services.liveExtras {
+            let notices = extras.notices()
+            tasks.append(
+                Task { [weak self] in
+                    for await notice in notices where notice.kind == .paused || notice.kind == .resumed {
+                        await self?.refreshMeetingPause()
                     }
                 })
         }

@@ -454,14 +454,14 @@ On `feature/1.2.4-meetings`, 2026-12-05. Entry: the owner chose M3 and popover A
 
 | Task | State |
 |---|---|
-| 3.1 Home | Done: hero, per-app detection choices, other calls, grid. Cards show a symbol for what was kept, not a video thumbnail or waveform |
-| 3.2 Running meeting and ready card | Partly. Microphone (device only), Computer audio (meeting app or All apps, popover) and Video (Off or Meeting window, the same switch as Settings) chosen before the start and remembered per app; notes in the centre, Transcript inspector, bookmark, countdown, notices, Stop. **Not done:** changing sources while running (G0, Stage 4), turning microphone or computer audio off, caption language on the ready card, size estimate against free space, level meters, "Records: …" with Change on candidates |
-| 3.3 Captions | In-app transcript and floating overlay shown or hidden independently, on the meeting screen and menu bar. **Not done:** Pause transcription |
-| 3.4 Naming and routing | SCR-023 applied; name on the ready card and the meeting screen; transcript view has Back to meeting and Stop. **Not done:** naming a Live captions session on the Live screen |
+| 3.1 Home | Done: hero, per-app detection choices, other calls, grid. A card with saved video shows a still from the file; others show a symbol, not a waveform |
+| 3.2 Running meeting and ready card | Done as far as no gate is needed. Microphone (Off or device), Computer audio (meeting app, All apps or Off), Video (Off or Meeting window, the same switch as Settings) and Caption language chosen before the start and remembered per app; Start disabled with both audio parts off; video size beside free space; "Records: …" with Change on listed and detected calls (Change picks between the three choices, not a browser); notes in the centre, Transcript inspector, level meters while recording, bookmark, countdown, notices, Stop. A transcribe-only meeting has no meters. **Not done:** changing sources while running (G0, Stage 4), choosing which browser |
+| 3.3 Captions | In-app transcript and floating overlay shown or hidden independently, and Pause transcription, on the meeting screen and menu bar. Pausing does not pause recording, so the final transcript of a recorded meeting includes the paused stretch (said in the interface) |
+| 3.4 Naming and routing | SCR-023 applied; name on the ready card and the meeting screen; transcript view has Back to meeting and Stop; a saved Live captions session can be named on the Live screen |
 | 3.5 Test support | `-EarmarkTestMeetingState` and `-EarmarkTestMeetings`; three UI tests written and compiled, **not run** |
 | 3.6 Verify and release | AppCore, Meetings, LiveCaptions, Persistence and Features tests pass (`SeekLatencyTests` and `EditorRenderTests` skipped); the app and UI test bundle build (Xcode 27). Title is tested across checkpoint, transcribe-only stop, finalization, re-run and recovery. Gate G3 is open |
 
-Until the fan-out is wired (N7) the computer audio choice changes the recording only: the live transcript still hears all computer audio, and the interface says so. B-56 has code: the Video control is on the page, including for browser calls.
+Until the fan-out is wired (N7), choosing the meeting app or All apps changes the recording only: the live transcript still hears all computer audio, and the interface says so. Off leaves computer audio out of both. B-56 has code: the Video control is on the page, including for browser calls.
 
 Layouts were checked with offscreen renders of the views (home wide, narrow, dark and empty; meeting screen; return bar), not window screenshots. Not seen: the popover, menus, the toolbar, hover and focus, the transcript view with the return bar, the menu bar switches, Reduce Motion, Reduce Transparency and Increase Contrast. Not compiled with Xcode 26.
 
@@ -478,13 +478,27 @@ On `feature/1.2.4-workspace`, 2026-12-05. Everything here was proven with unit t
 | 5.5 Contention, 5.6 | Not started (S5, G5) |
 | 4.2 Recorder | Video events (starting, recording, paused, resumed, window closed, failed, disk low) through the recorder. **No picker, no region.** The ScreenCaptureKit recorder reports only failures: paused and window closed are driven by fakes until S3 |
 | 4.3 Mid-meeting | Off or Meeting window while recording, for that meeting only; each stretch is its own file, joined onto the audio timeline after the meeting; an unreadable piece is kept and listed. **Not done:** changing to another window or screen |
-| 4.4 Presets and disk | Small, Standard, Sharp in Settings and the ready card, Small suggested on 8 GB, sizes labelled as estimates; video does not start, or stops before audio, when space is low. **Not done:** free space beside the estimate, attaching old silent videos (decision 13) |
+| 4.4 Presets and disk | Small, Standard, Sharp in Settings and the ready card, Small suggested on 8 GB, sizes labelled as estimates; video does not start, or stops before audio, when space is low. Free space is shown beside the estimate. **Not done:** attaching old silent videos (decision 13) |
 | 4.5 Interface | Video control and its states on the meeting screen, with retry. The menu bar has no video control |
 | 4.1, 4.6 | Not started (spikes, G4). Gate GV is open |
 
 Intelligence, Meetings and Features tests pass (`SeekLatencyTests` and `EditorRenderTests` skipped, screen locked); the app and the UI test bundle build (Xcode 27). UI tests were updated and added, **not run**. Not compiled with Xcode 26.
 
 To check on screen and hardware: the inspector at both widths (chat is narrow at 270 points), drop and file picker, the companion over another app, video off and on during a real meeting, and the joined movie's sync.
+
+### Where each stage stands
+
+On `feature/1.2.4-finish`, 2026-12-05. "Built" means code with unit tests, fakes or generated files. **No stage has passed its gate, and nothing has been used on a real meeting or seen in the running app.** What is left for the owner is in [1.2.4 owner checks](../../qa/1.2.4-owner-checks.md).
+
+| Stage | Built | Not built | Gate |
+|---|---|---|---|
+| 1. Fix what is broken | The register items marked above | B-76; items that need hardware (B-06, B-07, B-10, B-11, rest of B-05, B-53, the B-43 screenshot) | G1 open |
+| 2. Per-app audio | SCR-022 types, resolver and app directory, source model, shared source (not wired) | Reconciler, health monitor, retargeting, fan-out wiring (N7), source picker, ADR-010, feature specs | G0 not run |
+| 3. Meetings redesign | Tasks 3.1 to 3.4 as in the table above; test support | Changing audio sources while running, choosing a browser; UI tests not run | G3 open |
+| 4. Video controls | Video events, Off or Meeting window mid-meeting, joining, presets, low-disk handling, free space | System content picker, window, screen or region choice, attaching old silent videos | GV and G4 not run |
+| 5. In-meeting workspace | Inspector with chat and slides, quick actions, companion panel (off until chosen) | Capture slide (needs a change request), transcription priority, 8 GB rule | S4, S5, S9 and G5 not run |
+
+No `AppCore` change was made beyond SCR-022 and SCR-023. Not compiled with Xcode 26.
 
 ## Appendix: bug register
 

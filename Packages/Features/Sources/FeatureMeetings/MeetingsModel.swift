@@ -1,4 +1,5 @@
 import AppCore
+import CoreGraphics
 import FeatureSupport
 import FeatureWorkspace
 import Foundation
@@ -59,6 +60,8 @@ public struct MeetingRowInfo: Identifiable, Equatable, Sendable {
     }
 
     public var isRecorded: Bool { meeting.recording != nil }
+    /// The saved video's path, relative to the recordings folder.
+    var videoPath: String? { meeting.recording?.tracks.first { $0.role == .video }?.relativePath }
 }
 
 /// What the current-meeting card shows.
@@ -118,6 +121,8 @@ public final class MeetingsModel {
     public private(set) var showsLiveTranscript = true
     /// A live caption session is running, whoever started it.
     public private(set) var captionsRunning = false
+    /// The meeting's live transcription is paused. Recording is not.
+    public private(set) var transcriptionPaused = false
     /// The one-time headphone suggestion, shown on the card of the capture it first applied to.
     public private(set) var headphoneHint: String?
     /// Problems with the running capture, shown on its card until it ends.
@@ -144,6 +149,11 @@ public final class MeetingsModel {
 
     public private(set) var sources: [MeetingApp: MeetingSourceChoice] = [:]
     public private(set) var microphones: [AudioDevice] = []
+    /// Languages a meeting's captions can be set to.
+    public private(set) var languageChoices: [TranscriptionLanguageChoice] = [.auto, .english]
+    /// What the running capture was started with.
+    public private(set) var captureChoice = MeetingSourceChoice()
+    @ObservationIgnored private let models: any ModelManaging
     /// The Meetings microphone override; empty follows Settings > Audio.
     public private(set) var microphoneUID = ""
     /// The device Settings > Audio chose for everything; used while there is no Meetings override.
@@ -159,6 +169,8 @@ public final class MeetingsModel {
     public private(set) var videoState = MeetingVideoState.off
     public var isRecordingVideo: Bool { videoState == .recording }
     public private(set) var videoQuality = MeetingVideoQuality.suggested()
+    /// Free space where recordings go, read with the source choices; `nil` when unknown.
+    public private(set) var recordingFreeBytes: Int64?
     /// Notes, chat and slides of the running meeting's transcript. Held here, not by the page, so they carry on when the
     /// page is left.
     public private(set) var workspace: WorkspaceModel?
@@ -257,6 +269,7 @@ public final class MeetingsModel {
         self.services = services
         extras = services.liveExtras
         jobs = services.jobQueue
+        models = services.models
         consent = MeetingConsentModel(store: services.settings)
         permissionGate = PermissionGateModel(kinds: [.microphone, .systemAudioRecording], service: services.permissions)
         self.clock = clock
@@ -350,6 +363,7 @@ public final class MeetingsModel {
             group.addTask { await self.watchOverlay() }
             group.addTask { await self.watchChoices() }
             group.addTask { await self.watchVideo() }
+            group.addTask { await self.watchPause() }
         }
     }
 
@@ -402,6 +416,15 @@ public final class MeetingsModel {
         videoQuality =
             await settings.value(for: SettingsKey.meetingVideoQuality, as: MeetingVideoQuality.self) ?? .suggested()
         if let extras { overlayEnabled = await extras.isOverlayEnabled() }
+        let catalog = await models.catalog()
+        let current = sources.values.compactMap(\.captionLanguage)
+        var offered = TranscriptionLanguageChoice.options(catalog: catalog, including: .default)
+        // A stored choice stays listed when its model is gone.
+        for mode in current where !offered.contains(where: { $0.mode == mode }) {
+            offered.append(TranscriptionLanguageChoice(mode: mode))
+        }
+        languageChoices = offered
+        recordingFreeBytes = await capture?.recordingFreeBytes()
     }
 
     /// The microphone capture will use: the Meetings override, else the one in Settings > Audio, else the system default.
@@ -448,9 +471,24 @@ public final class MeetingsModel {
     }
 
     public func chooseComputerAudio(_ audio: MeetingSourceChoice.ComputerAudio, for app: MeetingApp) {
-        let choice = MeetingSourceChoice(computerAudio: audio)
+        change(app) { $0.computerAudio = audio }
+    }
+
+    public func chooseMicrophoneOn(_ on: Bool, for app: MeetingApp) {
+        change(app) { $0.microphone = on }
+    }
+
+    /// `nil` follows Settings. The Settings language itself is never written from here.
+    public func chooseCaptionLanguage(_ mode: LanguageMode?, for app: MeetingApp) {
+        change(app) { $0.captionLanguage = mode }
+    }
+
+    private func change(_ app: MeetingApp, _ edit: (inout MeetingSourceChoice) -> Void) {
+        var choice = sourceChoice(for: app)
+        edit(&choice)
         sources[app] = choice
-        save { settings in await settings.set(choice, for: SettingsKey.meetingSources(app.rawValue)) }
+        let saved = choice
+        save { settings in await settings.set(saved, for: SettingsKey.meetingSources(app.rawValue)) }
     }
 
     /// Window video is the app policy's own switch (the one in Settings > Meetings).
@@ -596,6 +634,34 @@ public final class MeetingsModel {
         liveDraftID = await liveTranscriptID()
         await openWorkspace(for: liveDraftID)
         if let extras { overlayEnabled = await extras.isOverlayEnabled() }
+        await refreshPause()
+    }
+
+    // MARK: Pause transcription
+
+    /// Only the meeting's own live session can be paused here, never captions the user started.
+    public var canPauseTranscription: Bool { isCapturing && showsLiveTranscript && capture != nil && extras != nil }
+
+    /// Pauses or resumes the meeting's transcript. The recording has its own sources and carries on.
+    public func setTranscriptionPaused(_ paused: Bool) async {
+        guard canPauseTranscription, let capture, let extras, await capture.ownsLiveSession() else { return }
+        await extras.setPaused(paused)
+        await refreshPause()
+    }
+
+    private func refreshPause() async {
+        guard let extras else { return }
+        let paused = await extras.isPaused()
+        // Read after the await: the meeting may have ended meanwhile.
+        transcriptionPaused = canPauseTranscription && paused
+    }
+
+    /// Live and the menu bar pause the same session.
+    private func watchPause() async {
+        guard let extras else { return }
+        for await notice in extras.notices() where notice.kind == .paused || notice.kind == .resumed {
+            await refreshPause()
+        }
     }
 
     /// Opens the notes, chat and slides of the running meeting's transcript. Safe to call again.
@@ -647,6 +713,27 @@ public final class MeetingsModel {
     static func isSlideFile(_ url: URL) -> Bool {
         guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
         return type.conforms(to: .pdf) || type.conforms(to: .image)
+    }
+
+    // MARK: Thumbnails
+
+    /// Bounded: each still is about half a megabyte and the list of past meetings only grows.
+    @ObservationIgnored private let thumbnails: NSCache<NSString, CGImage> = {
+        let cache = NSCache<NSString, CGImage>()
+        cache.countLimit = 60
+        return cache
+    }()
+
+    /// A still from the meeting's video, or nil (no video, file gone or unreadable): the card then shows its glyph.
+    func thumbnail(for row: MeetingRowInfo) async -> CGImage? {
+        guard let path = row.videoPath else { return nil }
+        let roots = await services.mediaRoots()
+        guard let url = MediaFiles.resolve(path, roots: roots) else { return nil }
+        let key = url.path as NSString
+        if let cached = thumbnails.object(forKey: key) { return cached }
+        let image = await MeetingThumbnail.make(url: url)
+        if let image { thumbnails.setObject(image, forKey: key) }
+        return image
     }
 
     // MARK: Processing
@@ -741,7 +828,7 @@ public final class MeetingsModel {
             if next == .stopping { await commitDrafts() }
             if case .capturing = next { await refreshRunningMeeting() }
             if wasCapturing != isCapturing { await load() }
-            if case .capturing = next, headphoneHint == nil {
+            if case .capturing = next, headphoneHint == nil, captureChoice.microphone, captureChoice.computerAudio != .off {
                 headphoneHint = await HeadphoneHint.take(devices: audioDevices, settings: settings)
             }
         }
@@ -812,8 +899,10 @@ public final class MeetingsModel {
             meetingTitle = ""
             titleDraft = ""
             captureTargetBundleID = nil
+            captureChoice = MeetingSourceChoice()
             liveDraftID = nil
             videoState = .off
+            transcriptionPaused = false
             isCompanionClosed = false
             quickNoteDraft = ""
             closeWorkspace()
@@ -1084,6 +1173,17 @@ public final class MeetingsModel {
         startingApp = app
         if let capture {
             await pendingSave?.value
+            // Read from the store: an automatic start can come before this page ever loaded its choices.
+            let key = SettingsKey.meetingSources(app.rawValue)
+            let choice = await settings.value(for: key, as: MeetingSourceChoice.self) ?? MeetingSourceChoice()
+            guard choice.isValid else {
+                sources[app] = choice
+                detections[app]?.isDismissed = false
+                actionError = "\(app.title): \(MeetingSourceText.chooseAudio)."
+                apply(captureState: .idle)
+                return
+            }
+            captureChoice = choice
             let planned = plannedTitle(for: app).trimmingCharacters(in: .whitespacesAndNewlines)
             await capture.setTitle(planned.isEmpty ? nil : planned)
             meetingTitle = planned

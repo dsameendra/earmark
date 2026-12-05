@@ -75,6 +75,21 @@ struct CAFTrackTests {
 
 @Suite("Meeting recorder", .timeLimit(.minutes(1)))
 struct RecorderTests {
+    @Test("with the microphone off the recording holds the computer audio alone, and keeps the chosen language")
+    func computerOnly() async throws {
+        let dir = tempDirectory()
+        let session = RecordingSession(app: .zoom, languageMode: .single("si"))
+        let rec = recorder(session: session)
+        try await rec.start(
+            config: RecordingConfig(directory: dir), mic: stream([]),
+            remote: stream([tone(seconds: 1, hz: 220, source: .system)]))
+        #expect(try RecordingManifest.read(from: dir).languageMode == .single("si"))
+        let recording = try await rec.stop()
+        #expect(Set(recording.tracks.map(\.role)) == [.remote, .mix])
+        #expect(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("mic.caf").path))
+        #expect(try RecordingManifest.read(from: dir).languageMode == .single("si"))
+    }
+
     // MTG-AC-08
     @Test("records mic and remote separately and mixes to m4a")
     func dualTrackAndMix() async throws {
@@ -710,6 +725,26 @@ struct VideoControlTests {
         await eventually { (await rec.levels()?.microphone ?? 0) > 0 }
         #expect(await rec.levels()?.computer == 0)
         mic.finish()
+        _ = try await rec.stop()
+    }
+
+    @Test("a track that stopped sending reads as silent instead of keeping its last level")
+    func staleLevels() async throws {
+        let rec = MeetingRecorder(
+            session: RecordingSession(app: .zoom, startedAt: Date()), diskSpace: FakeDisk(),
+            config: {
+                var config = MeetingRecorderConfig(flushIntervalSeconds: 0.1, minimumFreeBytesToStart: 1000, stopBelowFreeBytes: 500)
+                config.levelHoldSeconds = 0
+                return config
+            }())
+        let events = Collector(rec.events())
+        let (mic, continuation) = AsyncStream<AudioChunk>.makeStream()
+        try await rec.start(config: RecordingConfig(directory: tempDirectory()), mic: mic, remote: stream([]))
+        continuation.yield(tone(seconds: 0.5))
+        await eventually { await events.settled().contains { if case .flushed = $0 { true } else { false } } }
+        #expect(await events.settled().contains { if case .flushed = $0 { true } else { false } }, "the audio arrived")
+        #expect(await rec.levels()?.microphone == 0)
+        continuation.finish()
         _ = try await rec.stop()
     }
 }

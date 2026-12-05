@@ -19,6 +19,8 @@ public protocol MeetingAudioSourceProviding: Sendable {
     func shareCaptureOrigin(_ hostTime: UInt64?) async -> Bool
     /// What a recording of `app` is asked to hear (SCR-022); nil when these sources cannot say.
     func capturedAudio(for app: MeetingApp) -> CapturedAudioInfo?
+    /// The spoken language chosen for this app's meetings; nil follows the user's setting.
+    func captionLanguage(for app: MeetingApp) -> LanguageMode?
 }
 
 extension MeetingAudioSourceProviding {
@@ -27,6 +29,13 @@ extension MeetingAudioSourceProviding {
     public func videoTargetBundleID(for app: MeetingApp) -> String? { nil }
     public func shareCaptureOrigin(_ hostTime: UInt64?) async -> Bool { false }
     public func capturedAudio(for app: MeetingApp) -> CapturedAudioInfo? { nil }
+    public func captionLanguage(for app: MeetingApp) -> LanguageMode? { nil }
+
+    /// Which audio parts are on for `app`: both unless what is asked for says otherwise.
+    func audioParts(for app: MeetingApp) -> (microphone: Bool, computer: Bool) {
+        guard let asked = capturedAudio(for: app) else { return (true, true) }
+        return (asked.microphone, asked.computerAudio != nil)
+    }
 }
 
 public struct MeetingSessionInfo: Sendable, Equatable {
@@ -279,6 +288,12 @@ public actor MeetingSessionController {
         app: MeetingApp, startedAt: Date? = nil, transcribe: Bool, record: Bool, video: Bool = false
     ) async -> Bool {
         guard active == nil, !starting, transcribe || record else { return active != nil }
+        let parts = sources.audioParts(for: app)
+        guard parts.microphone || parts.computer else {
+            requestedTitle = nil
+            broadcaster.send(.failed(reason: "Choose a microphone or computer audio."))
+            return false
+        }
         starting = true
         startingApp = app
         endedWhileStarting = false
@@ -294,8 +309,11 @@ public actor MeetingSessionController {
         }
         pendingPrompts[app] = nil
         let started = startedAt ?? clock.now()
-        // A transcribe-only meeting has the live transcript alone, which hears everything.
-        let heard = record ? sources.capturedAudio(for: app) : CapturedAudioInfo(microphone: true, computerAudio: .allApps)
+        // A transcribe-only meeting has the live transcript alone, whose computer audio is everything.
+        let everything: ComputerAudio? = parts.computer ? .allApps : nil
+        let heard =
+            record
+            ? sources.capturedAudio(for: app) : CapturedAudioInfo(microphone: parts.microphone, computerAudio: everything)
         var meeting = Meeting(app: app, startedAt: started, capturedAudio: heard, title: requestedTitle)
         startingMeetingID = meeting.id
         try? await meetings.save(meeting)
@@ -323,7 +341,7 @@ public actor MeetingSessionController {
         } else if transcribe, let live {
             do {
                 liveStartPending = true
-                let sharesClock = try await startLive(live, origin: state.captureOrigin)
+                let sharesClock = try await startLive(live, app: app, origin: state.captureOrigin)
                 // Remember which live session is this meeting's, so stopping the meeting never touches another one.
                 state.startedLive = true
                 await noteLiveStart(&state, sharesClock: sharesClock)
@@ -356,8 +374,8 @@ public actor MeetingSessionController {
     }
 
     /// Starts live captions on the recording's clock when there is one. Returns whether they share it.
-    private func startLive(_ live: any LiveSessionControlling, origin: UInt64?) async throws -> Bool {
-        let config = await liveConfig()
+    private func startLive(_ live: any LiveSessionControlling, app: MeetingApp, origin: UInt64?) async throws -> Bool {
+        let config = await liveConfig(for: app)
         var shares = false
         if let origin { shares = await sources.shareCaptureOrigin(origin) }
         do { try await live.start(config) } catch {
@@ -376,11 +394,20 @@ public actor MeetingSessionController {
         await state.recorder?.setLiveStartOffset(sharesClock ? 0 : max(0, clock.now().timeIntervalSince(began)))
     }
 
-    private func liveConfig() async -> LiveSessionConfig {
+    private func liveConfig(for app: MeetingApp) async -> LiveSessionConfig {
         let captions = await captionSettings()
+        let parts = sources.audioParts(for: app)
+        let source: CaptureSource
+        if !parts.computer {
+            source = .mic(deviceUID: await sources.preferredMicDeviceUID())
+        } else if parts.microphone {
+            source = .micAndSystem(deviceUID: await sources.preferredMicDeviceUID(), lanes: true)
+        } else {
+            source = .system
+        }
         return LiveSessionConfig(
-            source: .micAndSystem(deviceUID: await sources.preferredMicDeviceUID(), lanes: true),
-            languageMode: captions.language, diarize: true, translateTo: captions.translateTo, saveAsTranscript: true)
+            source: source, languageMode: sources.captionLanguage(for: app) ?? captions.language, diarize: parts.computer,
+            translateTo: captions.translateTo, saveAsTranscript: true)
     }
 
     /// "Stop captions and transcribe this meeting": the recording that started without a live transcript gets one. The
@@ -397,7 +424,7 @@ public actor MeetingSessionController {
         guard active?.info.meetingID == meetingID else { return false }
         liveStartPending = true
         let sharesClock: Bool
-        do { sharesClock = try await startLive(live, origin: state.captureOrigin) } catch {
+        do { sharesClock = try await startLive(live, app: state.info.app, origin: state.captureOrigin) } catch {
             broadcaster.send(.liveTranscriptUnavailable(message: "Live transcription failed to start: \(error)"))
             return false
         }
@@ -456,21 +483,31 @@ public actor MeetingSessionController {
         let recorder = makeRecorder(
             RecordingSession(
                 meetingID: state.info.meetingID, app: app, startedAt: state.info.startedAt, relativeDirectory: folder,
-                videoTargetBundleID: sources.videoTargetBundleID(for: app), originHostTime: shared ? origin : nil))
+                videoTargetBundleID: sources.videoTargetBundleID(for: app), originHostTime: shared ? origin : nil,
+                languageMode: sources.captionLanguage(for: app)))
 
-        let mic = await sources.makeMicSource()
-        let remote = sources.remoteSource(for: app)
+        // A part that is off gets no source at all, so nothing is opened or prompted for it.
+        let parts = sources.audioParts(for: app)
+        var mic: (any AudioSource)?
+        if parts.microphone { mic = await sources.makeMicSource() }
+        var remote: (any AudioSource)?
+        if parts.computer { remote = sources.remoteSource(for: app) }
         if shared { _ = await sources.shareCaptureOrigin(nil) }
-        let micStream: AsyncStream<AudioChunk>
-        // Held from the start: the computer audio can be slow to start, and a source keeps only a few seconds itself.
-        do { micStream = Self.holding(try await mic.start()) } catch {
-            broadcaster.send(.recordingFailed(reason: "Microphone unavailable: \(error)"))
-            return
+        var micStream = AsyncStream<AudioChunk> { $0.finish() }
+        var startedAt: Date?
+        if let mic {
+            // Held from the start: the computer audio can be slow to start, and a source keeps only a few seconds itself.
+            do { micStream = Self.holding(try await mic.start()) } catch {
+                broadcaster.send(.recordingFailed(reason: "Microphone unavailable: \(error)"))
+                return
+            }
+            startedAt = clock.now()
         }
-        let micStartedAt = clock.now()
         var remoteStream = AsyncStream<AudioChunk> { $0.finish() }
-        do {
+        if let remote {
+          do {
             remoteStream = try await remote.start()
+            if startedAt == nil { startedAt = clock.now() }
             state.remote = remote
             let health = remote.health
             let notify = broadcaster
@@ -492,8 +529,14 @@ public actor MeetingSessionController {
                     }
                 }
             }
-        } catch {
+          } catch {
+            guard mic != nil else {
+                broadcaster.send(
+                    .recordingFailed(reason: "The meeting's audio could not be captured and the microphone is off: \(error)"))
+                return
+            }
             broadcaster.send(.remoteAudioUnavailable(reason: String(describing: error)))
+          }
         }
         // Subscribed before `start`: a video that fails while starting would otherwise go unreported.
         if let rec = recorder as? MeetingRecorder {
@@ -507,27 +550,28 @@ public actor MeetingSessionController {
                 remote: remoteStream)
         } catch {
             state.remoteWatcher?.cancel()
-            await mic.stop()
+            await mic?.stop()
             await state.remote?.stop()
             state.remote = nil
             broadcaster.send(.recordingFailed(reason: String(describing: error)))
             return
         }
         state.mic = mic
-        let micHealth = mic.health
-        let micNotify = broadcaster
-        state.micWatcher = Task {
-            for await health in micHealth {
-                if Task.isCancelled { break }
-                if case .deviceChanged = health {
-                    micNotify.send(.microphoneChanged)
-                } else if health == .stopped {
-                    micNotify.send(.recordingFailed(reason: "The microphone stopped and could not be restarted."))
+        if let micHealth = mic?.health {
+            let micNotify = broadcaster
+            state.micWatcher = Task {
+                for await health in micHealth {
+                    if Task.isCancelled { break }
+                    if case .deviceChanged = health {
+                        micNotify.send(.microphoneChanged)
+                    } else if health == .stopped {
+                        micNotify.send(.recordingFailed(reason: "The microphone stopped and could not be restarted."))
+                    }
                 }
             }
         }
         state.recorder = recorder
-        state.recordingStartedAt = shared ? originDate : micStartedAt
+        state.recordingStartedAt = shared ? originDate : startedAt
         state.captureOrigin = shared ? origin : nil
         state.directory = directory
     }

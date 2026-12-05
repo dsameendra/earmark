@@ -291,6 +291,9 @@ public struct LiveView: View {
             .toggleStyle(.switch)
             .disabled(model.isRunning)
             .accessibilityIdentifier("live.saveAsTranscript")
+        if model.canNameSession {
+            labeled("Name") { LiveSessionNameField(model: model) }
+        }
         if model.savedTranscriptID != nil {
             Label("Saved to your library", systemImage: LiveSymbol.saved)
                 .font(DSTypography.caption)
@@ -372,6 +375,23 @@ public struct LiveView: View {
             .accessibilityIdentifier("live.preset")
         }
         CaptionPresetControls(preset: Binding(get: { model.preset }, set: { model.updatePreset($0) }), layout: .embedded)
+    }
+}
+
+/// The saved session's name. Written on Return, when the field loses focus and when the session ends.
+private struct LiveSessionNameField: View {
+    @Bindable var model: LiveModel
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        TextField("Live captions (optional)", text: $model.sessionName)
+            .textFieldStyle(.roundedBorder)
+            .focused($isFocused)
+            .onSubmit { Task { await model.commitSessionName() } }
+            .onChange(of: isFocused) { if !isFocused { Task { await model.commitSessionName() } } }
+            .onDisappear { Task { await model.commitSessionName() } }
+            .accessibilityLabel("Transcript name")
+            .accessibilityIdentifier("live.sessionName")
     }
 }
 

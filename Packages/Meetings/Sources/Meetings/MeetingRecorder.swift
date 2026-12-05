@@ -43,6 +43,8 @@ public struct MeetingRecorderConfig: Sendable {
     public var maxStartAlignmentSeconds: TimeInterval
     /// How long `stop()` waits for video that is still starting (for example behind the permission prompt).
     public var videoStartGrace: TimeInterval = 2
+    /// A track that has sent nothing for this long reads as silent: a source that stops sending must not freeze its meter.
+    public var levelHoldSeconds: TimeInterval = 1
 
     public init(
         flushIntervalSeconds: TimeInterval = 2, minimumFreeBytesToStart: Int64 = 1_000_000_000,
@@ -102,6 +104,7 @@ public actor MeetingRecorder: BookmarkingRecorder {
     private var videoCount = 0
     private var videoReserve: Int64 = 0
     private var latestPeak: [RecordingTrack.Role: Float] = [:]
+    private var latestPeakAt: [RecordingTrack.Role: ContinuousClock.Instant] = [:]
 
     public init(
         session: RecordingSession, diskSpace: any DiskSpaceProviding = SystemDiskSpace(),
@@ -138,12 +141,13 @@ public actor MeetingRecorder: BookmarkingRecorder {
             throw RecorderError.cannotWriteTrack(error.localizedDescription)
         }
         directory = dir
-        let manifest = RecordingManifest(
+        var manifest = RecordingManifest(
             version: 1, meetingID: session.meetingID, app: session.app, startedAt: session.startedAt, state: .recording,
             tracks: [
                 RecordingTrack(role: .mic, relativePath: Self.micFile), RecordingTrack(role: .remote, relativePath: Self.remoteFile),
             ], includesVideo: false, wantsMix: recording.mixTrack, keepSeparateTracks: recording.separateTracks, duration: 0,
             bookmarks: [], haltedReason: nil, relativeDirectory: session.relativeDirectory)
+        manifest.languageMode = session.languageMode
         self.manifest = manifest
         try manifest.write(to: dir)
         state = .recording
@@ -172,7 +176,12 @@ public actor MeetingRecorder: BookmarkingRecorder {
 
     public func levels() async -> TrackLevels? {
         guard state == .recording else { return nil }
-        return TrackLevels(microphone: latestPeak[.mic] ?? 0, computer: latestPeak[.remote] ?? 0)
+        return TrackLevels(microphone: level(.mic), computer: level(.remote))
+    }
+
+    private func level(_ role: RecordingTrack.Role) -> Float {
+        guard let at = latestPeakAt[role], at.duration(to: .now) < .seconds(config.levelHoldSeconds) else { return 0 }
+        return latestPeak[role] ?? 0
     }
 
     private func beginVideo() {
@@ -344,6 +353,7 @@ public actor MeetingRecorder: BookmarkingRecorder {
     private func ingest(_ role: RecordingTrack.Role, _ chunk: AudioChunk) {
         guard state == .recording, let writer = writers[role] else { return }
         latestPeak[role] = chunk.samples.reduce(0) { max($0, abs($1)) }
+        latestPeakAt[role] = .now
         do {
             var samples = chunk.samples
             let rate = AudioChunk.sampleRate

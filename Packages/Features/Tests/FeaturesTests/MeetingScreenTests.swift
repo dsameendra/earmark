@@ -34,6 +34,20 @@ private final class ScreenCapture: MeetingCapturing {
     }
 }
 
+private final class PauseExtras: LiveSessionExtras {
+    let pauses = OSAllocatedUnfairLock<[Bool]>(initialState: [])
+    func setPaused(_ paused: Bool) async { pauses.withLock { $0.append(paused) } }
+    func isPaused() async -> Bool { pauses.withLock { $0.last ?? false } }
+    func levels() -> AsyncStream<Float> { AsyncStream { $0.finish() } }
+    func notices() -> AsyncStream<LiveNotice> { AsyncStream { $0.finish() } }
+    func setOverlayEnabled(_ enabled: Bool) async {}
+    func isOverlayEnabled() async -> Bool { false }
+    func presets() async -> [CaptionPreset] { [] }
+    func activePreset() async -> CaptionPreset { CaptionPreset(name: "Subtle") }
+    func setActivePreset(_ id: PresetID) async {}
+    func commit(_ preset: CaptionPreset) async -> CaptionPreset { preset }
+}
+
 @MainActor @Suite("Meeting screen", .timeLimit(.minutes(1)))
 struct MeetingScreenTests {
     private func model(_ capture: ScreenCapture, settings: InMemorySettingsStore = InMemorySettingsStore()) -> MeetingsModel {
@@ -177,5 +191,66 @@ struct MeetingScreenTests {
         #expect(MeetingSourceText.meetingAppName(.meet, targetBundleID: nil) == "Meeting browser")
         #expect(MeetingSourceText.captureState(recording: true, video: true) == "Recording audio and video")
         #expect(MeetingSourceText.captureState(recording: false, video: false) == "Transcribing only")
+    }
+
+    @Test("pausing transcription pauses the meeting's session, and the flag does not outlive the meeting")
+    func pauseTranscription() async {
+        let capture = ScreenCapture()
+        let extras = PauseExtras()
+        var services = AppServices.preview()
+        services.meetingCapture = capture
+        services.liveExtras = extras
+        services.settings = InMemorySettingsStore()
+        let model = MeetingsModel(services: services)
+        // Nothing to pause before a meeting: the user's own captions are never touched from here.
+        await model.setTranscriptionPaused(true)
+        #expect(extras.pauses.withLock { $0 }.isEmpty)
+        model.start()
+        defer { model.stopFollowing() }
+        await settle { capture.subscribed.withLock { $0 } }
+        await model.startCapture(.zoom, mode: .transcribeOnly)
+        await settle { model.canPauseTranscription }
+        await model.setTranscriptionPaused(true)
+        #expect(model.transcriptionPaused)
+        await model.stopCapture()
+        #expect(!model.transcriptionPaused && !model.canPauseTranscription)
+        #expect(extras.pauses.withLock { $0 } == [true])
+    }
+
+    @Test("free space is worded against the quality's own size")
+    func roomForVideo() {
+        #expect(MeetingVideoQuality.standard.roomNote(freeBytes: 500_000_000).contains("not enough to record"))
+        #expect(MeetingVideoQuality.standard.roomNote(freeBytes: 1_500_000_000).contains("less than an hour"))
+        #expect(MeetingVideoQuality.standard.roomNote(freeBytes: 8_300_000_000).contains("about 5 hours"))
+        #expect(MeetingSourceText.pausedNote(recording: true).contains("Recording carries on"))
+        #expect(MeetingSourceText.pausedNote(recording: false) == "What is said now is not transcribed.")
+    }
+
+    @Test("a stored choice from before a field existed keeps what it said")
+    func oldChoiceDecodes() throws {
+        let old = try JSONDecoder().decode(MeetingSourceChoice.self, from: Data(#"{"computerAudio":"allApps"}"#.utf8))
+        #expect(old == MeetingSourceChoice(computerAudio: .allApps))
+        let full = MeetingSourceChoice(computerAudio: .off, microphone: false, captionLanguage: .single("si"))
+        #expect(try JSONDecoder().decode(MeetingSourceChoice.self, from: JSONEncoder().encode(full)) == full)
+        #expect(!full.isValid)
+    }
+
+    @Test("a part turned off is saved per app and said in words; both off refuses to start")
+    func partsOff() async {
+        let capture = ScreenCapture()
+        let settings = InMemorySettingsStore()
+        let model = model(capture, settings: settings)
+        await model.load()
+        model.chooseMicrophoneOn(false, for: .zoom)
+        model.chooseCaptionLanguage(.single("si"), for: .zoom)
+        #expect(MeetingSourceText.records(model.sourceChoice(for: .zoom), app: .zoom, targetBundleID: nil) == "Records: Zoom, microphone off")
+        model.chooseComputerAudio(.off, for: .zoom)
+        await model.startCapture(.zoom, mode: .transcribeOnly)
+        #expect(model.actionError == "Zoom: Choose a microphone or computer audio.")
+        #expect(model.captureState == .idle && capture.titles.withLock { $0 }.isEmpty)
+        let stored = await settings.value(for: SettingsKey.meetingSources("zoom"), as: MeetingSourceChoice.self)
+        #expect(stored == MeetingSourceChoice(computerAudio: .off, microphone: false, captionLanguage: .single("si")))
+        #expect(await settings.value(for: SettingsKey.languageMode, as: LanguageMode.self) == nil)
+        #expect(model.sourceChoice(for: .teams) == MeetingSourceChoice())
     }
 }

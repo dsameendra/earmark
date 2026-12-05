@@ -283,7 +283,7 @@ final class AppEnvironment {
             ])
         let meetings = MeetingRuntimeFactory.make(
             database: database, settings: settings, permissions: permissions, jobs: queue, live: live.session, liveAudio: live.audio,
-            prompts: meetingPrompter)
+            prompts: meetingPrompter, models: models)
         let explicitModel: @Sendable () async -> ModelID? = { await PreferredModel.explicitID(for: .file, settings: settings) }
         var services = AppServices(
             jobQueue: queue, transcripts: database.transcripts, meetings: database.meetings, models: models, live: live.session,

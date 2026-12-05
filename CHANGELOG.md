@@ -2,6 +2,31 @@
 
 Releases are listed newest first. The website carries the same history: https://dsameendra.github.io/earmark/changelog.html
 
+## 1.2.4 (unreleased)
+
+Built and covered by automated tests. It has **not** been used on a real meeting, checked on hardware or looked at in the running app, so treat each item below as unverified.
+
+### Meetings
+- **A new Meetings page** with the call that is ready, what each app does when a meeting starts, and past meetings as cards, with a still from the video where there is one.
+- **A screen for the running meeting:** name, timer, level meters while recording, notes, and transcript, chat and slides beside them, with one Stop. Optional floating controls (off until you turn them on; they may appear if you share your screen).
+- **Choose before you start:** microphone (or off), computer audio (the meeting app, all apps, or off), video of the meeting window, and the caption language. Listed calls say what they would record. Video sizes are estimates and are shown beside your free space.
+- **Pause transcription** without pausing the recording. A recorded meeting is transcribed in full afterwards, including what was said while paused.
+- **Meetings stop by themselves** when a detected call ends, after a countdown with **Keep recording**.
+- **Video** is joined to the audio and attached to the transcript, and can be turned off and on during a meeting.
+- **Chat during a meeting**, including "Catch me up", recognised in English only.
+- The live transcript of a meeting still hears all computer audio, even when the recording captures only the meeting app. Turning computer audio off leaves it out of both.
+
+### Fixes
+- Capture problems are shown instead of failing silently; a quiet source is no longer reported as a missing permission.
+- Notes, names, bookmarks, highlights and speaker names are carried to the finished transcript, and a crash no longer strands them.
+- Meetings use your language and translation settings, and the Detection menu shows its choice.
+- Stopping captions from Live or the menu bar during a meeting stops the meeting rather than silently ending only its transcript.
+
+### Live captions
+- A session saved as a transcript can be named.
+
+Choosing several apps, changing audio sources while recording and picking a window or screen for video are not part of what is built.
+
 ## 1.2.3
 
 ### Safer data and a more polished feel

@@ -147,6 +147,8 @@ public final class LiveModel {
     /// Follows session state until cancelled.
     public func watchState() async {
         for await next in live.state() {
+            // A later session (also one started from the menu bar) reports its own failures.
+            if next == .starting || next == .running { startFailure = nil }
             if case .failed = next, let startFailure { state = .failed(startFailure) } else { state = next }
             if !isRunning {
                 level = 0

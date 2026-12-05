@@ -406,6 +406,18 @@ struct LiveSessionOrchestratorTests {
         _ = await rig.orchestrator.stop()
     }
 
+    /// Meetings read the first element to learn whether the user's captions hold the session, so it must be the current one.
+    @Test("A new state subscriber gets the current state first")
+    func subscriberGetsCurrentState() async throws {
+        let rig = makeRig(script: [])
+        var before = rig.orchestrator.state().makeAsyncIterator()
+        #expect(await before.next() == .idle)
+        try await rig.orchestrator.start(LiveSessionConfig(source: .system))
+        var during = rig.orchestrator.state().makeAsyncIterator()
+        #expect(await during.next() == .running)
+        _ = await rig.orchestrator.stop()
+    }
+
     // MARK: translation (LIVE-AC-13)
 
     @Test("live translation does not suppress a distinct Chinese writing system")

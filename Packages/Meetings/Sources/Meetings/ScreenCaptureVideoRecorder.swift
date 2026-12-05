@@ -103,6 +103,7 @@ private final class FrameWriter: NSObject, SCStreamOutput, SCStreamDelegate, @un
     private let writer: AVAssetWriter
     private let input: AVAssetWriterInput
     private var sessionStarted = false
+    private var reportedFailure = false
     private let firstFrame = OSAllocatedUnfairLock<Double?>(initialState: nil)
     /// ScreenCaptureKit stamps frames with the host clock, the same one the audio chunks carry.
     var firstFrameSeconds: Double? { firstFrame.withLock { $0 } }
@@ -132,7 +133,11 @@ private final class FrameWriter: NSObject, SCStreamOutput, SCStreamDelegate, @un
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        if writer.status == .failed { interrupted.yield(writer.error?.localizedDescription ?? "the video file failed") }
+        // Every later frame sees the failed writer: report it once.
+        if writer.status == .failed, !reportedFailure {
+            reportedFailure = true
+            interrupted.yield(writer.error?.localizedDescription ?? "the video file failed")
+        }
         guard type == .screen, sampleBuffer.isValid, writer.status == .writing else { return }
         // Only complete frames carry pixel data (idle/blank frames are status-only).
         guard

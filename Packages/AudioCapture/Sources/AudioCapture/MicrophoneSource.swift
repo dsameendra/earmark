@@ -96,6 +96,7 @@ actor MicrophoneController {
                     switch event {
                     case .configurationChanged: await self.reevaluate(force: true)
                     case .failed: await self.reevaluate(force: true)
+                    case .processesChanged: break  // a microphone listens to a device, not to processes
                     }
                 }
             },

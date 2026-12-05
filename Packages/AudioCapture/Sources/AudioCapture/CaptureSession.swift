@@ -76,6 +76,8 @@ actor CaptureSession {
 
     private var zeroRun = 0
     private var silentFlagged = false
+    /// Reads that had something other than silence in them.
+    private var signalReads = 0
     private var levelSumSquares: Float = 0
     private var levelCount = 0
 
@@ -103,6 +105,12 @@ actor CaptureSession {
 
     var isRunning: Bool { running && !stopped }
 
+    /// Counters a monitor compares between looks: reads with sound in them, and blocks the backend delivered.
+    func activity() -> (signal: Int, blocks: Int) {
+        pump()
+        return (signalReads, sink.deliveredBlocks)
+    }
+
     func metrics() -> CaptureMetrics {
         CaptureMetrics(ringDroppedSamples: sink.ring.droppedCount, droppedChunks: droppedChunks, emittedChunks: emittedChunks)
     }
@@ -124,6 +132,7 @@ actor CaptureSession {
             await backend.stop()
             throw error
         }
+        holdPlace(format)
         self.backend = backend
         running = true
         channels.healthContinuation.yield(.running)
@@ -157,6 +166,14 @@ actor CaptureSession {
             return
         }
         try configure(format)
+        holdPlace(format)
+    }
+
+    /// A backend that waits delivers nothing yet, so the timeline starts counting now unless it already does.
+    private func holdPlace(_ format: CaptureFormat) {
+        guard format.isWaiting, originHost == 0 else { return }
+        originHost = mach_absolute_time()
+        needsAlignment = true
     }
 
     func stop() async {
@@ -261,6 +278,7 @@ actor CaptureSession {
                 }
             }
         }
+        if sawSignal { signalReads += 1 }
         if sawSignal, let report = onFirstSignal {
             onFirstSignal = nil
             report()

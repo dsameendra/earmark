@@ -1,6 +1,5 @@
 import AVFoundation
 import AppCore
-import CoreAudio
 import CoreMedia
 import Foundation
 import ScreenCaptureKit
@@ -14,16 +13,21 @@ public enum SystemAudioTarget: Sendable, Hashable {
     case app(bundleID: String)
     /// Several apps mixed into one lane. A tap takes the processes present when it starts.
     case apps(bundleIDs: [String])
+    /// Everything but these apps (and Earmark). Never captured any other way than a tap.
+    case allExcept(bundleIDs: [String])
 
     /// The target for a computer-audio choice. Anything that cannot be captured exactly throws; it never widens.
-    public init(_ audio: ComputerAudio) throws {
+    public init(_ audio: ComputerAudio, features: CaptureFeatures = .off) throws {
         let ids = audio.apps.map(\.bundleID)
         switch audio.mode {
         case .allApps: self = .system
         case .allExcept:
-            // A fixed list of processes would let an excluded app that starts later be heard.
-            guard ids.isEmpty else { throw AppError.other("Excluding apps from computer audio is not available yet.") }
-            self = .system
+            if ids.isEmpty {
+                self = .system
+            } else {
+                guard features[.allExcept] else { throw AppError.other("Excluding apps from computer audio is not available yet.") }
+                self = .allExcept(bundleIDs: ids)
+            }
         case .chosenApps:
             guard let first = ids.first else { throw AppError.other("Choose at least one app to record its audio.") }
             self = ids.count == 1 ? .app(bundleID: first) : .apps(bundleIDs: ids)
@@ -33,9 +37,22 @@ public enum SystemAudioTarget: Sendable, Hashable {
     /// The chosen apps; empty for all computer audio.
     var appBundleIDs: [String] {
         switch self {
-        case .system: []
+        case .system, .allExcept: []
         case .app(let id): [id]
         case .apps(let ids): ids
+        }
+    }
+
+    var excludedBundleIDs: [String] {
+        if case .allExcept(let ids) = self { return ids }
+        return []
+    }
+
+    /// True when the tap names what it hears; false when it hears everything but what it names.
+    var isInclusive: Bool {
+        switch self {
+        case .app, .apps: true
+        case .system, .allExcept: false
         }
     }
 }
@@ -43,17 +60,20 @@ public enum SystemAudioTarget: Sendable, Hashable {
 /// System or per-app audio (AUD-AC-04, 07, 14). By default a Core Audio process tap. For all computer audio only,
 /// ScreenCaptureKit audio is tried if the tap cannot be created and Screen Recording is already granted; one app never
 /// falls back, so its own error is reported. A permission denial is not retried on another backend.
-/// Silent TCC denial (the tap runs but delivers zeros) surfaces as `.silent` + `AppError.captureSilent` on the streams.
-/// Single use, like ``MicrophoneSource``.
-public final class SystemAudioSource: ErrorReportingAudioSource, Sendable {
+///
+/// A chosen app does not have to be open: the source waits for it, follows it as its processes come and go, and never
+/// widens to other audio. `health` says what is happening with the cases of SCR-022; a quiet source is never reported as
+/// `.silent`. Single use, like ``MicrophoneSource``.
+public final class SystemAudioSource: ErrorReportingAudioSource, RetargetableAudioSource, Sendable {
     public let tag: AudioSourceTag
     public let levels: AsyncStream<Float>
     public let health: AsyncStream<AudioSourceHealth>
     public let errors: AsyncStream<AppError>
     private let controller: SystemAudioController
+    private let features: CaptureFeatures
 
     /// - Parameters:
-    ///   - backends: Injected for tests; defaults to ``defaultBackends(for:)``.
+    ///   - backends: Injected for tests; defaults to ``defaultBackends(for:features:)``.
     ///   - permissions: Optional; a `.denied` system-audio-recording status fails fast with `permissionDenied`.
     ///   - onAudio: Called once, when the first non-silent audio arrives: proof that recording is allowed. Silence never
     ///     proves the opposite, so there is no counterpart for it.
@@ -61,37 +81,50 @@ public final class SystemAudioSource: ErrorReportingAudioSource, Sendable {
     ///     Meanwhile `health` says `.interrupted`, then `.running` once it is back. Only `stop()` ends the source.
     ///   - stablePeriod: How long a rebuilt capture must last before the waits start over. A capture that fails again
     ///     sooner keeps backing off instead of being rebuilt in a tight loop.
-    public init(
+    ///   - features: The hardware-unverified behaviour to use (SCR-025).
+    public convenience init(
         target: SystemAudioTarget = .system, configuration: CaptureConfiguration = CaptureConfiguration(),
         permissions: (any PermissionsServicing)? = nil, backends: [any AudioCaptureBackend]? = nil,
         restartDelays: [Duration] = SystemAudioSource.defaultRestartDelays, stablePeriod: Duration = .seconds(30),
-        onAudio: (@Sendable () async -> Void)? = nil
+        features: CaptureFeatures = .off, onAudio: (@Sendable () async -> Void)? = nil
+    ) {
+        self.init(
+            target: target, configuration: configuration, permissions: permissions, backends: backends,
+            restartDelays: restartDelays, stablePeriod: stablePeriod, features: features, monitoring: .live, onAudio: onAudio)
+    }
+
+    init(
+        target: SystemAudioTarget, configuration: CaptureConfiguration, permissions: (any PermissionsServicing)?,
+        backends: [any AudioCaptureBackend]?, restartDelays: [Duration], stablePeriod: Duration, features: CaptureFeatures,
+        monitoring: SystemAudioMonitoring, onAudio: (@Sendable () async -> Void)?
     ) {
         var firstSignal: (@Sendable () -> Void)?
         if let onAudio { firstSignal = { Task { await onAudio() } } }
         switch target {
-        case .system: tag = .system
+        case .system, .allExcept: tag = .system
         case .app(let bundleID): tag = .app(bundleID: bundleID)
         case .apps(let bundleIDs): tag = .apps(bundleIDs: bundleIDs)
         }
+        self.features = features
         let channels = CaptureChannels(chunkBufferCount: configuration.chunkBufferCount)
         levels = channels.levels
         health = channels.health
         errors = channels.errors
         // Injected backends are test doubles, so the real audio system is not asked about them.
-        var expected: @Sendable () -> Bool = { false }
-        if backends == nil { expected = { !HAL.isOutputRunning(target) } }
+        var outputRunning: @Sendable () -> Bool = { false }
+        if backends == nil { outputRunning = { HAL.isOutputRunning(target) } }
         controller = SystemAudioController(
             tag: tag, configuration: configuration, channels: channels, permissions: permissions,
-            backends: backends ?? Self.defaultBackends(for: target),
-            silenceIsExpected: expected, restartDelays: restartDelays, stablePeriod: stablePeriod, onFirstSignal: firstSignal)
+            backends: backends ?? Self.defaultBackends(for: target, features: features),
+            outputRunning: outputRunning, features: features, monitoring: monitoring,
+            restartDelays: restartDelays, stablePeriod: stablePeriod, onFirstSignal: firstSignal)
     }
 
-    static func defaultBackends(for target: SystemAudioTarget) -> [any AudioCaptureBackend] {
-        let tap = ProcessTapBackend(target: target)
+    static func defaultBackends(for target: SystemAudioTarget, features: CaptureFeatures = .off) -> [any AudioCaptureBackend] {
+        let tap = ProcessTapBackend(target: target, features: features)
         switch target {
         case .system: return [tap, ScreenCaptureKitBackend(target: target)]
-        case .app, .apps: return [tap]
+        case .app, .apps, .allExcept: return [tap]
         }
     }
 
@@ -102,28 +135,69 @@ public final class SystemAudioSource: ErrorReportingAudioSource, Sendable {
     public func start() async throws -> AsyncStream<AudioChunk> { try await controller.start() }
     public func stop() async { await controller.stop() }
     public func metrics() async -> CaptureMetrics { await controller.session.metrics() }
+
+    /// Changes what a running tap hears without ending its stream or timeline. The stream's `tag` stays as it was.
+    public func retarget(to audio: ComputerAudio) async throws {
+        try await controller.retarget(to: try SystemAudioTarget(audio, features: features))
+    }
 }
 
+/// How often the controller looks, and what time it thinks it is.
+struct SystemAudioMonitoring: Sendable {
+    var interval: Duration
+    var now: @Sendable () -> Duration
+    var reconciler = TapReconciler()
+    var thresholds = TapHealthMonitor.Thresholds()
+
+    static var live: SystemAudioMonitoring {
+        let start = ContinuousClock.now
+        return SystemAudioMonitoring(interval: .milliseconds(250), now: { ContinuousClock.now - start })
+    }
+}
+
+/// Owns one capture session. Everything that rebuilds the capture goes through one queue of commands, so two rebuilds
+/// never overlap and the sink keeps a single producer.
 actor SystemAudioController {
+    private enum Command: Sendable {
+        case backend(AudioBackendEvent)
+        case tick
+    }
+
     let session: CaptureSession
     private let channels: CaptureChannels
     private let permissions: (any PermissionsServicing)?
     private let backends: [any AudioCaptureBackend]
     private let activeName = Mutex<String?>(nil)
     private var started = false
-    private var watcher: Task<Void, Never>?
+    private var tasks: [Task<Void, Never>] = []
+    private var commands: AsyncStream<Command>.Continuation?
+    private var active: (any AudioCaptureBackend)?
     private let restartDelays: [Duration]
     private let stablePeriod: Duration
     /// Restart attempts since the capture was last stable, and when one last succeeded.
     private var attempts = 0
     private var lastRestart: ContinuousClock.Instant?
 
+    private let features: CaptureFeatures
+    private let monitoring: SystemAudioMonitoring
+    private let outputRunning: @Sendable () -> Bool
+    private var reconciler: TapReconciler
+    private var monitor: TapHealthMonitor
+    private var seen = (signal: 0, blocks: 0)
+    /// The current tap has delivered sound, so macOS has certainly allowed it.
+    private var delivered = false
+    /// Slow questions are asked at most once a second.
+    private var askedAt: Duration?
+    private var running = false
+    private var denied = false
+    private let tickWaiting = Mutex(false)
+
     nonisolated var activeBackendName: String? { activeName.withLock { $0 } }
 
     init(
         tag: AudioSourceTag, configuration: CaptureConfiguration, channels: CaptureChannels, permissions: (any PermissionsServicing)?,
-        backends: [any AudioCaptureBackend], silenceIsExpected: @escaping @Sendable () -> Bool = { false },
-        restartDelays: [Duration] = SystemAudioSource.defaultRestartDelays, stablePeriod: Duration = .seconds(30),
+        backends: [any AudioCaptureBackend], outputRunning: @escaping @Sendable () -> Bool, features: CaptureFeatures,
+        monitoring: SystemAudioMonitoring, restartDelays: [Duration], stablePeriod: Duration,
         onFirstSignal: (@Sendable () -> Void)? = nil
     ) {
         self.stablePeriod = stablePeriod
@@ -131,8 +205,14 @@ actor SystemAudioController {
         self.channels = channels
         self.permissions = permissions
         self.backends = backends
+        self.features = features
+        self.monitoring = monitoring
+        self.outputRunning = outputRunning
+        reconciler = monitoring.reconciler
+        monitor = TapHealthMonitor(thresholds: monitoring.thresholds)
+        // The session never calls silence a fault for computer audio: the monitor judges it.
         session = CaptureSession(
-            tag: tag, config: configuration, channels: channels, silenceIsExpected: silenceIsExpected, onFirstSignal: onFirstSignal)
+            tag: tag, config: configuration, channels: channels, silenceIsExpected: { true }, onFirstSignal: onFirstSignal)
     }
 
     func start() async throws -> AsyncStream<AudioChunk> {
@@ -164,19 +244,127 @@ actor SystemAudioController {
     }
 
     func stop() async {
-        watcher?.cancel()
-        watcher = nil
+        for task in tasks { task.cancel() }
+        tasks = []
+        commands?.finish()
+        commands = nil
+        active = nil
         await session.stop()
     }
 
-    /// Output-device switches and engine failures restart the same backend (AUD edge case: output switching while tapping).
-    private func watch(_ backend: any AudioCaptureBackend) {
-        watcher = Task { [weak self] in
-            for await _ in backend.events {
-                guard let self else { return }
-                await self.restartBackend(backend)
-            }
+    func retarget(to target: SystemAudioTarget) throws {
+        guard let tap = active as? any MembershipCaptureBackend, let commands else {
+            throw AppError.other("The audio source cannot be changed in this session.")
         }
+        tap.setTarget(target)
+        commands.yield(.backend(.processesChanged))
+    }
+
+    private func watch(_ backend: any AudioCaptureBackend) {
+        active = backend
+        let (stream, input) = AsyncStream.makeStream(of: Command.self)
+        commands = input
+        // Said at once, so a source waiting for its app does not look alive.
+        tickWaiting.withLock { $0 = true }
+        input.yield(.tick)
+        let events = backend.events
+        let interval = monitoring.interval
+        tasks = [
+            Task {
+                for await event in events { input.yield(.backend(event)) }
+            },
+            Task { [weak self] in
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: interval) } catch { return }
+                    self?.requestTick(input)
+                }
+            },
+            Task { [weak self] in
+                for await command in stream {
+                    guard let self else { return }
+                    await self.handle(command, backend)
+                }
+            },
+        ]
+    }
+
+    private nonisolated func requestTick(_ input: AsyncStream<Command>.Continuation) {
+        let queued = tickWaiting.withLock { waiting -> Bool in
+            let was = waiting
+            waiting = true
+            return was
+        }
+        if !queued { input.yield(.tick) }
+    }
+
+    private func handle(_ command: Command, _ backend: any AudioCaptureBackend) async {
+        guard !Task.isCancelled else { return }
+        switch command {
+        case .backend(.processesChanged):
+            reconciler.changed(at: monitoring.now())
+        case .backend(.configurationChanged), .backend(.failed):
+            // Output-device switches and engine failures restart the same backend (AUD edge case: switching while tapping).
+            await restartBackend(backend)
+        case .tick:
+            tickWaiting.withLock { $0 = false }
+            await reconcile(backend)
+            await look(backend)
+        }
+    }
+
+    /// Follows the chosen apps: a changed set of processes updates or rebuilds the tap.
+    private func reconcile(_ backend: any AudioCaptureBackend) async {
+        guard let tap = backend as? any MembershipCaptureBackend, reconciler.take(at: monitoring.now()), tap.needsRebuild()
+        else { return }
+        if features[.liveRetargeting], delivered, await tap.updateInPlace() {
+            reconciler.rebuilt(at: monitoring.now())
+            return
+        }
+        await rebuild(backend)
+    }
+
+    /// One rebuild that is not a failure, so it does not count toward the waits between retries.
+    private func rebuild(_ backend: any AudioCaptureBackend) async {
+        reconciler.rebuilt(at: monitoring.now())
+        do {
+            guard backend.isAvailable else { throw AppError.permissionDenied(.screenRecording) }
+            try await session.restart(deviceUID: nil)
+            rebuilt()
+        } catch {
+            guard !Task.isCancelled else { return }
+            await restartBackend(backend)
+        }
+    }
+
+    private func rebuilt() {
+        delivered = false
+        askedAt = nil
+        monitor.restarted(at: monitoring.now())
+    }
+
+    private func look(_ backend: any AudioCaptureBackend) async {
+        guard !Task.isCancelled else { return }
+        let now = monitoring.now()
+        let activity = await session.activity()
+        var sample = TapHealthMonitor.Sample()
+        sample.sawSignal = activity.signal > seen.signal
+        sample.sawCallbacks = activity.blocks > seen.blocks
+        seen = activity
+        if sample.sawSignal { delivered = true }
+        let tap = backend as? any MembershipCaptureBackend
+        sample.hasProcesses = tap?.hasProcesses ?? true
+        if !sample.sawSignal {
+            if askedAt.map({ now - $0 >= .seconds(1) }) ?? true {
+                askedAt = now
+                running = tap?.isOutputRunning() ?? outputRunning()
+                if let permissions { denied = await permissions.status(.systemAudioRecording) == .denied }
+            }
+            sample.outputRunning = running
+            sample.denied = denied
+        }
+        let verdict = monitor.step(sample, at: now)
+        if let change = verdict.change { channels.healthContinuation.yield(change) }
+        if verdict.rebuild { await rebuild(backend) }
     }
 
     /// A failed restart leaves no running backend, so it is retried until it comes back or the source is stopped. The
@@ -196,6 +384,7 @@ actor SystemAudioController {
                 guard backend.isAvailable else { throw AppError.permissionDenied(.screenRecording) }
                 try await session.restart(deviceUID: nil)
                 lastRestart = .now
+                rebuilt()
                 if interrupted, !Task.isCancelled { channels.healthContinuation.yield(.running) }
                 return
             } catch {
@@ -207,131 +396,6 @@ actor SystemAudioController {
                 }
             }
         }
-    }
-}
-
-// MARK: - Core Audio process tap backend
-
-/// Core Audio process tap (macOS 14.2+) wrapped in a private aggregate device and read with an IOProc.
-/// The tap is unmuted so the user keeps hearing the meeting. Needs the System Audio Recording permission; without it the
-/// tap still runs but delivers zeros (detected by the session). Hardware/TCC behaviour is unverified in the default test run.
-public final class ProcessTapBackend: AudioCaptureBackend, @unchecked Sendable {
-    public let name = "processTap"
-    public let events: AsyncStream<AudioBackendEvent>
-    private let continuation: AsyncStream<AudioBackendEvent>.Continuation
-    private let target: SystemAudioTarget
-    private let appWaitTimeout: Duration
-    private let queue = DispatchQueue(label: "app.earmark.audio.tap-io", qos: .userInteractive)
-    private let listenerQueue = DispatchQueue(label: "app.earmark.audio.tap-events")
-    private var tapID = AudioObjectID(kAudioObjectUnknown)
-    private var aggregateID = AudioObjectID(kAudioObjectUnknown)
-    private var procID: AudioDeviceIOProcID?
-    private var outputListener: HAL.Listener?
-    private var serviceListener: HAL.Listener?
-
-    /// - Parameter appWaitTimeout: How long `start` waits for the target app to appear (audio process objects only exist
-    ///   while an app is running audio). Ignored for `.system`.
-    public init(target: SystemAudioTarget, appWaitTimeout: Duration = .seconds(5)) {
-        self.target = target
-        self.appWaitTimeout = appWaitTimeout
-        (events, continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(4))
-    }
-
-    public func start(deviceUID: String?, sink: AudioRenderSink) async throws -> CaptureFormat {
-        await stop()
-        let description = try await makeDescription()
-        description.uuid = UUID()
-        description.name = "Earmark tap"
-        description.muteBehavior = .unmuted
-        description.isPrivate = true
-
-        var tap = AudioObjectID(kAudioObjectUnknown)
-        guard AudioHardwareCreateProcessTap(description, &tap) == noErr else { throw AppError.deviceUnavailable }
-        tapID = tap
-        do {
-            let format = try createAggregateAndStart(description: description, sink: sink)
-            // Rebuild when the default output changes: the aggregate is clocked by the output device.
-            let events = continuation
-            outputListener = HAL.Listener(HAL.system, kAudioHardwarePropertyDefaultOutputDevice, queue: listenerQueue) {
-                events.yield(.configurationChanged)
-            }
-            // An audio service restart destroys the tap and the aggregate without any other notice.
-            serviceListener = HAL.Listener(HAL.system, kAudioHardwarePropertyServiceRestarted, queue: listenerQueue) {
-                events.yield(.configurationChanged)
-            }
-            return format
-        } catch {
-            await stop()
-            throw error
-        }
-    }
-
-    private func makeDescription() async throws -> CATapDescription {
-        switch target {
-        case .system:
-            let own = HAL.ownProcessObject().map { [$0] } ?? []
-            return CATapDescription(stereoGlobalTapButExcludeProcesses: own)
-        case .app, .apps:
-            let bundleIDs = target.appBundleIDs
-            let deadline = ContinuousClock.now + appWaitTimeout
-            while true {
-                let objects = SystemProcesses.processObjects(of: bundleIDs)
-                if !objects.isEmpty { return CATapDescription(stereoMixdownOfProcesses: objects) }
-                if ContinuousClock.now >= deadline {
-                    throw AppError.other(Self.noAudioMessage(bundleID: bundleIDs.joined(separator: ", ")))
-                }
-                try await Task.sleep(for: .milliseconds(500))
-            }
-        }
-    }
-
-    static func noAudioMessage(bundleID: String) -> String {
-        "No audio could be found for the chosen app (\(bundleID)). Check that it is open and playing sound."
-    }
-
-    private func createAggregateAndStart(description: CATapDescription, sink: AudioRenderSink) throws -> CaptureFormat {
-        let tapFormat = HAL.get(tapID, kAudioTapPropertyFormat, default: AudioStreamBasicDescription())
-        var dictionary: [String: Any] = [
-            kAudioAggregateDeviceNameKey: "Earmark tap aggregate",
-            kAudioAggregateDeviceUIDKey: UUID().uuidString,
-            kAudioAggregateDeviceIsPrivateKey: true,
-            kAudioAggregateDeviceIsStackedKey: false,
-            kAudioAggregateDeviceTapAutoStartKey: true,
-            kAudioAggregateDeviceTapListKey: [
-                [kAudioSubTapUIDKey: description.uuid.uuidString, kAudioSubTapDriftCompensationKey: true]
-            ],
-        ]
-        if let output = HAL.defaultOutputID, let uid = HAL.string(output, kAudioDevicePropertyDeviceUID) {
-            dictionary[kAudioAggregateDeviceMainSubDeviceKey] = uid
-            dictionary[kAudioAggregateDeviceSubDeviceListKey] = [[kAudioSubDeviceUIDKey: uid]]
-        }
-        var aggregate = AudioObjectID(kAudioObjectUnknown)
-        guard AudioHardwareCreateAggregateDevice(dictionary as CFDictionary, &aggregate) == noErr else { throw AppError.deviceUnavailable }
-        aggregateID = aggregate
-        var proc: AudioDeviceIOProcID?
-        let status = AudioDeviceCreateIOProcIDWithBlock(&proc, aggregate, queue) { _, input, inputTime, _, _ in
-            sink.deliver(audioBufferList: input, hostTime: inputTime.pointee.mHostTime)
-        }
-        guard status == noErr, let proc else { throw AppError.deviceUnavailable }
-        procID = proc
-        guard AudioDeviceStart(aggregate, proc) == noErr else { throw AppError.deviceUnavailable }
-        let tapRate = tapFormat?.mSampleRate ?? 0
-        let rate = tapRate > 0 ? tapRate : 48_000
-        return CaptureFormat(sampleRate: rate)
-    }
-
-    public func stop() async {
-        outputListener = nil
-        serviceListener = nil
-        if aggregateID != kAudioObjectUnknown, let procID {
-            AudioDeviceStop(aggregateID, procID)
-            AudioDeviceDestroyIOProcID(aggregateID, procID)
-        }
-        procID = nil
-        if aggregateID != kAudioObjectUnknown { AudioHardwareDestroyAggregateDevice(aggregateID) }
-        aggregateID = AudioObjectID(kAudioObjectUnknown)
-        if tapID != kAudioObjectUnknown { AudioHardwareDestroyProcessTap(tapID) }
-        tapID = AudioObjectID(kAudioObjectUnknown)
     }
 }
 
@@ -370,6 +434,9 @@ public final class ScreenCaptureKitBackend: AudioCaptureBackend, @unchecked Send
         switch target {
         case .system:
             filter = SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
+        case .allExcept:
+            // This backend cannot promise the exclusion, so it must never stand in.
+            throw AppError.deviceUnavailable
         case .app, .apps:
             let resolver = AudioAppResolver(SystemProcesses.inspection())
             let targets = Set(self.target.appBundleIDs.map { AudioAppResolver.canonical($0) })

@@ -55,6 +55,17 @@ enum HAL {
         return list.reduce(0) { $0 + Int($1.mNumberChannels) }
     }
 
+    static func channelsPerBuffer(_ device: AudioObjectID, scope: AudioObjectPropertyScope) -> [Int] {
+        var addr = address(kAudioDevicePropertyStreamConfiguration, scope)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(device, &addr, 0, nil, &size) == noErr, size > 0 else { return [] }
+        let raw = UnsafeMutableRawPointer.allocate(byteCount: Int(size), alignment: 16)
+        defer { raw.deallocate() }
+        guard AudioObjectGetPropertyData(device, &addr, 0, nil, &size, raw) == noErr else { return [] }
+        let list = UnsafeMutableAudioBufferListPointer(raw.assumingMemoryBound(to: AudioBufferList.self))
+        return list.map { Int($0.mNumberChannels) }
+    }
+
     static var defaultInputID: AudioObjectID? {
         let id = get(system, kAudioHardwarePropertyDefaultInputDevice, default: AudioObjectID(0)) ?? 0
         return id == 0 ? nil : id
@@ -129,6 +140,10 @@ enum HAL {
             objects = audioProcesses().map(\.objectID).filter { $0 != own }
         case .app, .apps:
             objects = SystemProcesses.processObjects(of: target.appBundleIDs)
+        case .allExcept(let excluded):
+            var left = Set(SystemProcesses.processObjects(of: excluded))
+            if let own = ownProcessObject() { left.insert(own) }
+            objects = audioProcesses().map(\.objectID).filter { !left.contains($0) }
         }
         return objects.contains { (get($0, kAudioProcessPropertyIsRunningOutput, default: UInt32(0)) ?? 0) != 0 }
     }
@@ -153,11 +168,12 @@ enum HAL {
         private let block: AudioObjectPropertyListenerBlock
 
         init(
-            _ object: AudioObjectID, _ selector: AudioObjectPropertySelector, queue: DispatchQueue,
+            _ object: AudioObjectID, _ selector: AudioObjectPropertySelector,
+            scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal, queue: DispatchQueue,
             handler: @escaping @Sendable () -> Void
         ) {
             self.object = object
-            addr = HAL.address(selector)
+            addr = HAL.address(selector, scope)
             self.queue = queue
             block = { _, _ in handler() }
             AudioObjectAddPropertyListenerBlock(object, &addr, queue, block)

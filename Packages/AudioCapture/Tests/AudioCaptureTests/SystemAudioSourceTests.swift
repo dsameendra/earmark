@@ -76,16 +76,21 @@ import Testing
         #expect(tap.snapshot.startCount == 0)
     }
 
-    // AUD-AC-04: the realistic silent-TCC-denial case, a tap that runs but delivers only zeros.
-    @Test func tapDeliveringOnlyZerosReportsSilent() async throws {
-        let tap = ScriptedCaptureBackend(sampleRate: 48_000)
-        let source = SystemAudioSource(target: .system, configuration: testConfiguration(silenceWindow: 0.5), backends: [tap])
+    /// SCR-022: computer audio is never `.silent`; the capture states say what is happening instead.
+    @Test func zerosFromComputerAudioAreQuietNotAFault() async throws {
+        let tap = ScriptedCaptureBackend()
+        let clock = ManualClock()
+        let source = SystemAudioSource(
+            target: .system, configuration: testConfiguration(silenceWindow: 0.1), permissions: nil, backends: [tap],
+            restartDelays: [], stablePeriod: .seconds(30), features: .off,
+            monitoring: SystemAudioMonitoring(interval: .milliseconds(2), now: { clock.now }), onAudio: nil)
         let health = Recorder(source.health)
         let errors = Recorder(source.errors)
         _ = try await source.start()
         tap.pushConstant(0, seconds: 0.6)
-        #expect(await health.wait { $0.contains(.silent) })
-        #expect(await errors.wait { $0.contains { if case .captureSilent = $0 { true } else { false } } })
+        #expect(await eventually({ clock.advance(.seconds(1)) }) { health.values.contains(.quiet) })
+        #expect(!health.values.contains(.silent))
+        #expect(errors.values.isEmpty)
         await source.stop()
     }
 

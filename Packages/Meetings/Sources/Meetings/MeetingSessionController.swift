@@ -129,6 +129,8 @@ public actor MeetingSessionController {
     private var endedWhileStarting = false
     /// The folder a session that is still starting is about to write, so crash recovery never mistakes it for a leftover.
     private var startingDirectory: URL?
+    /// The name the user gave the meeting before or while it started (SCR-023).
+    private var requestedTitle: String?
     private var pendingPrompts: [MeetingApp: Date] = [:]
     private var listener: Task<Void, Never>?
     private let log = AppLog.logger("meetings.session")
@@ -167,6 +169,27 @@ public actor MeetingSessionController {
     /// Something quitting now would cut short.
     /// The running or starting meeting, so a stop that arrives during a start knows which one it stopped.
     public var activeOrStartingMeetingID: MeetingID? { active?.info.meetingID ?? startingMeetingID }
+    /// The name given to the running or about-to-start meeting.
+    public var meetingTitle: String? { active.map { $0.meeting.title } ?? requestedTitle }
+
+    /// Names the running meeting, or the next one to start. Empty or nil gives the naming back to Earmark. Goes through
+    /// the controller because it saves its own copy of the meeting again at stop.
+    public func rename(_ title: String?) async {
+        let name = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let given = (name?.isEmpty ?? true) ? nil : name
+        requestedTitle = given
+        guard var state = active else { return }
+        state.meeting.title = given
+        active = state
+        try? await meetings.save(state.meeting)
+        guard let id = state.liveTranscriptID ?? state.meeting.transcriptID, let transcripts,
+            var header = try? await transcripts.transcript(id),
+            // Read again: a later rename may have landed meanwhile, and the latest one wins.
+            let latest = active?.meeting, latest.id == state.meeting.id
+        else { return }
+        header.title = MeetingFinalizer.title(for: latest)
+        try? await transcripts.save(header)
+    }
     public var hasUnfinishedWork: Bool { active != nil || isBusy }
 
     /// Waits for a start or stop in flight, never longer than `timeout`. Returns false when it ran out.
@@ -250,10 +273,12 @@ public actor MeetingSessionController {
             startingDirectory = nil
             startingMeetingID = nil
             liveStartPending = false
+            // A start that failed does not hand its name to the next meeting.
+            if active == nil { requestedTitle = nil }
         }
         pendingPrompts[app] = nil
         let started = startedAt ?? clock.now()
-        var meeting = Meeting(app: app, startedAt: started)
+        var meeting = Meeting(app: app, startedAt: started, title: requestedTitle)
         startingMeetingID = meeting.id
         try? await meetings.save(meeting)
         var info = MeetingSessionInfo(
@@ -305,6 +330,8 @@ public actor MeetingSessionController {
         liveStartPending = false
         broadcaster.send(.sessionStarted(info))
         if info.recording { broadcaster.send(.recordingIndicator(true)) }
+        // Renamed while capture was starting.
+        if requestedTitle != state.meeting.title { await rename(requestedTitle) }
         // The meeting ended while capture was still starting: finish it now instead of recording an empty room forever.
         if endedWhileStarting { _ = await stopSession() }
         return true
@@ -508,6 +535,7 @@ public actor MeetingSessionController {
             return nil
         }
         active = nil
+        requestedTitle = nil
         stops += 1
         defer { stops -= 1 }
         state.micWatcher?.cancel()

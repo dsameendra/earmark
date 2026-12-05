@@ -434,6 +434,30 @@ struct ControllerTests {
         #expect(saved.meetingID != nil)
     }
 
+    @Test("a name given while the meeting runs survives a later checkpoint copy and the stop")
+    func renameSurvivesStop() async throws {
+        let rig = Rig()
+        await rig.setBehavior(.autoTranscribe)
+        await rig.zoomStarted()
+        try await rig.transcripts.save(Transcript(id: rig.live.transcriptID, title: "Live captions", source: .liveCaptions))
+        await rig.controller.rename("  Release planning ")
+        #expect(try await rig.transcripts.transcript(rig.live.transcriptID)?.title == "Release planning")
+        _ = await rig.controller.stopSession()
+        #expect(try await rig.transcripts.transcript(rig.live.transcriptID)?.title == "Release planning")
+        #expect(try await rig.meetings.meetings().first?.title == "Release planning")
+        #expect(await rig.controller.meetingTitle == nil, "the next meeting does not inherit it")
+    }
+
+    @Test("a name given before the start is the new meeting's name")
+    func nameBeforeStart() async throws {
+        let rig = Rig()
+        await rig.controller.rename("Standup")
+        await rig.controller.startSession(app: .zoom, transcribe: true, record: true)
+        #expect(try await rig.meetings.meetings().first?.title == "Standup")
+        _ = await rig.controller.stopSession()
+        #expect(try await rig.meetings.meetings().first?.title == "Standup")
+    }
+
     @Test("autoTranscribeAndRecord records both tracks, shows the indicator and the one-time consent reminder")
     func autoRecord() async {
         let rig = Rig()

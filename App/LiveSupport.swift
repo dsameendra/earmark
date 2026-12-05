@@ -6,8 +6,8 @@ import LiveCaptions
 import Permissions
 import os
 
-/// Builds the capture lanes for a live session over the `AudioCapture` sources (LIVE-AC-04): Mic, System, one app, or
-/// Mic + System as two labelled lanes ("You" mic, "Them" system). Sources are single use, so each session gets new ones.
+/// Builds the capture lanes for a live session over the `AudioCapture` sources (LIVE-AC-04): the mic, computer audio
+/// (all of it or chosen apps), or both as two labelled lanes ("You" mic, "Them" computer). Sources are single use, so each session gets new ones.
 /// Also fans the level of every running lane into one meter stream for the Live screen.
 final class LiveAudioProvider: LiveAudioProviding, Sendable {
     private let permissions: any PermissionsServicing

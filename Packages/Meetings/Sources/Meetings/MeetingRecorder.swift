@@ -63,6 +63,8 @@ public actor MeetingRecorder: BookmarkingRecorder {
     private var framesSinceFlush = 0
     private var result: Recording?
     private var videoRunning = false
+    /// Closing the movie after a halt; `stop()` waits for it.
+    private var videoClosing: Task<Void, Never>?
 
     public init(
         session: RecordingSession, diskSpace: any DiskSpaceProviding = SystemDiskSpace(),
@@ -127,8 +129,8 @@ public actor MeetingRecorder: BookmarkingRecorder {
             broadcaster.send(.videoFailed(reason: String(describing: error)))
             return
         }
-        guard state == .recording || state == .halted, var manifest else {
-            try? await video.stop()  // stopped while the video was starting
+        guard state == .recording, var manifest else {
+            try? await video.stop()  // stopped or halted while the video was starting
             try? FileManager.default.removeItem(at: dir.appendingPathComponent(Self.videoFile))  // not in any manifest
             return
         }
@@ -145,12 +147,8 @@ public actor MeetingRecorder: BookmarkingRecorder {
         await drainConsumers()
         for writer in writers.values { try? writer.close() }
         writers = [:]
-        if videoRunning, let video {
-            videoRunning = false
-            let firstFrame = await video.firstFrameHostSeconds()
-            if let firstFrame, let audioStart = audioStartHostSeconds() { manifest?.videoStartOffset = firstFrame - audioStart }
-            do { try await video.stop() } catch { broadcaster.send(.videoFailed(reason: String(describing: error))) }
-        }
+        await videoClosing?.value
+        await stopVideo()
         // Re-read after the awaits above: `startVideo` may have added the video track while this actor was suspended.
         guard var manifest else { throw RecorderError.notRecording }
         manifest.state = .stopped
@@ -163,6 +161,16 @@ public actor MeetingRecorder: BookmarkingRecorder {
         broadcaster.send(.stopped(outcome.recording))
         broadcaster.finish()
         return outcome.recording
+    }
+
+    /// Saves the movie's start anchor and closes it. Does nothing when no video is running.
+    private func stopVideo() async {
+        guard videoRunning, let video else { return }
+        videoRunning = false
+        let firstFrame = await video.firstFrameHostSeconds()
+        if let firstFrame, let audioStart = audioStartHostSeconds() { manifest?.videoStartOffset = firstFrame - audioStart }
+        do { try await video.stop() } catch { broadcaster.send(.videoFailed(reason: String(describing: error))) }
+        if let manifest, let directory, state != .finished { try? manifest.write(to: directory) }
     }
 
     public func addBookmark(at time: TimeInterval, note: String) async {
@@ -270,6 +278,8 @@ public actor MeetingRecorder: BookmarkingRecorder {
             broadcaster.send(.writeFailed(reason: reason))
         }
         for task in consumers { task.cancel() }
+        // Video fills the disk faster than audio: it stops with the audio, not when the meeting ends.
+        if videoRunning { videoClosing = Task { await self.stopVideo() } }
     }
 
     private func drainConsumers() async {

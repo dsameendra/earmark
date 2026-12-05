@@ -269,6 +269,28 @@ struct RecorderTests {
         #expect(try RecordingManifest.read(from: dir).haltedReason == "low disk space")
     }
 
+    @Test("a low-disk halt stops the video at once, not when the meeting ends")
+    func lowDiskStopsVideo() async throws {
+        let dir = tempDirectory()
+        let disk = FakeDisk(10_000)
+        let log = CallLog()
+        let rec = recorder(disk: disk, video: FakeVideo(log: log), flush: 1)
+        var mic: AsyncStream<AudioChunk>.Continuation!
+        let micStream = AsyncStream<AudioChunk> { mic = $0 }
+        try await rec.start(config: RecordingConfig(directory: dir, includeVideo: true), mic: micStream, remote: stream([]))
+        disk.set(100)
+        mic.yield(tone(seconds: 1, start: 0))
+        for _ in 0..<500 {
+            if await log.entries.contains("video.stop") { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await log.entries == ["video.start", "video.stop"], "stopped by the halt, before stop() was called")
+        mic.finish()
+        let recording = try await rec.stop()
+        #expect(await log.entries == ["video.start", "video.stop"], "not stopped twice")
+        #expect(recording.tracks.contains { $0.role == .video }, "what was recorded is kept")
+    }
+
     // MTG-AC-09 (seam)
     @Test("a failing video recorder never stops audio")
     func videoFailureIsNonFatal() async throws {

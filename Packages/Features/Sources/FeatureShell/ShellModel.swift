@@ -30,6 +30,8 @@ public final class ShellModel {
     public let recentlyDeleted: LibraryModel
     public let quickOpen: QuickOpenModel
     public let sidebar: SidebarModel
+    /// Opens or raises the main window (set by the app; a global shortcut can fire with it closed or behind others).
+    @ObservationIgnored public var showMainWindow: (@MainActor () -> Void)?
     /// The one app-wide playback session (editor player and mini-player).
     public let playback = PlaybackCenter()
 
@@ -51,7 +53,11 @@ public final class ShellModel {
         recentlyDeleted = LibraryModel(services: services, mode: .recentlyDeleted)
         quickOpen = QuickOpenModel(transcripts: services.transcripts)
         sidebar = SidebarModel(services: services)
-        meetings.navigate = { [weak self] in self?.select(.meetings) }
+        // Everything that navigates here needs the user to see it, above all the consent notice before recording.
+        meetings.navigate = { [weak self] in
+            self?.select(.meetings)
+            self?.showMainWindow?()
+        }
         home.requestAdd = { [weak self] urls in await self?.requestAdd(urls) }
         let playback = playback
         library.onTranscriptsRemoved = { ids in for id in ids { playback.stop(transcriptID: id) } }

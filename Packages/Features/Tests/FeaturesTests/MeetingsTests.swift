@@ -19,6 +19,8 @@ final class FakeCapture: MeetingCapturing {
     let transcriptID: TranscriptID? = TranscriptID()
     init(failure: AppError? = nil) { self.failure = failure }
     var starts: [(MeetingApp, MeetingCaptureMode)] { lock.withLock { $0 } }
+    /// Set to keep `start` suspended until it returns false.
+    let holding = OSAllocatedUnfairLock(initialState: false)
     private let targetLock = OSAllocatedUnfairLock<[String?]>(initialState: [])
     /// The source passed with each start (nil when none was chosen).
     var targets: [String?] { targetLock.withLock { $0 } }
@@ -30,6 +32,7 @@ final class FakeCapture: MeetingCapturing {
 
     func start(app: MeetingApp, mode: MeetingCaptureMode) async throws {
         if let failure { throw failure }
+        while holding.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
         lock.withLock { $0.append((app, mode)) }
         stateBus.send(.capturing(app, mode: mode, since: Date()))
     }
@@ -666,6 +669,27 @@ private final class ManualSleep: Sendable {
         #expect(model.ending == nil)
         #expect(model.captureState.isActive)
         #expect(prompter.presented.count == prompts)
+    }
+
+    @Test func anEndDuringStartIsKeptWhenAnotherAppIsDetected() async {
+        let (model, capture, _, _) = await rig()
+        await model.handle(started(.zoom))
+        capture.holding.withLock { $0 = true }
+        let starting = Task { await model.startCapture(.zoom, mode: .transcribeOnly) }
+        #expect(await eventually { model.captureState == .starting })
+        await model.handle(started(.teams))
+        await model.handle(ended(.zoom))
+        capture.holding.withLock { $0 = false }
+        await starting.value
+        #expect(await eventually { model.ending?.app == .zoom })
+    }
+
+    @Test func aSecondStartArrivingBeforeTheFirstShowsIsIgnored() async {
+        let (model, capture, _, _) = await rig()
+        async let first: Void = model.startCapture(.zoom, mode: .transcribeOnly)
+        async let second: Void = model.startCapture(.zoom, mode: .transcribeOnly)
+        _ = await (first, second)
+        #expect(capture.starts.count == 1)
     }
 
     @Test func anotherAppEndingStopsNothing() async {

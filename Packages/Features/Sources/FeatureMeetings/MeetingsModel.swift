@@ -151,6 +151,10 @@ public final class MeetingsModel {
     /// Set by Keep recording: auto-stop stays off until this capture ends.
     @ObservationIgnored private var keepRecording = false
     @ObservationIgnored private var endedWhileStarting: MeetingApp?
+    /// The app being started. Detections of other apps meanwhile do not change it.
+    @ObservationIgnored private var startingApp: MeetingApp?
+    /// A start is between its first suspension and the capture state saying so.
+    @ObservationIgnored private var isEnteringCapture = false
     @ObservationIgnored private let sleep: @Sendable (TimeInterval) async throws -> Void
 
     public init(
@@ -375,6 +379,7 @@ public final class MeetingsModel {
 
     private func apply(captureState next: MeetingCaptureState) {
         captureState = next
+        if next != .starting { startingApp = nil }
         if case .capturing(let app, _, _) = next {
             lastApp = app
             // The call ended while capture was still starting: count down as soon as there is something to stop.
@@ -473,7 +478,7 @@ public final class MeetingsModel {
             await prompter?.withdraw(app: app)
             switch captureState {
             case .capturing(let current, _, _) where current == app: beginEnding(app)
-            case .starting where lastApp == app: endedWhileStarting = app
+            case .starting where startingApp == app: endedWhileStarting = app
             default: break
             }
         }
@@ -502,7 +507,9 @@ public final class MeetingsModel {
     public func startCapture(
         _ app: MeetingApp, mode: MeetingCaptureMode, automatic: Bool = false, targetBundleID: String? = nil
     ) async {
-        guard !captureState.isActive else { return }
+        guard !captureState.isActive, !isEnteringCapture else { return }
+        isEnteringCapture = true
+        defer { isEnteringCapture = false }
         actionError = nil
         if mode.recordsAudio {
             if !consent.isLoaded { await consent.load() }
@@ -538,8 +545,12 @@ public final class MeetingsModel {
     }
 
     public func confirmConsent() async {
+        guard !isEnteringCapture else { return }
+        isEnteringCapture = true
+        defer { isEnteringCapture = false }
+        let pending = pendingRecording
         await consent.acknowledge()
-        guard let pending = pendingRecording else { return }
+        guard let pending, !captureState.isActive else { return }
         pendingRecording = nil
         await begin(pending.app, mode: pending.mode, targetBundleID: pending.targetBundleID)
     }
@@ -631,6 +642,7 @@ public final class MeetingsModel {
         lastApp = app
         await prompter?.withdraw(app: app)
         apply(captureState: .starting)
+        startingApp = app
         if let capture {
             do {
                 try await capture.start(app: app, mode: mode, targetBundleID: targetBundleID)

@@ -291,6 +291,26 @@ struct RecorderTests {
         #expect(recording.tracks.contains { $0.role == .video }, "what was recorded is kept")
     }
 
+    @Test("a video stream that stops on its own is reported while audio continues")
+    func videoInterrupted() async throws {
+        let dir = tempDirectory()
+        let video = FakeVideo(log: CallLog())
+        let rec = recorder(video: video)
+        let events = Collector(rec.events())
+        var mic: AsyncStream<AudioChunk>.Continuation!
+        let micStream = AsyncStream<AudioChunk> { mic = $0 }
+        try await rec.start(config: RecordingConfig(directory: dir, includeVideo: true), mic: micStream, remote: stream([]))
+        video.interrupt("window closed")
+        await events.waitFor(count: 2)  // started, videoFailed
+        #expect(await events.settled().contains(.videoFailed(reason: "window closed")))
+        #expect(await rec.isRecording)
+        mic.yield(tone(seconds: 1))
+        mic.finish()
+        let recording = try await rec.stop()
+        #expect(recording.tracks.contains { $0.role == .mic })
+        #expect(recording.tracks.contains { $0.role == .video })
+    }
+
     // MTG-AC-09 (seam)
     @Test("a failing video recorder never stops audio")
     func videoFailureIsNonFatal() async throws {

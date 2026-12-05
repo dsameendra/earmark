@@ -63,6 +63,7 @@ public actor MeetingRecorder: BookmarkingRecorder {
     private var framesSinceFlush = 0
     private var result: Recording?
     private var videoRunning = false
+    private var videoFollower: Task<Void, Never>?
     /// Closing the movie after a halt; `stop()` waits for it.
     private var videoClosing: Task<Void, Never>?
 
@@ -135,6 +136,10 @@ public actor MeetingRecorder: BookmarkingRecorder {
             return
         }
         videoRunning = true
+        let interruptions = video.interruptions
+        videoFollower = Task { [weak self] in
+            for await reason in interruptions { await self?.videoInterrupted(reason) }
+        }
         manifest.includesVideo = true
         manifest.tracks.append(RecordingTrack(role: .video, relativePath: Self.videoFile))
         self.manifest = manifest
@@ -163,10 +168,18 @@ public actor MeetingRecorder: BookmarkingRecorder {
         return outcome.recording
     }
 
+    /// The movie keeps what it has and is still closed by `stop()`; audio carries on.
+    private func videoInterrupted(_ reason: String) {
+        guard videoRunning else { return }
+        log.error("video stopped on its own: \(reason, privacy: .public)")
+        broadcaster.send(.videoFailed(reason: reason))
+    }
+
     /// Saves the movie's start anchor and closes it. Does nothing when no video is running.
     private func stopVideo() async {
         guard videoRunning, let video else { return }
         videoRunning = false
+        videoFollower?.cancel()
         let firstFrame = await video.firstFrameHostSeconds()
         if let firstFrame, let audioStart = audioStartHostSeconds() { manifest?.videoStartOffset = firstFrame - audioStart }
         do { try await video.stop() } catch { broadcaster.send(.videoFailed(reason: String(describing: error))) }

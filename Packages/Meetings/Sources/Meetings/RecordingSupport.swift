@@ -126,10 +126,14 @@ public protocol MeetingVideoRecording: Sendable {
     func stop() async throws
     /// Host-clock time of the first recorded frame, in seconds; nil before one arrives.
     func firstFrameHostSeconds() async -> Double?
+    /// Why the video stopped on its own after starting (the stream or the file writer failed). A `stop()` call is not
+    /// an interruption.
+    var interruptions: AsyncStream<String> { get }
 }
 
 extension MeetingVideoRecording {
     public func firstFrameHostSeconds() async -> Double? { nil }
+    public var interruptions: AsyncStream<String> { AsyncStream { $0.finish() } }
 }
 
 // MARK: - Mix

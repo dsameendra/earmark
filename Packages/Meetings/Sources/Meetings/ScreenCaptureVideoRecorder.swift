@@ -22,11 +22,14 @@ public final class ScreenCaptureVideoRecorder: MeetingVideoRecording, @unchecked
     private let lock = OSAllocatedUnfairLock()
     private var stream: SCStream?
     private var output: FrameWriter?
+    public let interruptions: AsyncStream<String>
+    private let interrupted: AsyncStream<String>.Continuation
 
     public init(signatures: [MeetingAppSignature] = MeetingAppSignature.defaults, framesPerSecond: Int = 10, bitRate: Int = 1_500_000) {
         self.signatures = signatures
         self.framesPerSecond = framesPerSecond
         self.bitRate = bitRate
+        (interruptions, interrupted) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     }
 
     public func start(app: MeetingApp, to url: URL) async throws {
@@ -59,7 +62,7 @@ public final class ScreenCaptureVideoRecorder: MeetingVideoRecording, @unchecked
         let fit = min(1, 2560 / longEdge) * scale
         let width = Int(window.frame.width * fit) / 2 * 2
         let height = Int(window.frame.height * fit) / 2 * 2
-        let writer = try FrameWriter(url: url, width: width, height: height, bitRate: bitRate)
+        let writer = try FrameWriter(url: url, width: width, height: height, bitRate: bitRate, interrupted: interrupted)
 
         let configuration = SCStreamConfiguration()
         configuration.width = width
@@ -68,7 +71,7 @@ public final class ScreenCaptureVideoRecorder: MeetingVideoRecording, @unchecked
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
         configuration.showsCursor = true
         configuration.capturesAudio = false
-        let stream = SCStream(filter: filter, configuration: configuration, delegate: nil)
+        let stream = SCStream(filter: filter, configuration: configuration, delegate: writer)
         try stream.addStreamOutput(writer, type: .screen, sampleHandlerQueue: writer.queue)
         try await stream.startCapture()
         lock.withLock {
@@ -95,7 +98,7 @@ public final class ScreenCaptureVideoRecorder: MeetingVideoRecording, @unchecked
 }
 
 /// Receives screen frames and appends them to an HEVC `AVAssetWriter`.
-private final class FrameWriter: NSObject, SCStreamOutput, @unchecked Sendable {
+private final class FrameWriter: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     let queue = DispatchQueue(label: "lk.dumindu.earmark.meetings.video")
     private let writer: AVAssetWriter
     private let input: AVAssetWriterInput
@@ -103,8 +106,10 @@ private final class FrameWriter: NSObject, SCStreamOutput, @unchecked Sendable {
     private let firstFrame = OSAllocatedUnfairLock<Double?>(initialState: nil)
     /// ScreenCaptureKit stamps frames with the host clock, the same one the audio chunks carry.
     var firstFrameSeconds: Double? { firstFrame.withLock { $0 } }
+    private let interrupted: AsyncStream<String>.Continuation
 
-    init(url: URL, width: Int, height: Int, bitRate: Int) throws {
+    init(url: URL, width: Int, height: Int, bitRate: Int, interrupted: AsyncStream<String>.Continuation) throws {
+        self.interrupted = interrupted
         try? FileManager.default.removeItem(at: url)
         writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         writer.movieFragmentInterval = CMTime(seconds: 10, preferredTimescale: 600)
@@ -121,7 +126,13 @@ private final class FrameWriter: NSObject, SCStreamOutput, @unchecked Sendable {
         super.init()
     }
 
+    /// macOS ended the stream: the window closed, sharing was stopped from the menu bar, or capture failed.
+    func stream(_ stream: SCStream, didStopWithError error: any Error) {
+        interrupted.yield(error.localizedDescription)
+    }
+
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        if writer.status == .failed { interrupted.yield(writer.error?.localizedDescription ?? "the video file failed") }
         guard type == .screen, sampleBuffer.isValid, writer.status == .writing else { return }
         // Only complete frames carry pixel data (idle/blank frames are status-only).
         guard
@@ -146,6 +157,8 @@ private final class FrameWriter: NSObject, SCStreamOutput, @unchecked Sendable {
             writer.cancelWriting()
             throw VideoRecordingError.noMeetingWindow
         }
+        // A writer that already failed cannot be marked finished.
+        guard writer.status == .writing else { throw VideoRecordingError.writerFailed(writer.error?.localizedDescription ?? "failed") }
         input.markAsFinished()
         await writer.finishWriting()
         if writer.status == .failed { throw VideoRecordingError.writerFailed(writer.error?.localizedDescription ?? "failed") }

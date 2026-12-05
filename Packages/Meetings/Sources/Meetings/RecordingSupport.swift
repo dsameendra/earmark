@@ -40,6 +40,8 @@ public struct RecordingManifest: Codable, Sendable, Equatable {
     public var haltedReason: String?
     /// Folder of this recording relative to the library root (prefixed onto `Recording` track paths), if known.
     public var relativeDirectory: String?
+    /// How long after the audio began the first video frame arrived. Nil in older recordings and until video stops.
+    public var videoStartOffset: TimeInterval? = nil
 
     public func write(to directory: URL) throws {
         let encoder = JSONEncoder()
@@ -122,6 +124,12 @@ public protocol MeetingVideoRecording: Sendable {
     /// affecting audio recording.
     func start(app: MeetingApp, to url: URL) async throws
     func stop() async throws
+    /// Host-clock time of the first recorded frame, in seconds; nil before one arrives.
+    func firstFrameHostSeconds() async -> Double?
+}
+
+extension MeetingVideoRecording {
+    public func firstFrameHostSeconds() async -> Double? { nil }
 }
 
 // MARK: - Mix

@@ -88,6 +88,37 @@ struct FinalizerTests {
         #expect(result.warnings.isEmpty)
     }
 
+    @Test("a recorded window video is joined to the audio and becomes the transcript's media")
+    func attachesVideo() async throws {
+        var rig = Rig()
+        let files = VideoMuxerTests()
+        try await files.writeVideo(rig.dir.appendingPathComponent("video.mov"), seconds: 2)
+        try FileManager.default.removeItem(at: rig.dir.appendingPathComponent("mix.m4a"))
+        try files.writeAudio(rig.dir.appendingPathComponent("mix.m4a"), seconds: 3)
+        rig.recording.tracks.append(RecordingTrack(role: .video, relativePath: "Meetings/x/video.mov"))
+        let result = try await rig.finalizer().finalize(rig.input)
+
+        let asset = try #require(await rig.media.assets.first)
+        #expect(asset.kind == .video)
+        #expect(asset.libraryRelativePath == "Meetings/x/meeting.mov")
+        #expect(try await rig.transcripts.transcript(result.transcriptID)?.mediaAssetID == asset.id)
+        let saved = try #require(await rig.meetings.saved.last)
+        #expect(saved.recording?.tracks.first { $0.role == .video }?.relativePath == "Meetings/x/meeting.mov")
+        #expect(!FileManager.default.fileExists(atPath: rig.dir.appendingPathComponent("video.mov").path))
+        #expect(result.warnings.isEmpty)
+    }
+
+    @Test("a broken video keeps the audio on the transcript and the file on disk")
+    func brokenVideo() async throws {
+        var rig = Rig()
+        try Data("junk".utf8).write(to: rig.dir.appendingPathComponent("video.mov"))
+        rig.recording.tracks.append(RecordingTrack(role: .video, relativePath: "Meetings/x/video.mov"))
+        let result = try await rig.finalizer().finalize(rig.input)
+        #expect(await rig.media.assets.first?.kind == .audio)
+        #expect(FileManager.default.fileExists(atPath: rig.dir.appendingPathComponent("video.mov").path))
+        #expect(result.warnings.contains { if case .videoNotAttached = $0 { true } else { false } })
+    }
+
     @Test("the recording is persisted on the meeting before any slow step")
     func meetingSavedFirst() async throws {
         let rig = Rig()

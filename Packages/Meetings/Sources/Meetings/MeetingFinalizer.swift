@@ -17,6 +17,8 @@ public enum FinalizationWarning: Sendable, Equatable {
     case usedLiveTranscript
     case diarizationFailed(reason: String)
     case voiceMatchingFailed(reason: String)
+    /// The window video could not be joined to the audio; the transcript keeps the audio and the video file stays on disk.
+    case videoNotAttached(reason: String)
 }
 
 public enum FinalizationError: Error, Equatable, Sendable {
@@ -313,7 +315,8 @@ public actor MeetingFinalizer {
 
         // 7. Save: media, transcript header, segments, bookmarks, then link the meeting.
         report(.saving, 0.92)
-        let finalID = try await persist(&meeting, input: input, assembly: assembly)
+        let movie = await attachableMovie(&meeting, input: input, warnings: &warnings)
+        let finalID = try await persist(&meeting, input: input, assembly: assembly, movie: movie)
         return FinalizationResult(
             meeting: meeting, transcriptID: finalID, warnings: warnings, voiceSuggestions: suggestions,
             droppedEchoSegments: assembly.droppedEcho)
@@ -358,14 +361,55 @@ public actor MeetingFinalizer {
         return Assembly(segments: segments, speakers: speakers, droppedEcho: dropped)
     }
 
-    private func persist(_ meeting: inout Meeting, input: FinalizationInput, assembly: Assembly) async throws -> TranscriptID {
+    /// The window video with the meeting audio in it, as the meeting's video track (so deleting the meeting removes it).
+    /// Returns nil when there is no video, or it could not be combined.
+    private func attachableMovie(
+        _ meeting: inout Meeting, input: FinalizationInput, warnings: inout [FinalizationWarning]
+    ) async -> RecordingTrack? {
+        let fm = FileManager.default
+        guard var recording = meeting.recording, let index = recording.tracks.firstIndex(where: { $0.role == .video }) else { return nil }
+        let track = recording.tracks[index]
+        let name = (track.relativePath as NSString).lastPathComponent
+        let source = input.recordingDirectory.appendingPathComponent(name)
+        guard fm.fileExists(atPath: source.path) else { return nil }
+        if name == VideoMuxer.outputName { return track }  // an earlier pass already combined it
+        let audio = [RecordingTrack.Role.mix, .remote, .mic].lazy
+            .compactMap { role in input.recording.tracks.first { $0.role == role } }
+            .map { input.recordingDirectory.appendingPathComponent(($0.relativePath as NSString).lastPathComponent) }
+            .first { fm.fileExists(atPath: $0.path) }
+        guard let audio else { return nil }
+        let offset = (try? RecordingManifest.read(from: input.recordingDirectory))?.videoStartOffset ?? 0
+        do {
+            try await VideoMuxer.combine(
+                video: source, audio: audio, videoStartOffset: offset,
+                to: input.recordingDirectory.appendingPathComponent(VideoMuxer.outputName))
+        } catch {
+            log.error("could not combine video: \(String(describing: error), privacy: .public)")
+            warnings.append(.videoNotAttached(reason: String(describing: error)))
+            return nil
+        }
+        let prefix = (track.relativePath as NSString).deletingLastPathComponent
+        let combined = RecordingTrack(
+            role: .video, relativePath: prefix.isEmpty ? VideoMuxer.outputName : prefix + "/" + VideoMuxer.outputName)
+        recording.tracks[index] = combined
+        meeting.recording = recording
+        do { try await deps.meetings.save(meeting) } catch { return nil }
+        // Only after the meeting points at the combined movie.
+        try? fm.removeItem(at: source)
+        return combined
+    }
+
+    private func persist(
+        _ meeting: inout Meeting, input: FinalizationInput, assembly: Assembly, movie: RecordingTrack?
+    ) async throws -> TranscriptID {
         let finalID = Self.finalTranscriptID(meeting: meeting, live: input.live)
-        let assetTrack = [RecordingTrack.Role.mix, .remote, .mic].lazy
+        let audioTrack = [RecordingTrack.Role.mix, .remote, .mic].lazy
             .compactMap { role in input.recording.tracks.first { $0.role == role } }.first
+        let assetTrack = movie ?? audioTrack
         var assetID: MediaAssetID?
         if let assetTrack {
             let asset = MediaAsset(
-                kind: .audio, libraryRelativePath: assetTrack.relativePath, duration: input.recording.duration, isOwnedByLibrary: true)
+                kind: movie == nil ? .audio : .video, libraryRelativePath: assetTrack.relativePath, duration: input.recording.duration, isOwnedByLibrary: true)
             try await deps.media.save(asset)
             assetID = asset.id
         }

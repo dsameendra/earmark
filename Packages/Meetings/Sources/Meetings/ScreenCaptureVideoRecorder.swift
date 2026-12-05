@@ -52,8 +52,13 @@ public final class ScreenCaptureVideoRecorder: MeetingVideoRecording, @unchecked
         guard let window = windows.max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }) else {
             throw VideoRecordingError.noMeetingWindow
         }
-        let width = Int(window.frame.width) / 2 * 2
-        let height = Int(window.frame.height) / 2 * 2
+        let filter = SCContentFilter(desktopIndependentWindow: window)
+        // The window frame is in points: record its pixels (Retina), up to a 2560 pixel long edge.
+        let scale = Double(filter.pointPixelScale)
+        let longEdge = max(window.frame.width, window.frame.height) * scale
+        let fit = min(1, 2560 / longEdge) * scale
+        let width = Int(window.frame.width * fit) / 2 * 2
+        let height = Int(window.frame.height * fit) / 2 * 2
         let writer = try FrameWriter(url: url, width: width, height: height, bitRate: bitRate)
 
         let configuration = SCStreamConfiguration()
@@ -63,13 +68,17 @@ public final class ScreenCaptureVideoRecorder: MeetingVideoRecording, @unchecked
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
         configuration.showsCursor = true
         configuration.capturesAudio = false
-        let stream = SCStream(filter: SCContentFilter(desktopIndependentWindow: window), configuration: configuration, delegate: nil)
+        let stream = SCStream(filter: filter, configuration: configuration, delegate: nil)
         try stream.addStreamOutput(writer, type: .screen, sampleHandlerQueue: writer.queue)
         try await stream.startCapture()
         lock.withLock {
             self.stream = stream
             self.output = writer
         }
+    }
+
+    public func firstFrameHostSeconds() async -> Double? {
+        lock.withLock { output }?.firstFrameSeconds
     }
 
     public func stop() async throws {
@@ -91,6 +100,9 @@ private final class FrameWriter: NSObject, SCStreamOutput, @unchecked Sendable {
     private let writer: AVAssetWriter
     private let input: AVAssetWriterInput
     private var sessionStarted = false
+    private let firstFrame = OSAllocatedUnfairLock<Double?>(initialState: nil)
+    /// ScreenCaptureKit stamps frames with the host clock, the same one the audio chunks carry.
+    var firstFrameSeconds: Double? { firstFrame.withLock { $0 } }
 
     init(url: URL, width: Int, height: Int, bitRate: Int) throws {
         try? FileManager.default.removeItem(at: url)
@@ -120,6 +132,8 @@ private final class FrameWriter: NSObject, SCStreamOutput, @unchecked Sendable {
         if !sessionStarted {
             writer.startSession(atSourceTime: sampleBuffer.presentationTimeStamp)
             sessionStarted = true
+            let seconds = sampleBuffer.presentationTimeStamp.seconds
+            firstFrame.withLock { $0 = seconds }
         }
         if input.isReadyForMoreMediaData { input.append(sampleBuffer) }
     }

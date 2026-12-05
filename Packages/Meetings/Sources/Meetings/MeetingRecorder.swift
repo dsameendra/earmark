@@ -147,6 +147,8 @@ public actor MeetingRecorder: BookmarkingRecorder {
         writers = [:]
         if videoRunning, let video {
             videoRunning = false
+            let firstFrame = await video.firstFrameHostSeconds()
+            if let firstFrame, let audioStart = audioStartHostSeconds() { manifest?.videoStartOffset = firstFrame - audioStart }
             do { try await video.stop() } catch { broadcaster.send(.videoFailed(reason: String(describing: error))) }
         }
         // Re-read after the awaits above: `startVideo` may have added the video track while this actor was suspended.
@@ -198,6 +200,15 @@ public actor MeetingRecorder: BookmarkingRecorder {
             log.error("track write failed: \(String(describing: error), privacy: .public)")
             halt(reason: "write failed: \(error.localizedDescription)", availableBytes: nil)
         }
+    }
+
+    /// When the track that began first started, on the host clock: time zero of the audio files and of the mix.
+    private func audioStartHostSeconds() -> Double? {
+        guard let host = firstChunk.values.map(\.host).filter({ $0 != 0 }).min() else { return nil }
+        var info = mach_timebase_info_data_t()
+        mach_timebase_info(&info)
+        guard info.denom != 0 else { return nil }
+        return Double(host) * Double(info.numer) / Double(info.denom) / 1_000_000_000
     }
 
     /// Frames of leading silence for `role` when its first chunk started later (by host time) than the other track's.

@@ -41,6 +41,8 @@ public final class MenuBarModel {
 
     /// Current status derived from inputs.
     public var status: MenuBarStatus { MenuBarStatus.resolve(inputs) }
+    /// The running captions are a meeting's transcript, so only "Stop meeting" is offered.
+    public private(set) var meetingOwnsLive = false
 
     /// Why Start is unavailable, or `nil` when it can start (edge case: no input device).
     public var startDisabledReason: String? { startDisabledReason(for: .mic) }
@@ -107,6 +109,8 @@ public final class MenuBarModel {
             tasks.append(
                 Task { [weak self] in
                     for await state in capture.state() {
+                        let owns = await capture.ownsLiveSession()
+                        self?.meetingOwnsLive = owns
                         switch state {
                         case .capturing(_, let mode, _):
                             self?.inputs.isRecordingMeeting = mode.recordsAudio
@@ -280,6 +284,9 @@ public final class MenuBarModel {
     public func toggleDictation() async { await services.dictation?.toggle() }
 
     public func stopLive() async { _ = await services.live.stop() }
+
+    public var isMeetingActive: Bool { inputs.isRecordingMeeting || inputs.isTranscribingMeeting }
+    public func stopMeeting() async { _ = await services.meetingCapture?.stop() }
 
     /// MTG-AC-17: "Auto-record meetings" is on when any app's policy is auto-transcribe + record. A policy stored by the
     /// Meetings screen wins over the legacy flag, which only applies to apps without one.

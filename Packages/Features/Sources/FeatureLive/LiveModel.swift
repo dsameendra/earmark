@@ -107,6 +107,9 @@ public final class LiveModel {
     /// Microphone and System Audio Recording; the banner shows only what the chosen source needs.
     @ObservationIgnored public let permissionGate: PermissionGateModel
     @ObservationIgnored private let live: any LiveSessionControlling
+    @ObservationIgnored private let meetingCapture: (any MeetingCapturing)?
+    /// The captions on screen belong to a running meeting: Stop here stops that meeting.
+    public private(set) var meetingOwnsSession = false
     @ObservationIgnored private let extras: (any LiveSessionExtras)?
     @ObservationIgnored private let models: any ModelManaging
     @ObservationIgnored private let settings: any SettingsStore
@@ -117,6 +120,7 @@ public final class LiveModel {
     public init(services: AppServices) {
         translation = services.translation
         live = services.live
+        meetingCapture = services.meetingCapture
         extras = services.liveExtras
         settings = services.settings
         models = services.models
@@ -328,7 +332,19 @@ public final class LiveModel {
         }
     }
 
+    /// Follows meeting capture while Live is open.
+    public func watchMeeting() async {
+        guard let meetingCapture else { return }
+        for await _ in meetingCapture.state() { meetingOwnsSession = await meetingCapture.ownsLiveSession() }
+    }
+
     public func stop() async {
+        if let meetingCapture, await meetingCapture.ownsLiveSession() {
+            let finished = await meetingCapture.stop()
+            meetingOwnsSession = false
+            savedTranscriptID = finished
+            return
+        }
         let id = await live.stop()
         if saveAsTranscript { savedTranscriptID = id }
     }

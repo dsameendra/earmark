@@ -176,10 +176,14 @@ public struct MenuBarContentView: View {
             }
             .buttonStyle(EmberButtonStyle()).accessibilityIdentifier("menuBar.transcribe")
             HStack(spacing: DSSpacing.sm) {
-                if model.isLiveRunning {
+                if model.isMeetingActive {
+                    Button("Stop meeting", systemImage: "stop.fill") { Task { await model.stopMeeting() } }
+                        .tint(DSColor.recordingText).accessibilityIdentifier("menuBar.meeting.stop")
+                }
+                if model.isLiveRunning && !model.meetingOwnsLive {
                     Button("Stop captions", systemImage: "stop.fill") { Task { await model.stopLive() } }
                         .tint(DSColor.recordingText).accessibilityIdentifier("menuBar.live.stop")
-                } else {
+                } else if !model.isMeetingActive && !model.isLiveRunning {
                     Menu {
                         ForEach(LiveSourceChoice.allCases) { choice in
                             Button(choice.title) { Task { await model.startLive(choice) } }

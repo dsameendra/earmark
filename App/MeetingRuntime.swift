@@ -231,6 +231,7 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
     func state() -> AsyncStream<MeetingCaptureState> { states.stream(initial: current.withLock { $0 }) }
     func lines() -> AsyncStream<[CaptionLine]> { live.lines() }
     func notices() -> AsyncStream<String> { noticeBus.stream() }
+    func ownsLiveSession() async -> Bool { await controller.ownsLiveSession() }
 
     /// `HotkeyAction.bookmarkMoment` (MTG-AC-14): a bookmark at the current time of the running capture.
     func addBookmark(note: String = "") async { await controller.addBookmark(note: note) }

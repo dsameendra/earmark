@@ -86,10 +86,14 @@ public protocol MeetingCapturing: Sendable {
     func lines() -> AsyncStream<[CaptionLine]>
     /// Things that went wrong while capture carries on (no computer audio, video failed, disk full), worded for the user.
     func notices() -> AsyncStream<String>
+    /// Whether the running live caption session is the meeting's own transcript. Live and the menu bar then stop the
+    /// whole meeting, never just its transcription.
+    func ownsLiveSession() async -> Bool
 }
 
 extension MeetingCapturing {
     public func notices() -> AsyncStream<String> { AsyncStream { $0.finish() } }
+    public func ownsLiveSession() async -> Bool { false }
 
     public func start(app: MeetingApp, mode: MeetingCaptureMode, targetBundleID: String?) async throws {
         try await start(app: app, mode: mode)

@@ -126,6 +126,12 @@ public actor MeetingSessionController {
 
     public nonisolated func events() -> AsyncStream<MeetingSessionEvent> { broadcaster.stream() }
     public var currentSession: MeetingSessionInfo? { active?.info }
+    /// True while the running live caption session is the one this meeting started.
+    public func ownsLiveSession() async -> Bool {
+        guard let state = active, state.startedLive, let live else { return false }
+        let running = await live.activeTranscriptID()
+        return running != nil && running == state.liveTranscriptID
+    }
     /// Recording folders owned by this controller right now (running, or about to be created); crash recovery skips them.
     public var activeRecordingDirectories: [URL] { [active?.directory, startingDirectory].compactMap { $0 } }
 

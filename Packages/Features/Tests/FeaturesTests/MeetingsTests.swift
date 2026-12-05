@@ -1,4 +1,5 @@
 import AppCore
+import FeatureLive
 import FeatureMeetings
 import FeatureSettings
 import FeatureSupport
@@ -33,6 +34,7 @@ final class FakeCapture: MeetingCapturing {
         stateBus.send(.capturing(app, mode: mode, since: Date()))
     }
     func stop() async -> TranscriptID? {
+        stops.withLock { $0 += 1 }
         stateBus.send(.idle)
         return transcriptID
     }
@@ -54,6 +56,11 @@ final class FakeCapture: MeetingCapturing {
         return stream
     }
     func report(_ notice: String) { noticeBus.send(notice) }
+    private let ownsLive = OSAllocatedUnfairLock(initialState: false)
+    private let stops = OSAllocatedUnfairLock(initialState: 0)
+    var stopCount: Int { stops.withLock { $0 } }
+    func setOwnsLive(_ value: Bool) { ownsLive.withLock { $0 = value } }
+    func ownsLiveSession() async -> Bool { ownsLive.withLock { $0 } }
 }
 
 final class FakePrompter: MeetingPromptPresenting {
@@ -708,5 +715,20 @@ private final class ManualSleep: Sendable {
         #expect(await eventually { model.captureNotices.count == 1 })
         await model.stopCapture()
         #expect(model.captureNotices.isEmpty)
+    }
+}
+
+@Suite @MainActor struct MeetingOwnedCaptionsTests {
+    @Test func liveStopStopsTheWholeMeetingOnlyWhenTheCaptionsAreItsOwn() async {
+        let capture = FakeCapture()
+        var services = AppServices.preview()
+        services.meetingCapture = capture
+        let live = LiveModel(services: services)
+        capture.setOwnsLive(false)
+        await live.stop()
+        #expect(capture.stopCount == 0)
+        capture.setOwnsLive(true)
+        await live.stop()
+        #expect(capture.stopCount == 1)
     }
 }

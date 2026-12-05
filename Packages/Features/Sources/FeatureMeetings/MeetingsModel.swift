@@ -736,9 +736,9 @@ public final class MeetingsModel {
         for await next in capture.state() {
             let wasCapturing = isCapturing
             if case .capturing = next { showsLiveTranscript = await capture.ownsLiveSession() }
-            // A stop from the menu bar, Live or the runtime: commit before the state that closes the meeting arrives.
-            if next == .stopping { await commitDrafts() }
             apply(captureState: next)
+            // A stop from the menu bar, Live or the runtime: commit before reading the state that closes the meeting.
+            if next == .stopping { await commitDrafts() }
             if case .capturing = next { await refreshRunningMeeting() }
             if wasCapturing != isCapturing { await load() }
             if case .capturing = next, headphoneHint == nil {
@@ -942,9 +942,10 @@ public final class MeetingsModel {
             if !consent.isLoaded { await consent.load() }
             if consent.isPending {
                 if automatic {
-                    consentReminderDetail = await loadPolicy(app).recordVideo ? MeetingSourceText.videoConsentNote : nil
+                    let video = await loadPolicy(app).recordVideo
+                    consentReminderDetail = video ? MeetingSourceText.videoConsentNote : nil
                     consentReminder = app
-                    await prompter?.remindConsent(app: app)
+                    await prompter?.remindConsent(app: app, video: video)
                     await consent.acknowledge()
                 } else {
                     pendingRecording = PendingRecording(app: app, mode: mode, targetBundleID: targetBundleID)

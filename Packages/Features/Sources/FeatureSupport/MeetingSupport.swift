@@ -344,10 +344,16 @@ public protocol MeetingPromptPresenting: Sendable {
     func withdraw(app: MeetingApp) async
     /// One-time reminder that the user must tell participants (auto-record path, MTG-AC-05).
     func remindConsent(app: MeetingApp) async
+    /// The same, saying so when window video is recorded too.
+    func remindConsent(app: MeetingApp, video: Bool) async
     /// The captured meeting ended; capture stops in `seconds` unless the user answers ``MeetingPromptAction/keepRecording``.
     /// Withdrawn with ``withdraw(app:)``.
     func announceEnding(app: MeetingApp, seconds: Int) async
     func responses() -> AsyncStream<MeetingPromptResponse>
+}
+
+extension MeetingPromptPresenting {
+    public func remindConsent(app: MeetingApp, video: Bool) async { await remindConsent(app: app) }
 }
 
 extension MeetingPromptPresenting {

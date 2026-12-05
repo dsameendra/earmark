@@ -4,11 +4,11 @@ import AppKit
 import AudioCapture
 import Diarization
 import FeatureEditor
+import FeatureMeetings
 import FeatureSupport
 import Foundation
 import Jobs
 import LiveCaptions
-import FeatureMeetings
 import Meetings
 import ModelStore
 import Persistence

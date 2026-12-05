@@ -1,6 +1,7 @@
 import AppCore
 import AppKit
 import FeatureSettings
+import FeatureMeetings
 import FeatureSupport
 import Foundation
 import os
@@ -120,11 +121,14 @@ final class SystemMeetingPrompter: NSObject, MeetingPromptPresenting, UNUserNoti
         await add(UNNotificationRequest(identifier: Self.endingIdentifier(for: app), content: content, trigger: nil))
     }
 
-    func remindConsent(app: MeetingApp) async {
+    func remindConsent(app: MeetingApp) async { await remindConsent(app: app, video: false) }
+
+    func remindConsent(app: MeetingApp, video: Bool) async {
         guard await authorized() else { return }
         let content = UNMutableNotificationContent()
         content.title = "Recording \(app.occurrenceName)"
-        content.body = "You are responsible for telling participants before you record."
+        let notice = "You are responsible for telling participants before you record."
+        content.body = video ? notice + " " + MeetingSourceText.videoConsentNote : notice
         await add(UNNotificationRequest(identifier: Self.consentIdentifier, content: content, trigger: nil))
     }
 

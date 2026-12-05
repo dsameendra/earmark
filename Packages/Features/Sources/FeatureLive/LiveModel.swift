@@ -88,6 +88,13 @@ public final class LiveModel {
     @ObservationIgnored private let translation: (any TranslationPreparing)?
     @ObservationIgnored private var translationSaveTask: Task<Void, Never>?
 
+    /// The name typed for the running or next saved session; empty keeps "Live captions <date>".
+    public var sessionName = ""
+    /// The transcript the running session writes, when it is the user's own.
+    public private(set) var sessionTranscriptID: TranscriptID?
+    @ObservationIgnored private var appliedName = ""
+    @ObservationIgnored private var nameSaveTask: Task<Void, Never>?
+    @ObservationIgnored private let transcripts: any TranscriptRepository
     public private(set) var overlayEnabled = true
     public private(set) var isPaused = false
     /// Smoothed 0...1 input level (0 when no session is running).
@@ -120,6 +127,7 @@ public final class LiveModel {
         meetingCapture = services.meetingCapture
         extras = services.liveExtras
         settings = services.settings
+        transcripts = services.transcripts
         models = services.models
         audioDevices = services.audioDevices
         permissionGate = PermissionGateModel(kinds: [.microphone, .systemAudioRecording], service: services.permissions)
@@ -154,7 +162,57 @@ public final class LiveModel {
                 level = 0
                 isPaused = false
             }
+            // Also covers a session started or stopped from the menu bar.
+            switch next {
+            case .running: await adoptSession()
+            case .idle, .failed: await closeSession()
+            case .starting, .stopping: break
+            }
         }
+    }
+
+    // MARK: Naming
+
+    /// A name can be given to a session that is saved as a transcript. A meeting names its own.
+    public var canNameSession: Bool {
+        guard !meetingOwnsSession else { return false }
+        return isRunning ? sessionTranscriptID != nil : saveAsTranscript
+    }
+
+    /// Writes the typed name to the running transcript. Safe to call again: only a changed name is written, so a rename
+    /// made on the transcript itself is not undone.
+    public func commitSessionName() async {
+        let name = sessionName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != appliedName, let id = sessionTranscriptID else { return }
+        appliedName = name
+        let previous = nameSaveTask
+        let transcripts = transcripts
+        let task = Task {
+            await previous?.value
+            guard var header = try? await transcripts.transcript(id) else { return }
+            header.title = name
+            header.modifiedAt = Date()
+            try? await transcripts.save(header)
+        }
+        nameSaveTask = task
+        await task.value
+    }
+
+    private func adoptSession() async {
+        guard await meetingCapture?.ownsLiveSession() != true, let id = await live.activeTranscriptID() else { return }
+        // A different session than the one last seen: its name is not this one's.
+        if let old = sessionTranscriptID, old != id { await closeSession() }
+        sessionTranscriptID = id
+        await commitSessionName()
+    }
+
+    /// The session that was being named is over. A name typed for the next one is kept.
+    private func closeSession() async {
+        guard sessionTranscriptID != nil else { return }
+        await commitSessionName()
+        sessionTranscriptID = nil
+        sessionName = ""
+        appliedName = ""
     }
 
     /// Follows caption lines until cancelled. Volatile lines finalize in place (same id).
@@ -316,6 +374,8 @@ public final class LiveModel {
         let config = LiveSessionConfig(
             source: captureSource, languageMode: language.mode, diarize: usesComputer,
             translateTo: target, saveAsTranscript: saveAsTranscript, presetID: preset.id)
+        // A name left from an earlier session this page did not see end belongs to that one.
+        if sessionTranscriptID != nil { await closeSession() }
         do {
             try await live.start(config)
         } catch {
@@ -325,6 +385,7 @@ public final class LiveModel {
             state = .failed(message)
             return
         }
+        await adoptSession()
         if chosen.microphone, usesComputer, let hint = await HeadphoneHint.take(devices: audioDevices, settings: settings) {
             notice = LiveNotice(kind: .info, message: hint)
         }
@@ -370,8 +431,11 @@ public final class LiveModel {
             savedTranscriptID = finished
             return
         }
+        // Written while the session still runs, so its last checkpoint keeps it.
+        await commitSessionName()
         let id = await live.stop()
         if saveAsTranscript { savedTranscriptID = id }
+        await closeSession()
     }
 
     public func togglePause() async {

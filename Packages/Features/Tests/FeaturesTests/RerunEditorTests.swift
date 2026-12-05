@@ -81,6 +81,17 @@ struct RerunEditorTests {
         #expect(!model.canUndo, "stale undo steps are dropped")
     }
 
+    @Test func aLateProgressEventDoesNotRestartAFinishedRerun() async throws {
+        let (model, _) = await editor()
+        await model.rerun(RerunRequest())
+        let queued = try #require(model.rerunJob)
+        var done = queued
+        done.state = .completed
+        await model.rerunJobUpdated(done)
+        await model.rerunJobUpdated(queued)
+        #expect(!model.isReadOnly && !model.isRerunning)
+    }
+
     @Test func aFailedRerunHandsTheEditorBack() async throws {
         let (model, _) = await editor()
         await model.rerun(RerunRequest())

@@ -127,6 +127,10 @@ extension TranscriptEditorModel {
     }
 
     func rerunJobUpdated(_ job: Job) async {
+        // An older event can arrive after the job finished (the queue's events and the direct read race): it must not
+        // put the editor back into "re-running".
+        let finished: [JobState] = [.completed, .failed, .cancelled]
+        if let current = rerunJob, current.id == job.id, finished.contains(current.state), !finished.contains(job.state) { return }
         rerunJob = job
         switch job.state {
         case .completed:

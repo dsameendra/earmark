@@ -7,6 +7,10 @@ enum OutputSanitizer {
     static func clean(_ text: String) -> String {
         guard text.contains("[") || text.contains("<") || text.contains("](") else { return text }
         var out = replace(definition, in: text, with: "")
+        // Whatever a definition could still be (a list ordinal in front, an entity-encoded scheme) stops being one, and a
+        // reference link `[text][label]` stops being one, so nothing can resolve to a target.
+        out = replace(labelColon, in: out, with: "$1 :")
+        out = out.replacingOccurrences(of: "][", with: "] [")
         // Removing one tag can join the pieces of another.
         while true {
             let next = replace(htmlTag, in: out, with: "")
@@ -20,6 +24,8 @@ enum OutputSanitizer {
 
     /// `[label]: https://…`. A timestamped line such as `[12:52]: Ana agreed` is not one.
     private static let definition = #"(?im)^[ \t>*+\-]*\[[^\]\n]+\]:[ \t]*(?:\n[ \t]*)?<?(?:[a-z][a-z0-9+.\-]*://|//|www\.|mailto:|data:|javascript:|file:|tel:).*$"#
+    /// Any line that starts `[label]:` after quote, list or ordinal marks. A timestamp label (`[12:52]:`) is left alone.
+    private static let labelColon = #"(?m)^((?:[ \t>*+\-]|\d{1,9}[.)])*\[(?![\d:.\- ]+\])[^\]\n]+\]):"#
     private static let htmlTag =
         #"(?i)</?(?:a|img|image|iframe|frame|script|link|source|video|audio|object|embed|svg|form|input|button|meta|style|base|area|picture)(?=[\s/>]|$)[^>\n]*>?"#
     private static let autolink = #"<((?:[A-Za-z][A-Za-z0-9+.\-]{1,31}:|www\.)[^<>\s]*|[^<>\s@]+@[^<>\s@]+\.[^<>\s@]+)>"#

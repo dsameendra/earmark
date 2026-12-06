@@ -3,7 +3,7 @@
 Status: **approved by the owner on 2026-12-05**, in progress on `feature/1.2.4`.
 Owner decisions: **all five stages ship as 1.2.4**; Meetings home is **M3 (hero and grid)**; the source picker is **A (popover)**; the other defaults in section 11 are accepted. Spikes that record audio or show a permission prompt still need the owner's Mac and consent each time.
 Baseline: `main` after 1.2.3 (`v1.2.3`, build 11). Release identity of the first release: Earmark 1.2.4, build 12, tag `v1.2.4`, `Earmark-1.2.4.dmg`, per `CLAUDE.md`.
-Related: [SCR-022](../../changes/SCR-022-per-app-audio-sources.md), [SCR-023](../../changes/SCR-023-meeting-title.md), research on [per-app audio](../../research/1.2.4/research-per-app-audio.md) and [meetings](../../research/1.2.4/research-meetings.md), audits of [capture](../../research/1.2.4/audit-capture.md) and [meetings](../../research/1.2.4/audit-meetings.md), [release procedure](../../qa/release.md). Design mock-ups (approved: M3, popover A): [specs/design/1.2.4-mockups](../../design/1.2.4-mockups).
+Related: [SCR-022](../../changes/SCR-022-per-app-audio-sources.md), [SCR-023](../../changes/SCR-023-meeting-title.md), research on [per-app audio](../../research/1.2.4/research-per-app-audio.md) and [meetings](../../research/1.2.4/research-meetings.md), audits of [capture](../../research/1.2.4/audit-capture.md) and [meetings](../../research/1.2.4/audit-meetings.md), [release procedure](../../qa/release.md). Design mock-ups (approved: M3, popover A): [specs/design/1.2.4-mockups](../../design/1.2.4-mockups). Owner additions N1 to N5: [additions.md](additions.md), mock-ups in [specs/design/1.2.4-additions-mockups](../../design/1.2.4-additions-mockups).
 
 ## Summary
 

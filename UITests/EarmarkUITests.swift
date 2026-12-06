@@ -307,14 +307,13 @@ final class EarmarkUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["Customize for this transcript only"].firstMatch.waitForExistence(timeout: 5))
         app.typeKey(.escape, modifierFlags: [])
         app.buttons["editor.export"].click()
-        let srt = app.buttons["export.format.srt"]
-        XCTAssertTrue(srt.waitForExistence(timeout: 5))
-        srt.click()
+        // The N6 sheet: a format menu per item (the transcript's holds the subtitle formats), the file preview and Export.
+        let transcriptFormat = app.menuButtons["export.format.transcript"]
+        XCTAssertTrue(transcriptFormat.waitForExistence(timeout: 5))
+        transcriptFormat.click()
+        app.menuItems["SubRip (.srt)"].click()
         XCTAssertTrue(app.buttons["export.save"].exists)
-        let presetName = app.textFields["export.presetName"]
-        if presetName.waitForExistence(timeout: 3) {
-            presetName.click()
-        }
+        XCTAssertTrue(app.descendants(matching: .any)["export.preview"].exists)
         capture(app, "export-\(appearance)")
         app.typeKey(.escape, modifierFlags: [])
         app.typeKey("k", modifierFlags: .command)

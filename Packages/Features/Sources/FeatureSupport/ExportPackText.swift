@@ -15,11 +15,11 @@ public enum ExportPackText {
 
     public static func symbol(_ item: ExportPackItem) -> String {
         switch item {
-        case .transcript: "text.alignleft"
-        case .notes: "doc.text"
-        case .chat: "bubble.left"
-        case .slidesAdded: "rectangle.on.rectangle"
-        case .slidesCaptured: "viewfinder"
+        case .transcript: "text.alignleft"  // stock-chrome: item glyph
+        case .notes: "doc.text"  // stock-chrome: item glyph
+        case .chat: "bubble.left"  // stock-chrome: item glyph
+        case .slidesAdded: "rectangle.on.rectangle"  // stock-chrome: item glyph
+        case .slidesCaptured: "viewfinder"  // stock-chrome: item glyph
         }
     }
 

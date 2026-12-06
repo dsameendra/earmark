@@ -240,6 +240,9 @@ public final class ExportPackModel {
         }
     }
 
+    /// Waits for the export that `export()` started (tests, and anything that must follow it).
+    public func waitUntilDone() async { await runTask?.value }
+
     /// Stops the export; nothing is left behind.
     public func cancel() { runTask?.cancel() }
 

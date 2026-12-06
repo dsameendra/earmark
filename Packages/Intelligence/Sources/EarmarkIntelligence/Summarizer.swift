@@ -89,15 +89,9 @@ struct Summarizer: Sendable {
             var next: [ChunkDigest] = []
             for group in groups {
                 try Task.checkCancellation()
-                do {
-                    next.append(try await digestSplittingIfTooLong(group, style: style, depth: 0))
-                } catch let error as IntelligenceError {
-                    // A provider that is offline, out of credit or limiting requests stops the summary: carrying on would
-                    // write it from less material and keep spending requests.
-                    throw error
-                } catch is CancellationError {
-                    throw CancellationError()
-                } catch {}
+                // Any failure of a merge group stops the summary (offline, out of credit, declined, still too long): dropping the
+                // group would write it from less material with no notice.
+                next.append(try await digestSplittingIfTooLong(group, style: style, depth: 0))
             }
             let merged = ChunkDigest.merged(next).rendered
             // A level that produced nothing, or did not shrink, ends the merge: keep what there is, cut to size.

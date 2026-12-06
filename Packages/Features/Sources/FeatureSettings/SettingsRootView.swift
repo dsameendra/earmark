@@ -13,6 +13,7 @@ public final class SettingsEnvironment {
     public let setAutomaticUpdateChecks: (@MainActor @Sendable (Bool) -> Void)?
     public let general: GeneralSettingsModel
     public let intelligence: IntelligenceSettingsModel
+    public let aiProviders: AIProvidersModel
     public let modelManager: ModelManagerModel
     public let languages: LanguageSelectionModel
     public let audio: AudioSettingsModel
@@ -50,6 +51,8 @@ public final class SettingsEnvironment {
         setAutomaticUpdateChecks = deps.setAutomaticUpdateChecks
         general = GeneralSettingsModel(store: deps.store, loginItem: deps.launchAtLogin)
         intelligence = IntelligenceSettingsModel(store: deps.store, intelligence: deps.intelligence, clearAllChats: deps.clearAllChats)
+        aiProviders = AIProvidersModel(
+            store: deps.store, manager: deps.aiProviders, intelligence: deps.intelligence, autoSummarize: intelligence.autoSummarize)
         modelManager = ModelManagerModel(
             manager: deps.models, hardware: deps.hardware, store: deps.store,
             reviewedHuggingFaceModels: deps.reviewedHuggingFaceModels)
@@ -246,7 +249,7 @@ public struct SettingsRootView: View {
                 model: environment.general, checkForUpdates: environment.checkForUpdates,
                 automaticUpdateChecks: environment.automaticUpdateChecks, setAutomaticUpdateChecks: environment.setAutomaticUpdateChecks)
         case .models: ModelsSettingsView(model: environment.modelManager)
-        case .intelligence: IntelligenceSettingsView(model: environment.intelligence)
+        case .intelligence: IntelligenceSettingsView(model: environment.intelligence, providers: environment.aiProviders)
         case .languages: LanguagesSettingsView(model: environment.languages)
         case .audio: AudioSettingsView(model: environment.audio)
         case .meetings: MeetingsSettingsView(model: environment.meetings, diagnostics: environment.meetingDiagnostics)

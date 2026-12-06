@@ -34,7 +34,7 @@ public final class IntelligenceSettingsModel {
     }
 
     public func load() async {
-        if let intelligence { availability = await intelligence.availability(for: .summaries) }
+        if let intelligence { availability = await intelligence.appleAvailability() }
         await summaryStyle.load()
         await summaryLanguage.load()
         await autoSummarize.load()
@@ -66,7 +66,7 @@ public final class IntelligenceSettingsModel {
     }
 
     public var statusDetail: String {
-        if availability.isAvailable && hasService { return "Summaries and chat run on this Mac. Nothing is sent anywhere." }
+        if availability.isAvailable && hasService { return "Apple Intelligence runs on this Mac and sends nothing anywhere." }
         if case .unavailable(let reason) = availability { return IntelligenceCopy.explain(reason) }
         return "Notes, folders and slides work without it."
     }
@@ -80,29 +80,17 @@ public final class IntelligenceSettingsModel {
 
 struct IntelligenceSettingsView: View {
     let model: IntelligenceSettingsModel
+    let providers: AIProvidersModel
     @Environment(\.openURL) private var openURL
     @State private var confirmClear = false
 
     var body: some View {
         Form {
-            Section {
-                HStack(alignment: .top, spacing: DSSpacing.md) {
-                    Circle().fill(model.availability.isAvailable && model.hasService ? DSColor.success : DSColor.warning)
-                        .frame(width: 9, height: 9).padding(.top, 5).accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: DSSpacing.xxs) {
-                        Text(model.statusTitle).font(DSTypography.body.weight(.medium))
-                        Text(model.statusDetail).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
-                    }
-                    Spacer()
-                    if model.canOpenSystemSettings {
-                        Button("Open System Settings") {
-                            if let url = URL(string: "x-apple.systempreferences:com.apple.Siri-Settings.extension") { openURL(url) }
-                        }
-                        .accessibilityIdentifier("settings.intelligence.openSystemSettings")
-                    }
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("settings.intelligence.status")
+            if providers.isAvailable {
+                AIRolePickers(ai: providers)
+                AIProviderList(ai: providers, apple: model)
+            } else {
+                statusSection
             }
             Section {
                 Picker("Summary style", selection: model.summaryStyle.binding) {
@@ -117,18 +105,11 @@ struct IntelligenceSettingsView: View {
                     Text("My Mac's language").tag("app")
                 }
                 .accessibilityIdentifier("settings.intelligence.language")
-                Toggle("Summarise automatically when a meeting finishes", isOn: model.autoSummarize.binding)
-                    .accessibilityIdentifier("settings.intelligence.auto")
-                    .disabled(!BackgroundGeneration.isAllowed())
-                if !BackgroundGeneration.isAllowed() {
-                    Text(BackgroundGeneration.notAllowedNote)
-                        .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
-                        .accessibilityIdentifier("settings.intelligence.auto.memory")
-                }
+                AutomaticSummariesToggle(ai: providers)
             } header: {
                 Text("Summaries")
             } footer: {
-                Text("Apple's on-device model supports about 15 languages. Long recordings take a few minutes and run in the background.")
+                Text("Apple's on-device model supports about 15 languages. Other providers are not limited to that list. Long recordings take a few minutes and run in the background.")
             }
             Section {
                 Toggle("Include my notes", isOn: model.includeNotes.binding).accessibilityIdentifier("settings.intelligence.notes")
@@ -136,7 +117,7 @@ struct IntelligenceSettingsView: View {
             } header: {
                 Text("What summaries and chat read")
             } footer: {
-                Text("These are the starting choices. Each summary and each chat can change them.")
+                Text("These are the starting choices. Each summary and each chat can change them. With another provider, what is included is sent to it.")
             }
             Section {
                 Toggle("Keep chat history", isOn: model.keepChat.binding).accessibilityIdentifier("settings.intelligence.keepChat")
@@ -145,15 +126,42 @@ struct IntelligenceSettingsView: View {
             } header: {
                 Text("Chat")
             } footer: {
-                Text("Conversations are saved with each transcript and stay on this Mac.")
+                Text("Conversations are saved with each transcript and stay on this Mac. A question sent to another provider is not kept there by Earmark.")
             }
         }
         .formStyle(.grouped)
-        .task { await model.load() }
+        .task {
+            await model.load()
+            await providers.load()
+        }
+        .modifier(AIProviderSheets(ai: providers))
         .confirmationDialog("Clear every chat?", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("Clear All Chats", role: .destructive) { Task { await model.clearChats() } }
         } message: {
             Text("Transcripts, notes and summaries are not affected.")
+        }
+    }
+
+    /// Without a provider manager (previews, standalone wiring) only Apple Intelligence's status is shown, as before.
+    private var statusSection: some View {
+        Section {
+            HStack(alignment: .top, spacing: DSSpacing.md) {
+                Circle().fill(model.availability.isAvailable && model.hasService ? DSColor.success : DSColor.warning)
+                    .frame(width: 9, height: 9).padding(.top, 5).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: DSSpacing.xxs) {
+                    Text(model.statusTitle).font(DSTypography.body.weight(.medium))
+                    Text(model.statusDetail).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                }
+                Spacer()
+                if model.canOpenSystemSettings {
+                    Button("Open System Settings") {
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.Siri-Settings.extension") { openURL(url) }
+                    }
+                    .accessibilityIdentifier("settings.intelligence.openSystemSettings")
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("settings.intelligence.status")
         }
     }
 }

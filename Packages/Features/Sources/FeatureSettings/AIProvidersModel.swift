@@ -47,6 +47,20 @@ public final class AIProvidersModel {
         public var tone: Tone
     }
 
+    /// The one sheet Settings shows. Consent, then the key, replace each other in place.
+    public enum ActiveSheet: Identifiable, Equatable, Sendable {
+        case consent(PendingConsent)
+        case automatic(AIProviderID)
+        case setup(AIProviderID)
+        public var id: String {
+            switch self {
+            case .consent(let pending): "consent.\(pending.provider.rawValue)"
+            case .automatic(let provider): "automatic.\(provider.rawValue)"
+            case .setup(let provider): "setup.\(provider.rawValue)"
+            }
+        }
+    }
+
     public private(set) var providers: [AIProviderID] = [.apple]
     public private(set) var statuses: [AIProviderID: AIProviderStatus] = [:]
     public private(set) var routes: [IntelligencePurpose: AIRoute] = [.summaries: .apple, .chat: .apple]
@@ -86,6 +100,23 @@ public final class AIProvidersModel {
     }
 
     public var isAvailable: Bool { manager != nil }
+
+    public var activeSheet: ActiveSheet? {
+        if let pendingConsent { return .consent(pendingConsent) }
+        if let pendingAutomatic { return .automatic(pendingAutomatic) }
+        if let setup { return .setup(setup) }
+        return nil
+    }
+
+    /// The sheet was closed without its main button (Cancel, Escape).
+    public func dismissSheet() {
+        switch activeSheet {
+        case .consent: cancelConsent()
+        case .automatic: cancelAutomatic()
+        case .setup: closeSetup()
+        case nil: break
+        }
+    }
 
     public func load() async {
         if let manager { providers = await manager.providers() }

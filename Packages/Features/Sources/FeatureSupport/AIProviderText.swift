@@ -116,3 +116,25 @@ extension IntelligenceCopy {
             : "Audio, video, slide images and attached files themselves. Your other recordings."
     }
 }
+
+extension IntelligenceCopy {
+    /// A few words under a model in the model menu.
+    public static func modelNote(_ id: String) -> String? {
+        switch id {
+        case "claude-sonnet-5-5", "gpt-6.2-sol": "Recommended"
+        case "claude-haiku-5-5": "Fastest and cheapest"
+        case "gpt-6-luna": "Cheapest"
+        case "claude-opus-5-5", "gpt-6.2-astra": "Harder material"
+        case "claude-fable-5-2": "30-day retention required"
+        case "gpt-6.1-terra": "Middle"
+        default: nil
+        }
+    }
+
+    /// A price per million tokens: "US$2", "US$0.10".
+    public static func price(_ dollars: Double, short: Bool) -> String {
+        guard short else { return price(dollars) }
+        let digits = dollars == dollars.rounded() ? 0 : 2
+        return "US$" + dollars.formatted(.number.precision(.fractionLength(digits)))
+    }
+}

@@ -41,9 +41,9 @@ struct ConnectionBanner: View {
     private func waitingBanner(_ waiting: ConnectionWaiting) -> some View {
         banner(
             glyph: waiting.asleep ? "moon" : "wifi.slash", tone: DSColor.warning, identifier: "meetings.connection.waiting",
-            title: ConnectionResumeText.title, detail: ConnectionResumeText.detail(waiting, app: appName)
+            title: ConnectionResumeText.title, detail: ConnectionResumeText.detail(waiting, app: appName),
+            status: { if !waiting.asleep { TimeLeft(waiting: waiting) } }
         ) {
-            if !waiting.asleep { TimeLeft(waiting: waiting) }
             Button("Stop and Save") { Task { await model.stopCapture() } }
                 .accessibilityIdentifier("meetings.connection.stopAndSave")
             Button("Wait \(Int(waiting.window / 60)) More Minutes") { Task { await model.keepWaitingForCall() } }
@@ -66,9 +66,8 @@ struct ConnectionBanner: View {
     private func wokeBanner(_ waiting: ConnectionWaiting) -> some View {
         banner(
             glyph: "sun.max", tone: DSColor.warning, identifier: "meetings.connection.woke", title: ConnectionResumeText.wokeTitle,
-            detail: ConnectionResumeText.wokeDetail
+            detail: ConnectionResumeText.wokeDetail, status: { TimeLeft(waiting: waiting) }
         ) {
-            TimeLeft(waiting: waiting)
             Button("Stop and Save") { Task { await model.stopCapture() } }
                 .accessibilityIdentifier("meetings.connection.woke.stopAndSave")
             waitTimeMenu(waiting)
@@ -113,14 +112,16 @@ struct ConnectionBanner: View {
         }
     }
 
-    private func banner<Actions: View>(
-        glyph: String, tone: Color, identifier: String, title: String, detail: String, @ViewBuilder actions: () -> Actions
+    private func banner<Status: View, Actions: View>(
+        glyph: String, tone: Color, identifier: String, title: String, detail: String,
+        @ViewBuilder status: () -> Status = { EmptyView() }, @ViewBuilder actions: () -> Actions
     ) -> some View {
         // Wide: one row. Narrow (the floating controls): the words, then the actions underneath.
         let words = VStack(alignment: .leading, spacing: DSSpacing.xs) {
             Text(title).font(DSTypography.body.weight(.semibold)).foregroundStyle(DSColor.primaryText)
             Text(detail).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
+            status()
         }
         let icon = Image(systemName: glyph).font(DSTypography.body).foregroundStyle(tone).accessibilityHidden(true)
         // Secondary buttons are all bordered at one size; a banner marks at most one primary action.
@@ -132,10 +133,11 @@ struct ConnectionBanner: View {
                 Spacer(minLength: DSSpacing.sm)
                 actionRow
             }
+            // The words wrap at a readable measure, so this layout is used whenever the actions fit under them.
             VStack(alignment: .leading, spacing: DSSpacing.sm) {
                 HStack(alignment: .top, spacing: DSSpacing.sm) {
                     icon
-                    words
+                    words.frame(maxWidth: 520, alignment: .leading)
                 }
                 actionRow
             }
@@ -165,7 +167,7 @@ private struct TimeLeft: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let left = waiting.remaining(at: context.date)
-            VStack(alignment: .trailing, spacing: DSSpacing.xs) {
+            VStack(alignment: .leading, spacing: DSSpacing.xs) {
                 HStack(spacing: DSSpacing.xs) {
                     Text("Waiting up to \(ConnectionResumeText.timeLeft(waiting.window))")
                         .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)

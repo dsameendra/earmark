@@ -192,7 +192,7 @@ struct AutoSlidesPanel: View {
                 .accessibilityIdentifier("meetings.autoSlides.thumb.\(page)")
             }
             Label(AutoSlideCapture.clock(item.time), systemImage: "clock")  // stock-chrome: time glyph
-                .font(.caption2.monospacedDigit()).foregroundStyle(DSColor.secondaryText)
+                .font(DSTypography.timestamp).foregroundStyle(DSColor.secondaryText)
                 .labelStyle(.titleAndIcon).opacity(item.removed || item.time == nil ? 0 : 1)
         }
     }
@@ -256,6 +256,8 @@ struct AutoSlidesPanel: View {
 public struct AutoSlidesChip: View {
     private let auto: AutoSlideCapture
     private let videoIsOn: Bool
+    /// The newest capture's picture, shown beside the count for a moment so a capture visibly lands.
+    @State private var landed: CGImage?
 
     public init(workspace: WorkspaceModel, videoIsOn: Bool) {
         auto = workspace.autoSlides
@@ -263,12 +265,26 @@ public struct AutoSlidesChip: View {
     }
 
     public var body: some View {
-        Group {
+        HStack(spacing: DSSpacing.xs) {
+            if let landed {
+                Image(decorative: landed, scale: 1).resizable().scaledToFit()
+                    .frame(width: 28, height: 18)
+                    .overlay(RoundedRectangle(cornerRadius: DSRadius.small).strokeBorder(DSColor.accent, lineWidth: 1))
+                    .accessibilityHidden(true)
+                    .dsTransition(.glide)
+            }
             chip
         }
+        .dsAnimation(.glide, value: landed == nil)
         // Said to VoiceOver as it happens; no sound and no haptic.
         .onChange(of: auto.newestID) {
             if let text = auto.announcement { AccessibilityNotification.Announcement(text).post() }
+            guard let newest = auto.newestID, let picture = auto.items.last(where: { $0.id == newest })?.thumbnail else { return }
+            landed = picture
+            Task {
+                try? await Task.sleep(for: .seconds(3))
+                if auto.newestID == newest { landed = nil }
+            }
         }
     }
 

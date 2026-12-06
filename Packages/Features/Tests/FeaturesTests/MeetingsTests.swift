@@ -963,7 +963,7 @@ private final class TestClock: Sendable {
     /// Written only when EARMARK_RENDER_DIR is set, for review against the mock-ups.
     private func render<V: View>(_ view: V, name: String, dark: Bool) throws {
         guard let directory = ProcessInfo.processInfo.environment["EARMARK_RENDER_DIR"] else { return }
-        let size = CGSize(width: 900, height: 120)
+        let size = CGSize(width: 760, height: 230)  // the narrowest content width: the banner wraps
         let host = NSHostingView(rootView: view.padding(16).frame(width: size.width, height: size.height).background(DSColor.paper))
         host.frame = CGRect(origin: .zero, size: size)
         let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)

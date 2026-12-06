@@ -77,6 +77,13 @@ struct NotesView: View {
             .accessibilityIdentifier("notes.summarize")
     }
 
+    /// Names who writes the summary, and that a cloud provider's cost is shown before anything is sent.
+    static func summarizeHelp(route: AIRoute) -> String {
+        let who = IntelligenceCopy.routeName(route)
+        if route.provider.isOnDevice { return "Write a summary of this recording into the notes, with \(who) on this Mac" }
+        return "Write a summary with \(who). The cost is shown before anything is sent."
+    }
+
     // MARK: Notices
 
     @ViewBuilder private var notices: some View {

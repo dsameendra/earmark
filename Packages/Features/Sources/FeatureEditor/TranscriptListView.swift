@@ -217,12 +217,15 @@ struct ConnectionGapDividers: View {
                     dash
                 }
                 Text(gap.detail).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                Label(gap.rejoined, systemImage: "arrow.uturn.right")  // stock-chrome: rejoin marker
+                    .font(DSTypography.caption.weight(.semibold)).foregroundStyle(DSColor.success)
+                    .accessibilityIdentifier("editor.connectionGap.rejoined.\(Int(gap.start))")
             }
             .padding(.vertical, DSSpacing.lg)
             .padding(.horizontal, DSSpacing.md)
             .frame(maxWidth: .infinity)
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("\(gap.title). \(gap.detail)")
+            .accessibilityLabel("\(gap.title). \(gap.detail). \(gap.rejoined)")
             .accessibilityIdentifier("editor.connectionGap.\(Int(gap.start))")
         }
     }

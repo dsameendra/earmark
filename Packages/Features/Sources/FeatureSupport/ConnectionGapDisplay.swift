@@ -20,6 +20,13 @@ public struct ConnectionGapSpan: Sendable, Equatable {
             + "\u{00B7} Times stay aligned"
     }
 
+    /// "Rejoined after 3 min" (under a minute: "Rejoined after 40 s"), said at the end of the gap.
+    public var rejoined: String {
+        let seconds = Int(duration.rounded())
+        if seconds < 60 { return "Rejoined after \(seconds) s" }
+        return "Rejoined after \(Int((duration / 60).rounded())) min"
+    }
+
     private static func clock(_ seconds: TimeInterval) -> String {
         let total = max(0, Int(seconds.rounded(.down)))
         let hours = total / 3600

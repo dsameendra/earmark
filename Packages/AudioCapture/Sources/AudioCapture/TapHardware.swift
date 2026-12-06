@@ -19,19 +19,38 @@ struct TapBuffers: Sendable, Equatable {
     var total: Int
 }
 
+/// One input stream as the HAL describes it.
+struct TapStream: Sendable, Equatable {
+    var channels: Int
+    /// `kAudioStreamPropertyTerminalType`; 0 when it does not say.
+    var terminal: UInt32 = 0
+
+    var isMicrophone: Bool {
+        let microphones: [UInt32] = [
+            kAudioStreamTerminalTypeMicrophone, kAudioStreamTerminalTypeHeadsetMicrophone,
+            kAudioStreamTerminalTypeReceiverMicrophone, kAudioStreamTerminalTypeLine,
+        ]
+        return microphones.contains(terminal)
+    }
+}
+
 enum TapLayout {
-    /// The tap's buffers within the aggregate's input, from channel counts per buffer. Nil when there is nothing to
-    /// separate or when more than one arrangement fits: the order of streams is never assumed.
-    static func tapBuffers(aggregate: [Int], device: [Int], tapChannels: Int) -> TapBuffers? {
+    /// The tap's buffers within the aggregate's input. The device's own streams must be found again, with the same
+    /// channels and terminal type, at one end, leaving streams that add up to the tap's channels and are not a
+    /// microphone's. Nil when nothing or more than one arrangement fits: the order of streams is never assumed.
+    static func tapBuffers(aggregate: [TapStream], device: [TapStream], tapChannels: Int) -> TapBuffers? {
         let total = aggregate.count
         let own = device.count
         guard tapChannels > 0, own > 0, total > own else { return nil }
-        let leading: [Int] = Array(aggregate.prefix(own))
-        let trailing: [Int] = Array(aggregate.suffix(own))
-        let afterLeading: Int = aggregate.dropFirst(own).reduce(0, +)
-        let beforeTrailing: Int = aggregate.dropLast(own).reduce(0, +)
-        let deviceFirst = leading == device && afterLeading == tapChannels
-        let tapFirst = trailing == device && beforeTrailing == tapChannels
+        func isTap(_ range: Range<Int>) -> Bool {
+            let rest = aggregate[range]
+            let channels: Int = rest.reduce(0) { $0 + $1.channels }
+            return channels == tapChannels && !rest.contains(where: \.isMicrophone)
+        }
+        let leading: [TapStream] = Array(aggregate.prefix(own))
+        let trailing: [TapStream] = Array(aggregate.suffix(own))
+        let deviceFirst: Bool = leading == device && isTap(own..<total)
+        let tapFirst: Bool = trailing == device && isTap(0..<(total - own))
         if deviceFirst && !tapFirst { return TapBuffers(range: own..<total, total: total) }
         if tapFirst && !deviceFirst { return TapBuffers(range: 0..<(total - own), total: total) }
         return nil
@@ -78,6 +97,8 @@ protocol TapHardware: Sendable {
     func stopIO(_ io: TapIO)
     func nominalSampleRate(_ device: UInt32) -> Double
     func inputChannelsPerBuffer(_ device: UInt32) -> [Int]
+    /// The device's input streams, in the order of its buffers.
+    func inputStreams(_ device: UInt32) -> [TapStream]
     /// Calls `handler` on every change until the returned token is released.
     func observe(_ notice: TapNotice, handler: @escaping @Sendable () -> Void) -> any Sendable
 }
@@ -204,6 +225,14 @@ struct CoreAudioTapHardware: TapHardware {
 
     func inputChannelsPerBuffer(_ device: UInt32) -> [Int] {
         HAL.channelsPerBuffer(device, scope: kAudioDevicePropertyScopeInput)
+    }
+
+    func inputStreams(_ device: UInt32) -> [TapStream] {
+        HAL.objectIDs(device, kAudioDevicePropertyStreams, scope: kAudioDevicePropertyScopeInput).map { stream in
+            let format = HAL.get(stream, kAudioStreamPropertyVirtualFormat, default: AudioStreamBasicDescription())
+            let terminal = HAL.get(stream, kAudioStreamPropertyTerminalType, default: UInt32(0))
+            return TapStream(channels: Int(format?.mChannelsPerFrame ?? 0), terminal: terminal ?? 0)
+        }
     }
 
     func observe(_ notice: TapNotice, handler: @escaping @Sendable () -> Void) -> any Sendable {

@@ -163,12 +163,17 @@ struct SystemAudioMonitoring: Sendable {
 }
 
 /// Owns one capture session. Everything that rebuilds the capture goes through one queue of commands, so two rebuilds
-/// never overlap and the sink keeps a single producer.
+/// never overlap and the sink keeps a single producer. Nothing waits inside that queue: a wait before another attempt is
+/// a task of its own that posts a command, so a retry, a retarget or a stop is taken at once.
 actor SystemAudioController {
     private enum Command: Sendable {
-        case backend(AudioBackendEvent)
+        /// `serial` orders events, so ones older than the last rebuild can be told apart.
+        case backend(AudioBackendEvent, serial: Int)
         case tick
         case retry
+        case retarget
+        /// A wait before another attempt ran out.
+        case attempt(Int)
     }
 
     let session: CaptureSession
@@ -177,6 +182,7 @@ actor SystemAudioController {
     private let backends: [any AudioCaptureBackend]
     private let activeName = Mutex<String?>(nil)
     private var started = false
+    private var stopped = false
     private var tasks: [Task<Void, Never>] = []
     private var commands: AsyncStream<Command>.Continuation?
     private var active: (any AudioCaptureBackend)?
@@ -185,11 +191,18 @@ actor SystemAudioController {
     /// Restart attempts since the capture was last stable, and when one last succeeded.
     private var attempts = 0
     private var lastRestart: ContinuousClock.Instant?
-    /// The wait before the next attempt, so a Retry can end it.
+    /// The wait before the next attempt, and which wait it is.
     private var backoff: Task<Void, Never>?
+    private var backoffNumber = 0
     private let retriesFailedStart: Bool
-    /// The capture has never run, and the source has already said it is interrupted.
-    private var interruptedAtStart = false
+    /// The capture is not running and the source has said so.
+    private var interrupted = false
+    /// Output, rate and layout changes, collected until they settle.
+    private var configuration: TapReconciler
+    private var configurationSerial = 0
+    /// Events up to this one are answered by a rebuild that has happened.
+    private var answered = 0
+    private let serial = Mutex(0)
 
     private let features: CaptureFeatures
     private let monitoring: SystemAudioMonitoring
@@ -223,6 +236,7 @@ actor SystemAudioController {
         self.monitoring = monitoring
         self.outputRunning = outputRunning
         reconciler = monitoring.reconciler
+        self.configuration = monitoring.reconciler
         monitor = TapHealthMonitor(thresholds: monitoring.thresholds)
         // The session never calls silence a fault for computer audio: the monitor judges it.
         session = CaptureSession(
@@ -230,7 +244,7 @@ actor SystemAudioController {
     }
 
     func start() async throws -> AsyncStream<AudioChunk> {
-        guard !started else { throw AppError.deviceUnavailable }
+        guard !started, !stopped else { throw AppError.deviceUnavailable }
         started = true
         if let permissions, await permissions.status(.systemAudioRecording) == .denied {
             await session.stop()
@@ -238,8 +252,11 @@ actor SystemAudioController {
         }
         var lastError: any Error = AppError.deviceUnavailable
         for backend in backends where backend.isAvailable {
+            // A stop during the start ends it: no other backend, no retries.
+            if stopped { throw AppError.cancelled }
             do {
                 try await session.begin(backend: backend, deviceUID: nil)
+                if stopped { throw AppError.cancelled }
                 activeName.withLock { $0 = backend.name }
                 watch(backend)
                 return channels.chunks
@@ -248,36 +265,37 @@ actor SystemAudioController {
                     await session.stop()
                     throw error
                 }
+                if error == .cancelled || stopped { throw AppError.cancelled }
                 lastError = error
             } catch {
+                if stopped { throw AppError.cancelled }
                 lastError = error
             }
         }
         if retriesFailedStart, let backend = backends.first(where: { $0.isAvailable }) {
             await session.beginFailed(backend: backend)
-            interruptedAtStart = true
+            if stopped { throw AppError.cancelled }
             activeName.withLock { $0 = backend.name }
+            interrupted = true
             channels.healthContinuation.yield(.interrupted)
             channels.errorContinuation.yield((lastError as? AppError) ?? .deviceUnavailable)
-            watch(backend, failed: true)
+            watch(backend)
+            // A capture that never started is tried again after the first wait.
+            attempts = 1
+            wait()
             return channels.chunks
         }
         await session.stop()
         throw lastError
     }
 
-    func retry() {
-        attempts = 0
-        if let backoff {
-            backoff.cancel()
-        } else {
-            commands?.yield(.retry)
-        }
-    }
+    func retry() { commands?.yield(.retry) }
 
     func stop() async {
+        stopped = true
         for task in tasks { task.cancel() }
         tasks = []
+        endWait()
         commands?.finish()
         commands = nil
         active = nil
@@ -289,26 +307,24 @@ actor SystemAudioController {
             throw AppError.other("The audio source cannot be changed in this session.")
         }
         tap.setTarget(target)
-        commands.yield(.backend(.processesChanged))
+        commands.yield(.retarget)
     }
 
-    private func watch(_ backend: any AudioCaptureBackend, failed: Bool = false) {
+    private func watch(_ backend: any AudioCaptureBackend) {
         active = backend
         let (stream, input) = AsyncStream.makeStream(of: Command.self)
         commands = input
-        // A capture that never started is retried before anything looks at it.
-        if failed {
-            attempts = 1
-            input.yield(.retry)
-        }
         // Said at once, so a source waiting for its app does not look alive.
         tickWaiting.withLock { $0 = true }
         input.yield(.tick)
         let events = backend.events
         let interval = monitoring.interval
         tasks = [
-            Task {
-                for await event in events { input.yield(.backend(event)) }
+            Task { [weak self] in
+                for await event in events {
+                    guard let self else { return }
+                    input.yield(.backend(event, serial: self.nextSerial()))
+                }
             },
             Task { [weak self] in
                 while !Task.isCancelled {
@@ -325,6 +341,13 @@ actor SystemAudioController {
         ]
     }
 
+    private nonisolated func nextSerial() -> Int {
+        serial.withLock { value -> Int in
+            value += 1
+            return value
+        }
+    }
+
     private nonisolated func requestTick(_ input: AsyncStream<Command>.Continuation) {
         let queued = tickWaiting.withLock { waiting -> Bool in
             let was = waiting
@@ -335,17 +358,34 @@ actor SystemAudioController {
     }
 
     private func handle(_ command: Command, _ backend: any AudioCaptureBackend) async {
-        guard !Task.isCancelled else { return }
+        guard !stopped, !Task.isCancelled else { return }
         switch command {
-        case .backend(.processesChanged):
+        case .backend(.processesChanged, _):
             reconciler.changed(at: monitoring.now())
-        case .backend(.configurationChanged), .backend(.failed):
-            // Output-device switches and engine failures restart the same backend (AUD edge case: switching while tapping).
-            await restartBackend(backend)
+        case .backend(.configurationChanged, let number):
+            // Output-device, rate and layout changes arrive in bursts: one restart answers them together.
+            guard number > answered else { return }
+            configurationSerial = number
+            configuration.changed(at: monitoring.now())
+        case .backend(.failed, let number):
+            guard number > answered else { return }
+            await restart(backend)
         case .retry:
-            await restartBackend(backend, alreadyInterrupted: interruptedAtStart)
+            attempts = 0
+            endWait()
+            await restart(backend)
+        case .retarget:
+            await applyRetarget(backend)
+        case .attempt(let number):
+            guard number == backoffNumber, backoff != nil else { return }
+            backoff = nil
+            await attempt(backend)
         case .tick:
             tickWaiting.withLock { $0 = false }
+            // Engine failures and output switches restart the same backend (AUD edge case: switching while tapping).
+            if configuration.take(at: monitoring.now()) { await restart(backend) }
+            // While interrupted the state stays said, and the next attempt reads the processes afresh.
+            guard !interrupted, !stopped else { return }
             await reconcile(backend)
             await look(backend)
         }
@@ -353,48 +393,61 @@ actor SystemAudioController {
 
     /// Follows the chosen apps: a changed set of processes updates or rebuilds the tap.
     private func reconcile(_ backend: any AudioCaptureBackend) async {
-        guard let tap = backend as? any MembershipCaptureBackend, reconciler.take(at: monitoring.now()), tap.needsRebuild()
+        guard !interrupted, let tap = backend as? any MembershipCaptureBackend, reconciler.take(at: monitoring.now()),
+            tap.needsRebuild()
         else { return }
         if features[.liveRetargeting], delivered, await tap.updateInPlace() {
             reconciler.rebuilt(at: monitoring.now())
             return
         }
+        reconciler.rebuilt(at: monitoring.now())
+        await rebuild(backend)
+    }
+
+    /// The user's own choice: applied now, whatever the limits on following processes say.
+    private func applyRetarget(_ backend: any AudioCaptureBackend) async {
+        guard let tap = backend as? any MembershipCaptureBackend else { return }
+        if interrupted || backoff != nil {
+            attempts = 0
+            endWait()
+            await restart(backend)
+            return
+        }
+        guard tap.needsRebuild() else { return }
+        if features[.liveRetargeting], delivered, await tap.updateInPlace() { return }
         await rebuild(backend)
     }
 
     /// One rebuild that is not a failure, so it does not count toward the waits between retries.
     private func rebuild(_ backend: any AudioCaptureBackend) async {
-        reconciler.rebuilt(at: monitoring.now())
+        guard !stopped else { return }
+        let covered = serial.withLock { $0 }
         do {
             guard backend.isAvailable else { throw AppError.permissionDenied(.screenRecording) }
             try await session.restart(deviceUID: nil)
-            rebuilt()
+            succeeded(covering: covered)
         } catch {
-            guard !Task.isCancelled else { return }
-            await restartBackend(backend)
+            guard !stopped else { return }
+            await restart(backend)
         }
     }
 
-    /// Ends early when the user asks for a retry, or when the source is stopped.
-    private func pause(_ delay: Duration) async {
-        let sleep = Task { do { try await Task.sleep(for: delay) } catch {} }
-        backoff = sleep
-        await withTaskCancellationHandler {
-            await sleep.value
-        } onCancel: {
-            sleep.cancel()
-        }
-        backoff = nil
-    }
-
-    private func rebuilt() {
+    private func succeeded(covering: Int) {
+        guard !stopped else { return }
+        answered = covering
+        if configurationSerial <= covering { configuration = monitoring.reconciler }
+        endWait()
         delivered = false
         askedAt = nil
         monitor.restarted(at: monitoring.now())
+        if interrupted {
+            interrupted = false
+            channels.healthContinuation.yield(.running)
+        }
     }
 
     private func look(_ backend: any AudioCaptureBackend) async {
-        guard !Task.isCancelled else { return }
+        guard !stopped else { return }
         let now = monitoring.now()
         let activity = await session.activity()
         var sample = TapHealthMonitor.Sample()
@@ -415,42 +468,70 @@ actor SystemAudioController {
             sample.outputRunning = running
             sample.denied = denied
         }
+        guard !stopped else { return }
         let verdict = monitor.step(sample, at: now)
         if let change = verdict.change { channels.healthContinuation.yield(change) }
-        if verdict.rebuild { await rebuild(backend) }
+        if verdict.rebuild {
+            reconciler.rebuilt(at: monitoring.now())
+            await rebuild(backend)
+        }
     }
 
     /// A failed restart leaves no running backend, so it is retried until it comes back or the source is stopped. The
-    /// source says `.interrupted` meanwhile: it never looks alive while delivering nothing. The first rebuild is
+    /// source says `.interrupted` meanwhile: it never looks alive while delivering nothing. The first restart is
     /// immediate; further ones wait longer until a rebuilt capture has lasted `stablePeriod`.
-    private func restartBackend(_ backend: any AudioCaptureBackend, alreadyInterrupted: Bool = false) async {
+    private func restart(_ backend: any AudioCaptureBackend) async {
+        // An attempt is already on its way and will see the latest state.
+        guard !stopped, backoff == nil else { return }
         if let lastRestart, lastRestart.duration(to: .now) >= stablePeriod { attempts = 0 }
-        var interrupted = alreadyInterrupted
-        while !Task.isCancelled {
-            if attempts > 0 {
-                let delay = restartDelays.isEmpty ? .seconds(8) : restartDelays[min(attempts, restartDelays.count) - 1]
-                await pause(delay)
-                if Task.isCancelled { return }
-            }
-            attempts += 1
-            do {
-                // A non-prompting check: restarting without it could raise the Screen Recording prompt.
-                guard backend.isAvailable else { throw AppError.permissionDenied(.screenRecording) }
-                try await session.restart(deviceUID: nil)
-                lastRestart = .now
-                interruptedAtStart = false
-                rebuilt()
-                if interrupted, !Task.isCancelled { channels.healthContinuation.yield(.running) }
-                return
-            } catch {
-                guard !Task.isCancelled else { return }
-                if !interrupted {
-                    interrupted = true
-                    channels.healthContinuation.yield(.interrupted)
-                    channels.errorContinuation.yield((error as? AppError) ?? .deviceUnavailable)
-                }
-            }
+        if attempts == 0 {
+            await attempt(backend)
+        } else {
+            wait()
         }
+    }
+
+    private func attempt(_ backend: any AudioCaptureBackend) async {
+        attempts += 1
+        let covered = serial.withLock { $0 }
+        do {
+            // A non-prompting check: restarting without it could raise the Screen Recording prompt.
+            guard backend.isAvailable else { throw AppError.permissionDenied(.screenRecording) }
+            try await session.restart(deviceUID: nil)
+            guard !stopped else { return }
+            lastRestart = .now
+            succeeded(covering: covered)
+        } catch {
+            guard !stopped else { return }
+            if !interrupted {
+                interrupted = true
+                channels.healthContinuation.yield(.interrupted)
+                channels.errorContinuation.yield((error as? AppError) ?? .deviceUnavailable)
+            }
+            wait()
+        }
+    }
+
+    /// Posts the next attempt after the delay for the attempts made so far.
+    private func wait() {
+        guard !stopped, let commands else { return }
+        endWait()
+        var delay: Duration = .seconds(8)
+        if !restartDelays.isEmpty {
+            let index: Int = max(0, min(attempts, restartDelays.count) - 1)
+            delay = restartDelays[index]
+        }
+        let number = backoffNumber
+        backoff = Task {
+            do { try await Task.sleep(for: delay) } catch { return }
+            commands.yield(.attempt(number))
+        }
+    }
+
+    private func endWait() {
+        backoff?.cancel()
+        backoff = nil
+        backoffNumber += 1
     }
 }
 

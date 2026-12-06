@@ -14,6 +14,14 @@ final class FakeTapHardware: TapHardware, @unchecked Sendable {
         var aggregateRate = 48_000.0
         var aggregateLayout = [2]
         var deviceLayout: [Int] = []
+        /// Stream terminal types, in buffer order; 0 where not given.
+        var aggregateTerminals: [UInt32] = []
+        var deviceTerminals: [UInt32] = []
+        /// The output named by each aggregate made; nil is the tap alone.
+        var aggregateOutputs: [String?] = []
+        /// A sample is being held back: `createTap` waits until the test releases it.
+        var holdCreateTap: DispatchSemaphore?
+        var createTapEntered = false
         var output: (device: UInt32, uid: String)? = (7, "speakers")
         var failCreateTap = false
         var acceptsUpdate = true
@@ -69,7 +77,12 @@ final class FakeTapHardware: TapHardware, @unchecked Sendable {
     func isOutputRunning(_ target: SystemAudioTarget) -> Bool { snapshot.outputRunning }
 
     func createTap(_ spec: TapSpec) throws -> UInt32 {
-        try state.withLock {
+        let hold = state.withLock { state -> DispatchSemaphore? in
+            state.createTapEntered = true
+            return state.holdCreateTap
+        }
+        hold?.wait()
+        return try state.withLock {
             if $0.failCreateTap { throw AppError.deviceUnavailable }
             $0.nextID += 1
             $0.specs.append(spec)
@@ -100,6 +113,7 @@ final class FakeTapHardware: TapHardware, @unchecked Sendable {
     func createAggregate(tap: UUID, outputUID: String?, autoStart: Bool) throws -> UInt32 {
         state.withLock {
             $0.autoStarts.append(autoStart)
+            $0.aggregateOutputs.append(outputUID)
             $0.log.append("createAggregate")
             return 55
         }
@@ -125,7 +139,17 @@ final class FakeTapHardware: TapHardware, @unchecked Sendable {
     func nominalSampleRate(_ device: UInt32) -> Double { snapshot.aggregateRate }
     func inputChannelsPerBuffer(_ device: UInt32) -> [Int] {
         let now = snapshot
-        return device == now.output?.device ? now.deviceLayout : now.aggregateLayout
+        if device == now.output?.device { return now.deviceLayout }
+        // A tap-only aggregate has the tap's stream and nothing else.
+        if let last = now.aggregateOutputs.last, last == nil { return [now.tapChannels] }
+        return now.aggregateLayout
+    }
+    func inputStreams(_ device: UInt32) -> [TapStream] {
+        let now = snapshot
+        let terminals = device == now.output?.device ? now.deviceTerminals : now.aggregateTerminals
+        return inputChannelsPerBuffer(device).enumerated().map { index, channels in
+            TapStream(channels: channels, terminal: index < terminals.count ? terminals[index] : 0)
+        }
     }
 
     func observe(_ notice: TapNotice, handler: @escaping @Sendable () -> Void) -> any Sendable {

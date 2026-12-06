@@ -35,6 +35,8 @@ struct TapHealthMonitor: Sendable {
     private(set) var state: AudioSourceHealth?
     private var since: Duration?
     private var lastSignal: Duration?
+    /// Sound has arrived at some time, whatever the app did since: permission is then not in doubt.
+    private var everHeard = false
     private var lastCallback: Duration = .zero
     private var zeroSince: Duration?
     private var triedForZeros = false
@@ -51,6 +53,8 @@ struct TapHealthMonitor: Sendable {
         if sample.sawCallbacks { lastCallback = now }
         if !sample.hasProcesses {
             zeroSince = nil
+            // The next run of the app gets its own fresh tap if it stays silent.
+            triedForZeros = false
             lastCallback = now
             since = now
             lastSignal = nil
@@ -58,6 +62,7 @@ struct TapHealthMonitor: Sendable {
         }
         if sample.sawSignal {
             lastSignal = now
+            everHeard = true
             zeroSince = nil
             triedForZeros = false
             return move(to: .running)
@@ -79,7 +84,7 @@ struct TapHealthMonitor: Sendable {
                         triedForZeros = true
                         zeroSince = now
                     }
-                } else if lastSignal == nil {
+                } else if !everHeard {
                     // Still nothing after a fresh tap, and nothing ever arrived.
                     return move(to: .permissionSuspected)
                 }

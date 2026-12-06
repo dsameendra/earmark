@@ -57,12 +57,15 @@ private func features(_ flags: CaptureFeatures.Flag...) -> CaptureFeatures { Cap
         await backend.stop()
     }
 
-    @Test func theRateComesFromTheAggregateNotTheTap() async throws {
+    @Test func withB07TheRateComesFromTheAggregateAndWithoutItFromTheTap() async throws {
         let hardware = FakeTapHardware(members: [3])
         hardware.change { $0.aggregateRate = 24_000 }
-        let backend = ProcessTapBackend(target: zoom, features: .off, hardware: hardware)
-        #expect(try await backend.start(deviceUID: nil, sink: sink()).sampleRate == 24_000)
-        await backend.stop()
+        let on = ProcessTapBackend(target: zoom, features: features(.b07AggregateRate), hardware: hardware)
+        #expect(try await on.start(deviceUID: nil, sink: sink()).sampleRate == 24_000)
+        await on.stop()
+        let off = ProcessTapBackend(target: zoom, features: .off, hardware: hardware)
+        #expect(try await off.start(deviceUID: nil, sink: sink()).sampleRate == 48_000)
+        await off.stop()
     }
 
     @Test func withTheFlagsOffAutoStartIsOnEveryBufferIsReadAndRatesAreNotWatched() async throws {
@@ -98,6 +101,39 @@ private func features(_ flags: CaptureFeatures.Flag...) -> CaptureFeatures { Cap
         _ = try await backend.start(deviceUID: nil, sink: sink())
         #expect(hardware.snapshot.buffers == [TapBuffers(range: 1..<2, total: 2)])
         await backend.stop()
+    }
+
+    // Stereo headset beside the stereo tap: the channel counts alone cannot say which is which.
+    @Test func b06TellsASymmetricLayoutApartByTheStreamsTerminalTypes() async throws {
+        let hardware = FakeTapHardware(members: [3])
+        let microphone = kAudioStreamTerminalTypeHeadsetMicrophone
+        hardware.change {
+            $0.deviceLayout = [2]
+            $0.deviceTerminals = [microphone]
+            $0.aggregateLayout = [2, 2]
+            $0.aggregateTerminals = [microphone, 0]
+        }
+        let backend = ProcessTapBackend(target: zoom, features: features(.b06TapBuffersOnly), hardware: hardware)
+        _ = try await backend.start(deviceUID: nil, sink: sink())
+        #expect(hardware.snapshot.buffers == [TapBuffers(range: 1..<2, total: 2)])
+        #expect(hardware.snapshot.aggregateOutputs == ["speakers"])
+        await backend.stop()
+    }
+
+    @Test func b06LeavesTheDeviceOutWhenTheTapCannotBeIdentified() async throws {
+        let hardware = FakeTapHardware(members: [3])
+        hardware.change {
+            $0.deviceLayout = [2]
+            $0.aggregateLayout = [2, 2]
+        }
+        let backend = ProcessTapBackend(target: zoom, features: features(.b06TapBuffersOnly), hardware: hardware)
+        _ = try await backend.start(deviceUID: nil, sink: sink())
+        #expect(hardware.snapshot.aggregateOutputs == ["speakers", nil])
+        #expect(hardware.snapshot.buffers == [nil])
+        let order: [String] = ["createTap", "createAggregate", "destroyAggregate", "createAggregate", "startIO"]
+        #expect(hardware.snapshot.log == order)
+        await backend.stop()
+        #expect(hardware.snapshot.log.filter { $0 == "destroyAggregate" }.count == 2)
     }
 
     @Test func b07RebuildsOnlyWhenTheRateOrLayoutReallyChanged() async throws {
@@ -141,19 +177,28 @@ private func features(_ flags: CaptureFeatures.Flag...) -> CaptureFeatures { Cap
 
 @Suite struct TapLayoutTests {
     @Test func theTapIsFoundOnlyWhenOneArrangementFits() {
-        #expect(TapLayout.tapBuffers(aggregate: [1, 2], device: [1], tapChannels: 2) == TapBuffers(range: 1..<2, total: 2))
-        #expect(TapLayout.tapBuffers(aggregate: [2, 1], device: [1], tapChannels: 2) == TapBuffers(range: 0..<1, total: 2))
-        #expect(TapLayout.tapBuffers(aggregate: [2, 1, 1], device: [2], tapChannels: 2) == TapBuffers(range: 1..<3, total: 3))
+        func found(_ aggregate: [Int], _ device: [Int], _ tapChannels: Int) -> TapBuffers? {
+            TapLayout.tapBuffers(
+                aggregate: aggregate.map { TapStream(channels: $0) }, device: device.map { TapStream(channels: $0) },
+                tapChannels: tapChannels)
+        }
+        #expect(found([1, 2], [1], 2) == TapBuffers(range: 1..<2, total: 2))
+        #expect(found([2, 1], [1], 2) == TapBuffers(range: 0..<1, total: 2))
+        #expect(found([2, 1, 1], [2], 2) == TapBuffers(range: 1..<3, total: 3))
         // A stereo device beside a stereo tap, or a mono one beside a mono tap, cannot be told apart.
-        #expect(TapLayout.tapBuffers(aggregate: [2, 2], device: [2], tapChannels: 2) == nil)
-        #expect(TapLayout.tapBuffers(aggregate: [1, 1], device: [1], tapChannels: 1) == nil)
+        #expect(found([2, 2], [2], 2) == nil)
+        #expect(found([1, 1], [1], 1) == nil)
         // No device input, or a layout that does not add up.
-        #expect(TapLayout.tapBuffers(aggregate: [2], device: [], tapChannels: 2) == nil)
-        #expect(TapLayout.tapBuffers(aggregate: [1, 4], device: [1], tapChannels: 2) == nil)
-        #expect(TapLayout.tapBuffers(aggregate: [], device: [1], tapChannels: 2) == nil)
+        #expect(found([2], [], 2) == nil)
+        #expect(found([1, 4], [1], 2) == nil)
+        #expect(found([], [1], 2) == nil)
+        // The stream left over is a microphone's, so it is not the tap whatever its channels.
+        let microphone = TapStream(channels: 2, terminal: kAudioStreamTerminalTypeMicrophone)
+        let line = TapStream(channels: 2)
+        #expect(TapLayout.tapBuffers(aggregate: [line, microphone], device: [line], tapChannels: 2) == nil)
     }
 
-    @Test func theSinkReadsTheChosenBuffersAndEverythingWhenTheListIsNotAsExpected() {
+    @Test func theSinkReadsTheChosenBuffersAndNothingWhenTheListIsNotAsExpected() {
         var microphone: [Float] = [1, 1]
         var tapped: [Float] = [0.5, 0.5]
         let sink = AudioRenderSink(ringCapacity: 64)
@@ -168,7 +213,7 @@ private func features(_ flags: CaptureFeatures.Flag...) -> CaptureFeatures { Cap
                 sink.deliver(audioBufferList: pointer, hostTime: 0, only: TapBuffers(range: 2..<3, total: 3))
             }
         }
-        #expect(sink.ring.read(maxCount: 8) == [0.5, 0.5, 0.75, 0.75])
+        #expect(sink.ring.read(maxCount: 8) == [0.5, 0.5])
     }
 }
 

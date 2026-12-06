@@ -130,11 +130,15 @@ public final class AudioRenderSink: @unchecked Sendable {
         deliver(audioBufferList: list, hostTime: hostTime, only: nil)
     }
 
-    /// As above, reading only the buffers in `only`. A list that is not the expected length is averaged whole.
+    /// As above, reading only the buffers in `only`. A list that is not the expected length is dropped: averaging it
+    /// whole could let a device's own input through.
     func deliver(audioBufferList list: UnsafePointer<AudioBufferList>, hostTime: UInt64, only: TapBuffers?) {
         let all = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: list))
         var range = 0..<all.count
-        if let only, only.total == all.count { range = only.range }
+        if let only {
+            guard only.total == all.count else { return }
+            range = only.range
+        }
         let buffers = all[range]
         var totalChannels = 0
         var frames = Int.max

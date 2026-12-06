@@ -101,6 +101,18 @@ import Testing
         #expect(result.changes == [.quiet])
     }
 
+    @Test func quittingTheAppAllowsAFreshTapForZerosAgainButSoundHeardOnceIsRemembered() {
+        var monitor = TapHealthMonitor()
+        _ = monitor.step(.init(sawSignal: true, sawCallbacks: true), at: .zero)
+        let playing = TapHealthMonitor.Sample(outputRunning: true, sawCallbacks: true)
+        let first = run(&monitor, playing, from: 1, through: 40)
+        #expect(first.rebuilds.count == 1)
+        _ = monitor.step(.init(hasProcesses: false), at: .seconds(41))
+        let second = run(&monitor, playing, from: 80, through: 200)
+        #expect(second.rebuilds.count == 1)
+        #expect(!second.changes.contains(.permissionSuspected))
+    }
+
     @Test func missingCallbacksWhilePlayingIsReconnectingWithBoundedRebuilds() {
         var monitor = TapHealthMonitor()
         let result = run(&monitor, .init(outputRunning: true), from: 0, through: 65)
@@ -235,5 +247,66 @@ import Testing
         #expect(await until { !chunks.values.isEmpty })
         await #expect(throws: AppError.self) { try await source.retarget(to: .allExcept([CapturedApp(bundleID: "a", name: "A")])) }
         await source.stop()
+    }
+
+    // A burst of output, rate and layout reports is one restart, and a user's retarget does not wait for any limit.
+    @Test func aBurstOfDeviceEventsRebuildsOnce() async throws {
+        let hardware = FakeTapHardware(members: [3])
+        let source = source(zoom, hardware)
+        let health = Recorder(source.health)
+        _ = try await source.start()
+        for _ in 0..<5 { hardware.fire(.defaultOutput) }
+        #expect(await until { hardware.tapsCreated == 2 })
+        // A later change is seen after whatever was still queued, so a second restart would have shown by now.
+        hardware.setMembers([3, 4])
+        #expect(await until { hardware.snapshot.specs.last?.processes == [3, 4] })
+        #expect(hardware.tapsCreated == 3)
+        #expect(!health.values.contains(.interrupted))
+        await source.stop()
+    }
+
+    @Test func aRetargetIsTakenWhileWaitingToRetryAndIgnoresTheLimits() async throws {
+        let hardware = FakeTapHardware(members: [3])
+        var monitoring = SystemAudioMonitoring(interval: .milliseconds(2), now: { .zero })
+        monitoring.reconciler.minimumInterval = .seconds(600)
+        let second = SystemAudioSource(
+            target: zoom, configuration: testConfiguration(), permissions: nil,
+            backends: [ProcessTapBackend(target: zoom, features: .off, hardware: hardware)],
+            restartDelays: [.seconds(600)], stablePeriod: .seconds(30), features: .off, monitoring: monitoring,
+            retriesFailedStart: true, onAudio: nil)
+        let states = Recorder(second.health)
+        hardware.change { $0.failCreateTap = true }
+        _ = try await second.start()
+        #expect(await states.wait { $0.contains(.interrupted) })
+        hardware.change { $0.failCreateTap = false }
+        try await second.retarget(to: .allApps)
+        #expect(await states.wait { $0.contains(.running) })
+        #expect(hardware.snapshot.specs.last?.isExclusive == true)
+        // And again straight away, though following the processes may not rebuild for ten minutes.
+        try await second.retarget(to: .chosen([CapturedApp(bundleID: "us.zoom.xos", name: "Zoom")]))
+        #expect(await eventually { hardware.snapshot.specs.last?.isExclusive == false })
+        await second.stop()
+    }
+
+    @Test func aStopWhileTheStartIsInFlightLeavesNothingRunning() async throws {
+        let hardware = FakeTapHardware(members: [3])
+        let hold = DispatchSemaphore(value: 0)
+        hardware.change { $0.holdCreateTap = hold }
+        let backend = ProcessTapBackend(target: zoom, features: .off, hardware: hardware)
+        let source = SystemAudioSource(
+            target: zoom, configuration: testConfiguration(), permissions: nil, backends: [backend],
+            restartDelays: [.milliseconds(1)], stablePeriod: .seconds(30), features: .off,
+            monitoring: SystemAudioMonitoring(interval: .milliseconds(2), now: { .zero }), retriesFailedStart: true,
+            onAudio: nil)
+        let health = Recorder(source.health)
+        let starting = Task { _ = try await source.start() }
+        #expect(await eventually { hardware.snapshot.createTapEntered })
+        await source.stop()
+        hold.signal()
+        await #expect(throws: AppError.cancelled) { try await starting.value }
+        #expect(hardware.snapshot.running.isEmpty)
+        #expect(hardware.snapshot.taps.isEmpty)
+        #expect(hardware.snapshot.observers.isEmpty)
+        #expect(!health.values.contains(.interrupted))
     }
 }

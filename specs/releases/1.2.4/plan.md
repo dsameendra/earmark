@@ -378,7 +378,7 @@ Dictation changes; a lane or track per app; per-app volume or mute; single brows
 
 ## Release defaults
 
-One switch point, `CaptureFeatures` ([SCR-025](../../changes/SCR-025-capture-feature-flags.md)), read from the hidden defaults key `capture.features`. Default builds ship with the "Default" column. **No spike below has run.** Not flagged, because they hold whatever the spikes say: reading the aggregate's own sample rate, listening to the process list instead of polling, rebuilding tap and aggregate when the chosen apps' processes change (this is E1's and E3's "if it fails"), waiting for an app that is not open, and the capture states of 3.3.
+One switch point, `CaptureFeatures` ([SCR-025](../../changes/SCR-025-capture-feature-flags.md)), read from the hidden defaults key `capture.features`. Default builds ship with the "Default" column. **No spike below has run.** Not flagged, because they hold whatever the spikes say: listening to the process list instead of polling, rebuilding tap and aggregate when the chosen apps' processes change (this is E1's and E3's "if it fails"), waiting for an app that is not open, and the capture states of 3.3.
 
 | Flag | What it switches | Deciding spike | Default | If the spike fails |
 |---|---|---|---|---|
@@ -388,8 +388,8 @@ One switch point, `CaptureFeatures` ([SCR-025](../../changes/SCR-025-capture-fea
 | `allExcept` | "All apps except chosen" | E2 | on | off: cut |
 | `faceTimeEntry` | "FaceTime and Phone" entry. Read by no code yet | E7 | **off** | stays off |
 | `systemContentPicker` | Video chosen with the system picker. Read by no code yet | S1 | on | off: one grant-based flow |
-| `b06TapBuffersOnly` | Read only the tap's buffers when the layout is unambiguous | E5 (and E4) | on | off: average every buffer |
-| `b07AggregateRate` | Rebuild when the aggregate's rate or stream layout changes | E6 | on | off: rebuild on output switch only |
+| `b06TapBuffersOnly` | Read only the tap's buffers; if its stream cannot be identified, leave the output device out of the aggregate | E5 (and E4) | on | off: average every buffer |
+| `b07AggregateRate` | Take the aggregate's own rate, and rebuild when its rate or stream layout changes | E6 | on | off: the tap's rate; rebuild on output switch only |
 | `b10NoAutoStart` | Aggregate auto-start off | E11 | on | off: wait for the first sound |
 | `b11StartIOForPermission` | The permission request starts IO | E8 | on | off: create and destroy a tap |
 
@@ -529,7 +529,7 @@ On `feature/1.2.4-engine`, 2026-12-05. The owner authorised building what had be
 |---|---|
 | 2.3 Engine | Built. A chosen app that is not open is waited for with no tap at all; the process set is followed by a listener, debounced (0.3 s, at most 2 s) with rebuilds at least 2 s apart and at most 10 a minute; tap and aggregate are rebuilt through the session, so the timeline jumps forward. In-place update (`liveRetargeting`) only for a process-list tap that has delivered audio, read back, with a 2 s limit, rebuild otherwise. States of 3.3 are emitted and worded in Live and on the meeting card (no Retry or Switch source buttons). All apps except (`allExcept`) is an exclusive tap with bundle IDs and process objects; an excluded app that starts later may be heard until the tap is rebuilt. `retarget` exists on the source; no session or interface calls it |
 | 2.4 Fan-out | Wired behind `meetingTranscriptUsesMeetingApp`: one capture per source for recorder and captions, transcript hears the meeting's choice (N7). If the recording's computer audio fails, the transcript is microphone only. A browser call whose browser is unknown is not followed: that meeting behaves as with the flag off, because the recording still guesses Chrome (B-24 open) |
-| B-06, B-07, B-10 | Code and tests behind their flags. B-06 keeps averaging when the tap cannot be told from the device (equal channel counts, for example a stereo headset). Reading the aggregate's rate is not flagged |
+| B-06, B-07, B-10 | Code and tests behind their flags. B-06 identifies the tap's stream by the streams' channels and terminal types, and otherwise builds the aggregate from the tap alone, so the device's input is never averaged in (that the HAL reports terminal types this way is unproven, E5). Reading the aggregate's rate belongs to `b07AggregateRate`; off, the rate is the tap's |
 | B-11 | Code and tests behind its flag: the request starts IO, waits at most 90 s and takes only macOS's answer |
 | Directory | Listens for process, output and app launch or quit changes instead of polling |
 

@@ -90,43 +90,70 @@ public final class ProcessTapBackend: AudioCaptureBackend, @unchecked Sendable {
             $0.tap = tap
         }
         let output = hardware.defaultOutput()
-        let aggregate = try hardware.createAggregate(tap: spec.uuid, outputUID: output?.uid, autoStart: !features[.b10NoAutoStart])
-        state.withLock { $0.aggregate = aggregate }
-        let layout = hardware.inputChannelsPerBuffer(aggregate)
+        var aggregate = try makeAggregate(tap: spec.uuid, outputUID: output?.uid)
+        var layout = hardware.inputChannelsPerBuffer(aggregate)
         var buffers: TapBuffers?
         if features[.b06TapBuffersOnly], let output {
-            let own = hardware.inputChannelsPerBuffer(output.device)
-            buffers = TapLayout.tapBuffers(aggregate: layout, device: own, tapChannels: hardware.tapChannels(tap))
-            if buffers == nil, !own.isEmpty {
-                AppLog.logger("audioTap").notice("The tap's buffers cannot be told apart from the device's: averaging all")
+            if hardware.inputChannelsPerBuffer(output.device).isEmpty {
+                // Every buffer is the tap's. Saying so drops the audio should the device grow an input of its own.
+                if !layout.isEmpty { buffers = TapBuffers(range: 0..<layout.count, total: layout.count) }
+            } else {
+                buffers = tapBuffers(tap: tap, aggregate: aggregate, output: output.device, layout: layout)
+                if buffers == nil {
+                    // The device's own input must never be heard here, so the device is left out altogether.
+                    AppLog.logger("audioTap").notice("The tap's stream cannot be identified: using the tap alone")
+                    state.withLock { $0.aggregate = nil }
+                    hardware.destroyAggregate(aggregate)
+                    aggregate = try makeAggregate(tap: spec.uuid, outputUID: nil)
+                    layout = hardware.inputChannelsPerBuffer(aggregate)
+                }
             }
         }
         let io = try hardware.startIO(device: aggregate, sink: sink, buffers: buffers)
         state.withLock { $0.io = io }
 
-        // The aggregate's own rate: in Bluetooth call mode it differs from what the tap reports.
         let rate = rate(of: aggregate, tap: tap)
         let events = continuation
+        let device = aggregate
+        let opened = layout
         // Rebuild when the default output changes: the aggregate is clocked by the output device.
         var observers = [hardware.observe(.defaultOutput) { events.yield(.configurationChanged) }]
         if features[.b07AggregateRate] {
             let hardware = hardware
             // Reported changes that leave rate and layout as they were are ignored, or a rebuild would cause the next.
             let check: @Sendable () -> Void = {
-                let now = hardware.nominalSampleRate(aggregate)
+                let now = hardware.nominalSampleRate(device)
                 let moved = now > 0 && now != rate
-                if moved || hardware.inputChannelsPerBuffer(aggregate) != layout { events.yield(.configurationChanged) }
+                if moved || hardware.inputChannelsPerBuffer(device) != opened { events.yield(.configurationChanged) }
             }
-            observers.append(hardware.observe(.format(device: aggregate), handler: check))
+            observers.append(hardware.observe(.format(device: device), handler: check))
             if let output { observers.append(hardware.observe(.format(device: output.device), handler: check)) }
         }
         state.withLock { $0.observers += observers }
         return CaptureFormat(sampleRate: rate)
     }
 
+    private func makeAggregate(tap: UUID, outputUID: String?) throws -> UInt32 {
+        let aggregate = try hardware.createAggregate(tap: tap, outputUID: outputUID, autoStart: !features[.b10NoAutoStart])
+        state.withLock { $0.aggregate = aggregate }
+        return aggregate
+    }
+
+    /// Where the tap's audio is among the aggregate's buffers, from the HAL's description of each input stream.
+    private func tapBuffers(tap: UInt32, aggregate: UInt32, output: UInt32, layout: [Int]) -> TapBuffers? {
+        let streams = hardware.inputStreams(aggregate)
+        // One stream per buffer, or the streams say nothing about the buffers.
+        guard streams.map(\.channels) == layout else { return nil }
+        return TapLayout.tapBuffers(
+            aggregate: streams, device: hardware.inputStreams(output), tapChannels: hardware.tapChannels(tap))
+    }
+
+    /// With B-07, the aggregate's own rate (in Bluetooth call mode it differs from the tap's); without it, the tap's.
     private func rate(of aggregate: UInt32, tap: UInt32) -> Double {
-        let own = hardware.nominalSampleRate(aggregate)
-        if own > 0 { return own }
+        if features[.b07AggregateRate] {
+            let own = hardware.nominalSampleRate(aggregate)
+            if own > 0 { return own }
+        }
         let tapped = hardware.tapSampleRate(tap)
         return tapped > 0 ? tapped : 48_000
     }

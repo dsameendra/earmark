@@ -20,6 +20,10 @@ public protocol BookmarkingRecorder: Recorder {
     func latestFrame() async -> Data?
     /// The newest picture of the video as a small grey grid; nil unless video is running.
     func latestFrameGrid() async -> VideoFrameGrid?
+    /// The call went away at `time` seconds on the recording's timeline (N5). The microphone keeps recording.
+    func noteConnectionLost(at time: TimeInterval, reason: String) async
+    /// The call came back at `time`: the computer track is padded with silence up to it, so everything stays aligned.
+    func noteConnectionResumed(at time: TimeInterval) async
 }
 
 /// How loud the microphone and the computer audio are now.
@@ -40,6 +44,8 @@ extension BookmarkingRecorder {
     public func latestFrame() async -> Data? { nil }
     public func latestFrameGrid() async -> VideoFrameGrid? { nil }
     public func setLiveStartOffset(_ seconds: TimeInterval) async {}
+    public func noteConnectionLost(at time: TimeInterval, reason: String) async {}
+    public func noteConnectionResumed(at time: TimeInterval) async {}
 }
 
 public struct MeetingRecorderConfig: Sendable {
@@ -101,6 +107,8 @@ public actor MeetingRecorder: BookmarkingRecorder {
     private var firstChunk: [RecordingTrack.Role: (start: TimeInterval, host: UInt64)] = [:]
     private var consumers: [Task<Void, Never>] = []
     private var framesSinceFlush = 0
+    /// Tracks whose next chunk starts a new anchor: it goes right after the silence that filled a connection gap.
+    private var rebase: Set<RecordingTrack.Role> = []
     private var result: Recording?
     private var videoRunning = false
     private var videoStarting = false
@@ -297,6 +305,7 @@ public actor MeetingRecorder: BookmarkingRecorder {
         await drainConsumers()
         await waitForVideoStart()
         closing = true
+        closeOpenGap()
         for writer in writers.values { try? writer.close() }
         writers = [:]
         videoWanted = false
@@ -319,6 +328,15 @@ public actor MeetingRecorder: BookmarkingRecorder {
         broadcaster.send(.stopped(outcome.recording))
         broadcaster.finish()
         return outcome.recording
+    }
+
+    /// A meeting that ends while waiting: the gap runs to the end of what was recorded.
+    private func closeOpenGap() {
+        guard var manifest, var gaps = manifest.connectionGaps, let last = gaps.indices.last, gaps[last].end == nil else { return }
+        let longest = writers.values.map(\.framesWritten).max() ?? 0
+        gaps[last].end = max(gaps[last].start, Double(longest) / AudioChunk.sampleRate)
+        manifest.connectionGaps = gaps
+        self.manifest = manifest
     }
 
     private func waitForVideoStart() async {
@@ -394,6 +412,46 @@ public actor MeetingRecorder: BookmarkingRecorder {
         try? manifest.write(to: directory)
     }
 
+    public func noteConnectionLost(at time: TimeInterval, reason: String) async {
+        guard var manifest, let directory, state == .recording || state == .halted else { return }
+        var gaps = manifest.connectionGaps ?? []
+        // One open gap at a time.
+        guard gaps.last?.end != nil || gaps.isEmpty else { return }
+        gaps.append(RecordingManifest.ConnectionGapMark(start: max(0, time), reason: reason))
+        manifest.connectionGaps = gaps
+        self.manifest = manifest
+        try? manifest.write(to: directory)
+    }
+
+    public func noteConnectionResumed(at time: TimeInterval) async {
+        guard var manifest, let directory, state == .recording || state == .halted else { return }
+        var gaps = manifest.connectionGaps ?? []
+        guard let last = gaps.indices.last, gaps[last].end == nil else { return }
+        let rate = AudioChunk.sampleRate
+        gaps[last].end = max(gaps[last].start, time)
+        manifest.connectionGaps = gaps
+        self.manifest = manifest
+        try? manifest.write(to: directory)
+        // Every track is brought up to the time the call returned. A source that was rebuilt may count its own time from
+        // zero or carry on from where it stopped: the next chunk of a track that was padded or rebuilt goes where the
+        // padding ended.
+        let target = Int((max(0, time) * rate).rounded())
+        for (role, writer) in writers {
+            let position = writer.framesWritten
+            let tolerance = Int(0.1 * rate)
+            var padded = false
+            if position + tolerance < target, firstChunk[role] != nil {
+                do {
+                    try writer.appendSilence(frames: target - position)
+                    padded = true
+                } catch {
+                    log.error("gap padding failed: \(String(describing: error), privacy: .public)")
+                }
+            }
+            if (padded || role == .remote), firstChunk[role] != nil { rebase.insert(role) }
+        }
+    }
+
     public func setLiveStartOffset(_ seconds: TimeInterval) async {
         guard var manifest, let directory, state == .recording || state == .halted else { return }
         manifest.liveStartOffset = seconds
@@ -410,6 +468,9 @@ public actor MeetingRecorder: BookmarkingRecorder {
         do {
             var samples = chunk.samples
             let rate = AudioChunk.sampleRate
+            if rebase.remove(role) != nil, firstChunk[role] != nil {
+                firstChunk[role] = (chunk.startSeconds - Double(writer.framesWritten) / rate, chunk.hostTime)
+            }
             if let first = firstChunk[role] {
                 // Keep this track gap-free relative to its own capture timeline: silence for dropped audio, trim overlap.
                 let expected = Int(((chunk.startSeconds - first.start) * rate).rounded())
@@ -651,6 +712,11 @@ enum RecordingFinisher {
         let duration = Double(longestFrames) / AudioChunk.sampleRate
         manifest.tracks = kept + unread
         manifest.duration = duration
+        // A crash while waiting leaves the gap open: it ran to the end of what was recorded.
+        if var gaps = manifest.connectionGaps {
+            for index in gaps.indices where gaps[index].end == nil { gaps[index].end = max(gaps[index].start, duration) }
+            manifest.connectionGaps = gaps
+        }
         // A failed mix leaves the manifest in `.stopped` so recovery retries it; otherwise the recording is complete.
         manifest.state = mixError == nil && unread.isEmpty && finalize ? .finalized : .stopped
         try? manifest.write(to: directory)

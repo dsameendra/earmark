@@ -24,6 +24,21 @@ public struct RecordingManifest: Codable, Sendable, Equatable {
         }
     }
 
+    /// A stretch where the call was away (N5). Times are seconds on the recording's timeline. `end` is nil while the
+    /// meeting is still waiting; a crash or quit closes it at the recording's length.
+    public struct ConnectionGapMark: Codable, Sendable, Equatable {
+        public var start: TimeInterval
+        public var end: TimeInterval?
+        /// `ConnectionLossReason.rawValue`; text so older readers and later reasons never fail to decode.
+        public var reason: String
+        public init(start: TimeInterval, end: TimeInterval? = nil, reason: String) {
+            self.start = start
+            self.end = end
+            self.reason = reason
+        }
+        public func duration(upTo total: TimeInterval) -> TimeInterval { max(0, (end ?? total) - start) }
+    }
+
     public static let fileName = "meeting.json"
 
     public var version: Int
@@ -59,6 +74,9 @@ public struct RecordingManifest: Codable, Sendable, Equatable {
     public var liveStartOffset: TimeInterval? = nil
     /// The spoken language chosen for this meeting, so the transcript made afterwards uses it too. Nil follows Settings.
     public var languageMode: LanguageMode? = nil
+    /// Where the call was away during the meeting; the computer track is silence there and the times stay aligned. Nil in
+    /// older recordings and when the connection never dropped.
+    public var connectionGaps: [ConnectionGapMark]? = nil
 
     public func write(to directory: URL) throws {
         let encoder = JSONEncoder()

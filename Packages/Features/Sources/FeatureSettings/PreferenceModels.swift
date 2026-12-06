@@ -196,6 +196,13 @@ public final class StorageSettingsModel {
 
     public var hasThumbnails: Bool { thumbnails != nil }
 
+    /// "Show thumbnails". Turning it off also removes every saved picture, on disk and in memory: the setting is for
+    /// screen sharing, so nothing from a recording may stay behind to be shown or found later.
+    public func setShowThumbnails(_ on: Bool) async {
+        await showThumbnails.set(on)
+        if !on { await clearThumbnails() }
+    }
+
     /// Removes every thumbnail; they are made again when a card needs one.
     public func clearThumbnails() async {
         await thumbnails?.clearAll()

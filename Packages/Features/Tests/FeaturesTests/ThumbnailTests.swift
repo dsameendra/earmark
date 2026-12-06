@@ -472,4 +472,27 @@ struct LibraryThumbnailSettingTests {
         #expect(service.cached(item.id, preferVideoFrame: false) == nil)
         #expect(await service.cacheBytes() == 0)
     }
+
+    @Test func turningShowThumbnailsOffRemovesTheSavedPictures() async throws {
+        let folder = try ThumbnailFixtures.tempFolder()
+        let base = try ThumbnailFixtures.tempFolder()
+        defer { for url in [folder, base] { try? FileManager.default.removeItem(at: url) } }
+        let item = Transcript(title: "Talk", source: .meeting)
+        let resolver = FakeResolver()
+        resolver.set(
+            ThumbnailPlan(kind: .videoFrame, input: .video(URL(fileURLWithPath: "/tmp/v.mov")), fingerprint: "k"), for: item.id)
+        let service = ThumbnailService(resolver: resolver, generator: FakeGenerator(), cache: ThumbnailDiskCache(directory: folder))
+        let storage = StorageSettingsModel(
+            store: InMemorySettingsStore(), models: StaticModels(), transcripts: nil, clearCaches: { 0 }, thumbnails: service,
+            defaultBase: base, cachesDirectory: nil, databaseFiles: [], activate: { _ in })
+        _ = await service.load(item, preferVideoFrame: false)
+        #expect(await service.cacheBytes() > 0)
+        await storage.setShowThumbnails(true)
+        #expect(await service.cacheBytes() > 0)
+        await storage.setShowThumbnails(false)
+        #expect(storage.showThumbnails.value == false)
+        #expect(await service.cacheBytes() == 0)
+        #expect(service.memoryCount == 0)
+        #expect(service.cached(item.id, preferVideoFrame: false) == nil)
+    }
 }

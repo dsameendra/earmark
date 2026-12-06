@@ -11,16 +11,17 @@ public struct ProviderEnvironment: Sendable {
     let sleep: @Sendable (Duration) async throws -> Void
     let claudeCode: ClaudeCodeRuntime
     let codex: CodexRuntime
+    let chatGPT: ChatGPTAuth?
 
     /// Providers this version has an implementation for.
-    static let implemented: [AIProviderID] = [.apple, .claudeAPI, .openAIAPI, .claudeCode, .codex]
+    static let implemented: [AIProviderID] = [.apple, .claudeAPI, .openAIAPI, .claudeCode, .codex, .chatGPTPlan]
 
     public init(
         settings: any SettingsStore, secrets: any SecretStore, features: AIFeatures = .off,
         apple: any GenerativeModel = FoundationModelsGenerator(),
         transport: (@Sendable (String) -> any HTTPTransport)? = nil,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-        claudeCode: ClaudeCodeRuntime = .standard, codex: CodexRuntime = .standard
+        claudeCode: ClaudeCodeRuntime = .standard, codex: CodexRuntime = .standard, chatGPT: ChatGPTAuth? = nil
     ) {
         self.settings = settings
         self.secrets = secrets
@@ -30,6 +31,7 @@ public struct ProviderEnvironment: Sendable {
         self.sleep = sleep
         self.claudeCode = claudeCode
         self.codex = codex
+        self.chatGPT = chatGPT
     }
 
     /// Apple Intelligence only: nothing can be chosen and nothing reaches the network.
@@ -42,6 +44,7 @@ public struct ProviderEnvironment: Sendable {
         sleep = { try await Task.sleep(for: $0) }
         claudeCode = .standard
         codex = .standard
+        chatGPT = nil
     }
 
     func exchange(_ provider: AIProviderID) -> HTTPExchange? {
@@ -96,6 +99,7 @@ public struct ProviderEnvironment: Sendable {
         if isAutomatic, !consent.allowsAutomaticSummaries { throw refuse(.automaticConsentNeeded) }
         if provider == .claudeCode { return try await resolveClaudeCode(route: route, meter: meter) }
         if provider == .codex { return try await resolveCodex(route: route, meter: meter) }
+        if provider == .chatGPTPlan { return try await resolveChatGPTPlan(route: route, meter: meter) }
         guard let name = route.model, let exchange = exchange(provider) else { throw refuse(.disabledInBuild) }
         let key: Secret?
         do { key = try secrets?.key(for: provider) } catch { throw refuse(.keychainUnreadable) }
@@ -140,5 +144,26 @@ public struct ProviderEnvironment: Sendable {
                 chatInputLimit: ModelCatalog.chatInputLimit)
             return Resolved(route: route, model: model, meter: meter)
         }
+    }
+
+    /// The ChatGPT plan: needs OpenAI's approval to be configured, then a stored sign-in. Nothing else is used instead.
+    private func resolveChatGPTPlan(route: AIRoute, meter: UsageMeter) async throws -> Resolved {
+        func refuse(_ issue: AIProviderIssue) -> IntelligenceError { .unavailable(.provider(.chatGPTPlan, issue)) }
+        guard let chatGPT, chatGPT.isConfigured, let host = chatGPT.inferenceHost else { throw refuse(.needsApproval) }
+        do {
+            guard try await chatGPT.hasTokens() else { throw refuse(.signedOut) }
+        } catch let error as IntelligenceError {
+            throw error
+        } catch {
+            throw refuse(.keychainUnreadable)
+        }
+        guard let name = route.model else { throw refuse(.modelUnavailable("")) }
+        let exchange = HTTPExchange(provider: .chatGPTPlan, transport: transport(host), sleep: sleep)
+        let backend = ChatGPTPlanBackend(model: name, auth: chatGPT, host: host, exchange: exchange, meter: meter)
+        let context = ModelCatalog.info(name, of: .chatGPTPlan)?.contextTokens ?? 200_000
+        let model = PromptedModel(
+            backend: backend, contextTokens: context, summaryInputLimit: ModelCatalog.cliSummaryInputLimit,
+            chatInputLimit: ModelCatalog.chatInputLimit)
+        return Resolved(route: route, model: model, meter: meter)
     }
 }

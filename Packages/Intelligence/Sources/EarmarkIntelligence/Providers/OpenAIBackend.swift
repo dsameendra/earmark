@@ -17,6 +17,9 @@ struct OpenAIBackend: TextBackend {
     let key: Secret
     let exchange: HTTPExchange
     let meter: UsageMeter
+    /// Sign in with ChatGPT uses another host and takes no `max_output_tokens` (preview limits, research 2026-12-05).
+    var host = OpenAIBackend.host
+    var outputCap: Int? = OpenAIBackend.maxOutputTokens
 
     func deltas(_ request: TextRequest) -> AsyncThrowingStream<String, any Error> {
         AsyncThrowingStream { continuation in
@@ -34,24 +37,25 @@ struct OpenAIBackend: TextBackend {
 
     func urlRequest(_ request: TextRequest) -> URLRequest {
         var body: [String: JSONValue] = [
-            "model": .string(model), "store": .bool(false), "stream": .bool(true), "max_output_tokens": .int(Self.maxOutputTokens),
+            "model": .string(model), "store": .bool(false), "stream": .bool(true),
             "instructions": .string(request.system),
             "input": .array([.object(["role": .string("user"), "content": .string(request.user)])]),
         ]
+        if let outputCap { body["max_output_tokens"] = .int(outputCap) }
         if let schema = request.schema {
             let format: JSONValue = .object([
                 "type": .string("json_schema"), "name": .string("earmark"), "strict": .bool(true), "schema": schema,
             ])
             body["text"] = .object(["format": format])
         }
-        var url = Self.urlRequest(path: "/v1/responses", key: key)
+        var url = Self.urlRequest(path: "/v1/responses", key: key, host: host)
         url.httpMethod = "POST"
         url.setValue("application/json", forHTTPHeaderField: "content-type")
         url.httpBody = JSONValue.object(body).data
         return url
     }
 
-    static func urlRequest(path: String, key: Secret) -> URLRequest {
+    static func urlRequest(path: String, key: Secret, host: String = OpenAIBackend.host) -> URLRequest {
         var request = URLRequest(url: URL(string: "https://\(host)\(path)") ?? URL(filePath: "/"))
         request.setValue("Bearer \(key.reveal())", forHTTPHeaderField: "authorization")
         return request
@@ -110,6 +114,8 @@ struct OpenAIBackend: TextBackend {
         }
     }
 
+    /// Sign in with ChatGPT: the plan's own limit, which can arrive in the middle of a stream.
+    static let usageLimitCode = "subscription_sharing_usage_limit_exceeded"
     static let billingCodes: Set<String> = ["credit_balance_exhausted", "insufficient_quota", "billing_hard_limit_reached"]
 
     static func isBilling(_ code: String?, type: String?) -> Bool {
@@ -120,6 +126,7 @@ struct OpenAIBackend: TextBackend {
 
     static func streamError(exchange: HTTPExchange, code: String?, requestID: String?) -> any Error {
         if code == "context_length_exceeded" { return ModelFailure.tooLong }
+        if code == usageLimitCode { return exchange.failure(.rateLimited(retryAfter: nil)) }
         if isBilling(code, type: nil) { return exchange.failure(.outOfCredit) }
         if code == "rate_limit_exceeded" { return exchange.failure(.rateLimited(retryAfter: nil)) }
         return exchange.failure(.serviceError(code: HTTPExchange.code(code, requestID)))
@@ -140,8 +147,12 @@ struct OpenAIBackend: TextBackend {
         var retry = HTTPExchange.wait(status: status, headers: headers, attempt: attempt)
         let error: any Error
         switch status {
+        case _ where failure?.code == usageLimitCode:
+            error = exchange.failure(.rateLimited(retryAfter: HTTPExchange.retryAfter(headers)))
+            retry = nil
         case 400 where failure?.code == "context_length_exceeded": error = ModelFailure.tooLong
-        case 401: error = exchange.failure(.keyRejected)
+        // With a sign-in there is no key to reject: the token is no longer accepted.
+        case 401: error = exchange.failure(exchange.provider == .chatGPTPlan ? .signedOut : .keyRejected)
         case 404: error = exchange.failure(.modelUnavailable(model))
         case 429 where isBilling(failure?.code, type: failure?.type):
             error = exchange.failure(.outOfCredit)

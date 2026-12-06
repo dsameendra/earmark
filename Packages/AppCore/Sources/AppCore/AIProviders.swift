@@ -8,10 +8,15 @@ public enum AIProviderID: String, Codable, Sendable, CaseIterable, Hashable {
     case openAIAPI = "openai-api"
     case claudeCode = "claude-code"
     case codex
+    /// OpenAI's "Sign in with ChatGPT" for open-source local apps: the user's ChatGPT plan through a browser sign-in. Added by the
+    /// amendment "Sign in with ChatGPT" to SCR-026. Earmark holds the tokens (Keychain); it is off until OpenAI approves the app.
+    case chatGPTPlan = "chatgpt-plan"
 
     public var isOnDevice: Bool { self == .apple }
     public var usesAPIKey: Bool { self == .claudeAPI || self == .openAIAPI }
     public var usesCommandLine: Bool { self == .claudeCode || self == .codex }
+    /// The user signs in with a browser and Earmark keeps the tokens.
+    public var usesSignIn: Bool { self == .chatGPTPlan }
     /// Whether the backend can be given an image with a chat question. False until a backend is written to send one: a request
     /// that carries images for a provider where this is false fails with `imagesNotSupported` and sends nothing.
     public var canReadImages: Bool { false }
@@ -43,6 +48,8 @@ public enum AIProviderIssue: Sendable, Equatable {
     case notInstalled
     case unsupportedVersion(found: String)
     case signedOut
+    /// Sign in with ChatGPT needs a client ID that OpenAI has not given Earmark. Nothing can be tried until it is set.
+    case needsApproval
     /// The CLI offered a tool or did something Earmark does not allow. The run was stopped.
     case unsafe
     case offline
@@ -157,6 +164,10 @@ public protocol AIProviderManaging: Sendable {
     func removeKey(for provider: AIProviderID) async throws
     /// A command-line tool the user chose; nil returns to automatic detection.
     func setExecutable(_ url: URL?, for provider: AIProviderID) async
+    /// Opens the browser sign-in of a provider that has one and waits for it to finish. The returned status says what happened.
+    func signIn(_ provider: AIProviderID) async -> AIProviderStatus
+    /// Forgets the stored tokens of a provider that has a browser sign-in.
+    func signOut(_ provider: AIProviderID) async
     func grant(_ consent: AIConsent) async
     /// Also withdraws consent for automatic summaries.
     func revokeConsent(for provider: AIProviderID) async
@@ -164,6 +175,8 @@ public protocol AIProviderManaging: Sendable {
 
 extension AIProviderManaging {
     public func suggestedModels(for provider: AIProviderID) -> [AIModelInfo] { [] }
+    public func signIn(_ provider: AIProviderID) async -> AIProviderStatus { await status(of: provider) }
+    public func signOut(_ provider: AIProviderID) async {}
 }
 
 /// Setting keys for the AI choice. They live here because `Intelligence` reads and writes them and may depend only on
@@ -187,7 +200,7 @@ public enum AISettingsKey {
 /// Switch point for providers whose release gates may not pass (like `CaptureFeatures`, SCR-025).
 public struct AIFeatures: Sendable, Equatable {
     public static let defaultsKey = "ai.features"
-    public enum Flag: String, CaseIterable, Sendable { case claudeCode, codex }
+    public enum Flag: String, CaseIterable, Sendable { case claudeCode, codex, chatGPTPlan }
     public var enabled: Set<Flag>
     public init(enabled: Set<Flag> = []) { self.enabled = enabled }
     public static let off = AIFeatures()
@@ -198,6 +211,7 @@ public struct AIFeatures: Sendable, Equatable {
         case .apple, .claudeAPI, .openAIAPI: true
         case .claudeCode: enabled.contains(.claudeCode)
         case .codex: enabled.contains(.codex)
+        case .chatGPTPlan: enabled.contains(.chatGPTPlan)
         }
     }
 }

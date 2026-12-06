@@ -230,7 +230,7 @@ public enum PackSize {
             value /= 1000
             unit += 1
         }
-        let whole = value >= 10 || unit == 0
+        let whole = value >= 10
         let shown = whole ? String(Int(value.rounded())) : String(format: "%.1f", value)
         return "\(shown) \(units[unit])"
     }

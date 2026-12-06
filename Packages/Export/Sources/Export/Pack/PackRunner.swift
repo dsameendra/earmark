@@ -201,7 +201,6 @@ public struct ExportPackRunner: Sendable {
     }
 
     private func unique(_ name: String, in folder: URL) -> String {
-        var taken = Set<String>()
         let fm = FileManager.default
         let ext = (name as NSString).pathExtension
         let base = ext.isEmpty ? name : String(name.dropLast(ext.count + 1))
@@ -211,7 +210,6 @@ public struct ExportPackRunner: Sendable {
             candidate = ext.isEmpty ? "\(base) (\(counter))" : "\(base) (\(counter)).\(ext)"
             counter += 1
         }
-        taken.insert(candidate)
         return candidate
     }
 

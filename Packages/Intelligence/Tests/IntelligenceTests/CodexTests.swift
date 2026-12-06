@@ -38,7 +38,11 @@ final class FakeCodex: @unchecked Sendable {
           exit "$(cat "$here/login.exit" 2>/dev/null || echo 0)"
         fi
         for a in "$@"; do
-          if [ "$a" = "features" ]; then cat "$here/features"; exit 0; fi
+          if [ "$a" = "features" ]; then
+            # A user's config.toml in the Codex home that turns a tool off is what the real run ignores (--ignore-user-config).
+            if [ -f "${CODEX_HOME:-$HOME/.codex}/config.toml" ] && [ -f "$here/features.config" ]; then cat "$here/features.config"; exit 0; fi
+            cat "$here/features"; exit 0
+          fi
         done
         printf '%s\\0' "$@" > "$here/capture/argv"
         env > "$here/capture/env"
@@ -416,6 +420,18 @@ struct CodexProbeTests {
         #expect(calls[1] == "login status")
         #expect(calls[2].hasSuffix("features list"))
         #expect(!calls.contains { $0.split(separator: " ").contains("exec") })
+    }
+
+    @Test func theFeatureCheckIgnoresTheUsersOwnConfigurationLikeTheRunDoes() async throws {
+        let fake = try FakeCodex()
+        defer { fake.finish() }
+        // The user's own config reports the command tool off; the run ignores that file, so the probe must not believe it.
+        let home = fake.folder.appending(path: ".codex")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try "[features]\nunified_exec = false\n".write(to: home.appending(path: "config.toml"), atomically: true, encoding: .utf8)
+        fake.put("features.config", FakeCodex.offFeatures)
+        fake.put("features", FakeCodex.features(on: ["unified_exec"]))
+        #expect(await CodexProbe.inspect(chosen: nil, runtime: codexRuntime(for: fake)) == .failed(.unsafe))
     }
 
     @Test func theStatusLineMayBeOnStandardErrorAndAnApiKeyOrUnknownMethodIsTold() async throws {

@@ -16,11 +16,11 @@ public enum ThumbnailKind: String, Codable, Sendable, CaseIterable {
         case .videoFrame: "video frame"
         case .firstSlide: "first slide"
         case .capturedSlide: "captured slide"
-        case .waveform: "waveform"
+        case .waveform: "audio waveform"
         case .textPreview: "text preview"
         case .liveCaptions: "live captions"
         case .dictation: "dictation"
-        case .folder: "folder"
+        case .folder: "folder collage"
         case .placeholder: "no preview"
         }
     }

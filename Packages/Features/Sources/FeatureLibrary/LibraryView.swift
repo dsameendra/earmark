@@ -543,7 +543,7 @@ struct LibraryViewMenu: View {
             .pickerStyle(.inline)
             .disabled(!model.showsThumbnails)
         } label: {
-            DSToolbarLabel("View", systemImage: "slider.horizontal.3")
+            DSToolbarLabel("View", systemImage: "slider.horizontal.3")  // stock-chrome: view options
         }
         .labelStyle(.titleAndIcon)
         .dsToolbarControl()

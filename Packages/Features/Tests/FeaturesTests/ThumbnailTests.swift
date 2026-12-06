@@ -102,7 +102,7 @@ struct ThumbnailRuleTests {
         let two = Thumbnail(kind: .capturedSlide, content: .glyph, slideCount: 3)
         #expect(ThumbnailEngine.glyphKind(for: .liveCaptions) == .liveCaptions && ThumbnailEngine.glyphKind(for: .dictation) == .dictation)
         #expect(one.slideCount == 14 && two.kind == .capturedSlide)
-        #expect(ThumbnailKind.firstSlide.accessibilityName == "first slide" && ThumbnailKind.waveform.accessibilityName == "waveform")
+        #expect(ThumbnailKind.firstSlide.accessibilityName == "first slide" && ThumbnailKind.waveform.accessibilityName == "audio waveform")
     }
 
     @Test func theFingerprintHashIsStableAcrossRuns() {

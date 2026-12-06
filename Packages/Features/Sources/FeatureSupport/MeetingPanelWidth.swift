@@ -37,6 +37,10 @@ public enum MeetingPanelWidth {
         return clamp(value, container: container, gap: gap)
     }
 
+    /// What a reset stores: the default itself, not what fits this window. A narrow window shows less (`resolve`), but the
+    /// choice stays 370 for the next wide one.
+    public static var resetStored: Double { Double(defaultWidth) }
+
     public struct Drag: Equatable, Sendable {
         public var width: CGFloat
         /// The line is at the default width or at a limit: the moment for the one haptic tick.

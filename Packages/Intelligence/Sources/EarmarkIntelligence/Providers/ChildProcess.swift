@@ -230,7 +230,8 @@ final class ChildProcess: @unchecked Sendable {
             while waitpid(group, &wait, 0) < 0, errno == EINTR {}
             lock.lock()
             reaped = true
-            lock.unlock()
+            // A reader still waiting on a pipe something outside the group holds open gets the same patience as after a stop.
+                        lock.unlock()
             watchdog.cancel()
             // Bounded: a reader or the input writer that something outside the group keeps blocked is left behind.
             _ = done.wait(timeout: .now() + .seconds(3))

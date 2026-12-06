@@ -246,6 +246,13 @@ struct MeetingsSettingsView: View {
                 Text("Captured pictures stay on this Mac. One goes to a cloud AI only if you attach it to a chat message.")
             }
             Section {
+                ResumeWindowRow(model: model)
+            } header: {
+                Text("Connection loss")
+            } footer: {
+                Text("If the call drops, Earmark keeps the meeting and its microphone recording, and picks the same meeting up when the call returns. After this long it stops as usual.")
+            }
+            Section {
                 Toggle("Show a one-time recording consent notice", isOn: model.consentNotice.binding)
                     .accessibilityIdentifier("settings.meetings.consent")
                 LabeledContent("Recordings folder") {
@@ -264,6 +271,24 @@ struct MeetingsSettingsView: View {
             await model.load()
             await model.observe()
         }
+    }
+}
+
+/// How long a meeting waits for its call to come back (N5).
+private struct ResumeWindowRow: View {
+    let model: MeetingsSettingsModel
+
+    var body: some View {
+        Picker("Wait for the call to return", selection: model.resumeMinutes.binding) {
+            ForEach(Self.choices(including: model.resumeMinutes.value), id: \.self) { Text("\($0) minutes").tag($0) }
+        }
+        .accessibilityIdentifier("settings.meetings.resumeMinutes")
+    }
+
+    static func choices(including stored: Int) -> [Int] {
+        let range = ConnectionResumeMachine.windowMinutes
+        let clamped = Swift.min(Swift.max(stored, range.lowerBound), range.upperBound)
+        return Array(Set([2, 5, 10, 15, 30, 60, clamped])).sorted()
     }
 }
 

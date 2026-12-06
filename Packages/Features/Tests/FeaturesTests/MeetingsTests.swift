@@ -1,4 +1,7 @@
 import AppCore
+import SwiftUI
+import DesignSystem
+import AppKit
 import FeatureLive
 @testable import FeatureMeetings
 import FeatureSettings
@@ -882,6 +885,46 @@ private final class TestClock: Sendable {
         await r.model.stopCapture()
         #expect(r.capture.stops.withLock { $0 } == 1)
         #expect(r.model.finishedTranscriptID == r.capture.transcriptID)
+    }
+
+    /// Written only when EARMARK_RENDER_DIR is set, for review against the mock-ups.
+    private func render<V: View>(_ view: V, name: String, dark: Bool) throws {
+        guard let directory = ProcessInfo.processInfo.environment["EARMARK_RENDER_DIR"] else { return }
+        let size = CGSize(width: 900, height: 120)
+        let host = NSHostingView(rootView: view.padding(16).frame(width: size.width, height: size.height).background(DSColor.paper))
+        host.frame = CGRect(origin: .zero, size: size)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        let data = try #require(rep.representation(using: .png, properties: [:]))
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        try data.write(to: URL(fileURLWithPath: directory).appending(path: "\(name)-\(dark ? "dark" : "light").png"))
+    }
+
+    @Test func theBannerRendersEachState() async throws {
+        for dark in [false, true] {
+            let r = await rig()
+            r.signals.send(.network(up: false))
+            _ = await eventually { !r.model.resumeFacts.networkUp }
+            await r.model.handle(ended())
+            _ = await eventually { r.model.connection != nil }
+            try render(ConnectionBanner(model: r.model), name: "connection-waiting", dark: dark)
+            #expect(r.model.connection != nil)
+            r.clock.advance(601)
+            r.sleep.fire()
+            _ = await eventually { r.model.waitExpired }
+            try render(ConnectionBanner(model: r.model), name: "connection-expired", dark: dark)
+            #expect(r.model.waitExpired)
+            r.clock.advance(5)
+            await r.model.handle(started())
+            _ = await eventually { r.model.resumeNotice != nil }
+            try render(ConnectionBanner(model: r.model), name: "connection-resumed", dark: dark)
+            #expect(r.model.resumeNotice != nil)
+        }
     }
 
     @Test func keepWaitingFromTheNotificationRestartsTheWindow() async {

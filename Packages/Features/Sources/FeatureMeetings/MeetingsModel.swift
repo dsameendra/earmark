@@ -1259,6 +1259,9 @@ public final class MeetingsModel {
     /// "Keep waiting" / "Wait 10 more minutes": a fresh wait, as long as the first.
     public func keepWaitingForCall() async { await receive(.keepWaiting) }
 
+    /// Minutes of waiting this capture was given.
+    public var resumeWindowMinutes: Int { resumeMachine.windowMinutes }
+
     public func dismissResumeNotice() { resumeNotice = nil }
 
     // MARK: Detector events and policy

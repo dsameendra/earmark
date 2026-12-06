@@ -255,6 +255,8 @@ public final class MeetingsSettingsModel {
     public let autoSlides: Pref<Bool>
     public let autoSlidesSensitivity: Pref<SlideCaptureSensitivity>
     public let autoSlidesMaximum: Pref<Int>
+    /// Minutes to wait for a call to come back after the connection is lost (N5); 2 to 60.
+    public let resumeMinutes: Pref<Int>
     /// The audio sources of each app's meetings, the same values the Meetings screen edits.
     public private(set) var sources: [MeetingApp: MeetingSourceChoice] = [:]
 
@@ -274,6 +276,7 @@ public final class MeetingsSettingsModel {
         autoSlides = Pref(SettingsKey.autoSlidesEnabled, default: true, store: store)
         autoSlidesSensitivity = Pref(SettingsKey.autoSlidesSensitivity, default: .balanced, store: store)
         autoSlidesMaximum = Pref(SettingsKey.autoSlidesMaximum, default: SlideCaptureTuning.defaultMaximum, store: store)
+        resumeMinutes = Pref(SettingsKey.meetingResumeMinutes, default: ConnectionResumeMachine.defaultWindowMinutes, store: store)
         for app in MeetingApp.allCases { policies[app] = MeetingPolicy(app: app) }
     }
 
@@ -290,6 +293,7 @@ public final class MeetingsSettingsModel {
         await autoSlides.load()
         await autoSlidesSensitivity.load()
         await autoSlidesMaximum.load()
+        await resumeMinutes.load()
     }
 
     public func policy(for app: MeetingApp) -> MeetingPolicy { policies[app] ?? MeetingPolicy(app: app) }

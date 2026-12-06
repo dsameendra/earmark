@@ -43,7 +43,8 @@ struct MeetingWarnings: View {
     let model: MeetingsModel
 
     var body: some View {
-        if let ending = model.ending { endingNotice(ending) }
+        ConnectionBanner(model: model)
+        if let ending = model.ending, !model.waitExpired { endingNotice(ending) }
         if let hint = model.headphoneHint {
             Text(hint).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)

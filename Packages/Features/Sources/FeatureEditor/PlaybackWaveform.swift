@@ -1,5 +1,6 @@
 import AppCore
 import DesignSystem
+import FeatureSupport
 import SwiftUI
 
 /// Features adapter for the generic ``WaveformView``: maps the transcript's segments, speakers and bookmarks onto it.
@@ -24,6 +25,11 @@ extension TranscriptEditorModel {
 
     func buildWaveformBookmarks() -> [WaveformBookmark] {
         bookmarks.map { WaveformBookmark(time: $0.time, label: $0.note.isEmpty ? "Bookmark" : $0.note) }
+    }
+
+    /// Hatched spans for the gaps where the call was away.
+    public var waveformGaps: [WaveformGap] {
+        connectionGaps.map { WaveformGap(start: $0.start, end: $0.end, label: $0.title) }
     }
 
     /// Index into ``waveformSegments`` of the segment being spoken (or held in the gap just after it).
@@ -57,7 +63,8 @@ struct EditorWaveformView: View {
                 guard playback.canPlay else { return }
                 playback.seek(to: time)
             },
-            onAdjust: { playback.skip(by: $0) }, label: "Playback position", identifier: identifier
+            onAdjust: { playback.skip(by: $0) }, label: "Playback position", identifier: identifier,
+            gaps: model.waveformGaps
         )
         .onHover {
             if $0 {

@@ -30,6 +30,7 @@ public struct WaveformView: View {
     private let duration: TimeInterval
     private let segments: [WaveformSegment]
     private let bookmarks: [WaveformBookmark]
+    private let gaps: [WaveformGap]
     private let activeSegment: Int?
     private let style: WaveformStyle
     private let clock: @MainActor () -> WaveformClockSample
@@ -54,13 +55,15 @@ public struct WaveformView: View {
         bookmarks: [WaveformBookmark] = [], activeSegment: Int? = nil, style: WaveformStyle = .bars,
         viewport: Binding<WaveformViewport>, clock: @escaping @MainActor () -> WaveformClockSample,
         onSeek: @escaping (TimeInterval) -> Void, onAdjust: @escaping (TimeInterval) -> Void,
-        label: String = "Playback position", identifier: String = "waveform", pinchZooms: Bool = false
+        label: String = "Playback position", identifier: String = "waveform", pinchZooms: Bool = false,
+        gaps: [WaveformGap] = []
     ) {
         self.peaks = peaks
         self.loadState = loadState
         self.duration = duration
         self.segments = segments
         self.bookmarks = bookmarks
+        self.gaps = gaps
         self.activeSegment = activeSegment
         self.style = style
         self.clock = clock
@@ -80,6 +83,7 @@ public struct WaveformView: View {
                     peaks: peaks, loadState: loadState, metrics: metrics, viewport: viewport, style: style
                 )
                 .equatable()
+                WaveformGapLayer(gaps: gaps, metrics: metrics, viewport: viewport, duration: duration)
                 WaveformRibbonLayer(segments: segments, bookmarks: bookmarks, metrics: metrics, viewport: viewport, duration: duration)
                     .equatable()
                 WaveformActiveSegmentLayer(
@@ -178,7 +182,10 @@ public struct WaveformView: View {
             : nil
         if let snapped, snapped != snappedBookmark { DSHaptics.alignment() }
         snappedBookmark = snapped
-        onSeek(snapped.map { bookmarks[$0].time } ?? WaveformGeometry.time(atX: x, width: width, viewport: viewport, duration: duration))
+        let time = WaveformGeometry.time(atX: x, width: width, viewport: viewport, duration: duration)
+        // A click (not a drag) in a gap lands where the call returned.
+        let landing = dragMoved ? time : WaveformGap.landing(for: time, in: gaps)
+        onSeek(snapped.map { bookmarks[$0].time } ?? landing)
     }
 
     private func magnifyGesture(width: CGFloat) -> some Gesture {
@@ -403,6 +410,46 @@ private struct WaveformBarsLayer: View, Equatable {
             lit.clip(to: Path(CGRect(x: centre - 60, y: 0, width: 120, height: metrics.size.height)))
             lit.fill(WaveformDrawing.barsPath(metrics: metrics, grid: grid, bars: bars), with: .color(DSColor.secondaryText.opacity(0.35)))
         }
+    }
+}
+
+/// The hatched spans where nothing was recorded. Static.
+private struct WaveformGapLayer: View, Equatable {
+    let gaps: [WaveformGap]
+    let metrics: WaveformMetrics
+    let viewport: WaveformViewport
+    let duration: TimeInterval
+
+    var body: some View {
+        Canvas { context, _ in
+            let width = metrics.size.width
+            for gap in gaps {
+                let left = WaveformGeometry.x(forTime: gap.start, width: width, viewport: viewport, duration: duration)
+                let right = WaveformGeometry.x(forTime: gap.end, width: width, viewport: viewport, duration: duration)
+                guard right >= 0, left <= width else { continue }
+                let rect = CGRect(x: left, y: 0, width: max(2, right - left), height: metrics.size.height)
+                var hatch = Path()
+                var x = rect.minX - rect.height
+                while x < rect.maxX {
+                    hatch.move(to: CGPoint(x: x, y: rect.maxY))
+                    hatch.addLine(to: CGPoint(x: x + rect.height, y: rect.minY))
+                    x += 6
+                }
+                var clipped = context
+                clipped.clip(to: Path(rect))
+                clipped.fill(Path(rect), with: .color(DSColor.warning.opacity(0.12)))
+                clipped.stroke(hatch, with: .color(DSColor.warning.opacity(0.45)), lineWidth: 1)
+                context.stroke(
+                    Path(rect), with: .color(DSColor.warning.opacity(0.7)), style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+            }
+        }
+        .frame(width: metrics.size.width, height: metrics.size.height)
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+    }
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.gaps == rhs.gaps && lhs.metrics == rhs.metrics && lhs.viewport == rhs.viewport && lhs.duration == rhs.duration
     }
 }
 

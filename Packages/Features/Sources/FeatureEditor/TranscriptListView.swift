@@ -1,6 +1,7 @@
 import AppCore
 import AppKit
 import DesignSystem
+import FeatureSupport
 import SwiftUI
 
 /// Formats a media time as `m:ss` / `h:mm:ss`.
@@ -26,13 +27,21 @@ struct TranscriptListView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if model.options.layout == .paragraphs {
-                        ForEach(model.paragraphs) { paragraph in
+                        let rows = model.paragraphs
+                        let placed = model.gapPlacement(rowStarts: rows.map(\.start))
+                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, paragraph in
+                            ConnectionGapDividers(gaps: placed[index] ?? [])
                             ParagraphRowView(model: model, find: find, paragraph: paragraph).id(paragraph.id)
                         }
+                        ConnectionGapDividers(gaps: placed[rows.count] ?? [])
                     } else {
-                        ForEach(model.visibleSegments) { segment in
+                        let rows = model.visibleSegments
+                        let placed = model.gapPlacement(rowStarts: rows.map(\.start))
+                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, segment in
+                            ConnectionGapDividers(gaps: placed[index] ?? [])
                             SegmentRowView(model: model, find: find, segment: segment).id(segment.id)
                         }
+                        ConnectionGapDividers(gaps: placed[rows.count] ?? [])
                     }
                 }
                 .scrollTargetLayout()
@@ -190,6 +199,37 @@ struct SegmentGutter: View {
             }
         }
         .frame(width: 112, alignment: .leading)
+    }
+}
+
+/// N5: the dashed line where the call was away. The words say how long and that times stay aligned with the recording.
+struct ConnectionGapDividers: View {
+    let gaps: [ConnectionGapSpan]
+
+    var body: some View {
+        ForEach(gaps, id: \.start) { gap in
+            VStack(spacing: DSSpacing.xs) {
+                HStack(spacing: DSSpacing.sm) {
+                    dash
+                    Label(gap.title, systemImage: "wifi.slash")
+                        .font(DSTypography.caption.weight(.semibold)).foregroundStyle(DSColor.warning)
+                        .fixedSize()
+                    dash
+                }
+                Text(gap.detail).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+            }
+            .padding(.vertical, DSSpacing.lg)
+            .padding(.horizontal, DSSpacing.md)
+            .frame(maxWidth: .infinity)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("\(gap.title). \(gap.detail)")
+            .accessibilityIdentifier("editor.connectionGap.\(Int(gap.start))")
+        }
+    }
+
+    private var dash: some View {
+        Rectangle().fill(.clear).frame(height: 1)
+            .overlay(Rectangle().stroke(DSColor.warning.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
     }
 }
 

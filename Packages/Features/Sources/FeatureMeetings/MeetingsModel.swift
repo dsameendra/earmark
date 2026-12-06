@@ -288,7 +288,10 @@ public final class MeetingsModel {
 
     /// Which banner is up, for the view and for what VoiceOver hears.
     public var bannerState: ConnectionBannerState {
-        if let waiting = connection { return .waiting(waiting.reason, asleep: waiting.asleep) }
+        if let waiting = connection {
+            if waiting.justWoke, !waiting.asleep { return .woke }
+            return .waiting(waiting.reason, asleep: waiting.asleep)
+        }
         if waitExpired, ending != nil { return .expired }
         if resumeNotice != nil { return .resumed }
         return .hidden
@@ -1284,6 +1287,18 @@ public final class MeetingsModel {
 
     /// "Keep waiting" / "Wait 10 more minutes": a fresh wait, as long as the first.
     public func keepWaitingForCall() async { await receive(.keepWaiting) }
+
+    /// "Change Wait Time": this wait lasts `minutes` from when it began.
+    public func changeWaitTime(minutes: Int) async { await receive(.changeWait(minutes: minutes)) }
+
+    /// "Show the Gap": the transcript of this meeting should scroll to the newest gap when it opens. Returns the
+    /// transcript to open, nil when this meeting has none.
+    public func requestGapReveal() -> TranscriptID? {
+        guard let id = liveDraftID else { return nil }
+        GapRevealCenter.shared.request(key: id)
+        dismissResumeNotice()
+        return id
+    }
 
     /// Minutes of waiting this capture was given.
     public var resumeWindowMinutes: Int { resumeMachine.windowMinutes }

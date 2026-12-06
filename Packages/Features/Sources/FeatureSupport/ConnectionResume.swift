@@ -38,6 +38,8 @@ public struct ConnectionWaiting: Sendable, Equatable {
     /// The call was also reported over; a real end is only decided when the wait runs out or the facts say so.
     public var callEnded: Bool
     public var asleep: Bool
+    /// The Mac has woken since it slept: the banner says so while it checks the call.
+    public var justWoke = false
     /// The window this wait was given, so Keep waiting adds the same again.
     public var window: TimeInterval
     /// What was left when the Mac went to sleep.
@@ -66,6 +68,8 @@ public struct ConnectionResumeMachine: Sendable, Equatable {
     public static let windowMinutes = 2...60
     /// A change of output device this recent explains silence from the app.
     static let deviceChangeExplains: TimeInterval = 20
+    /// What a changed wait leaves at least.
+    static let shortestRemaining: TimeInterval = 60
 
     public enum State: Sendable, Equatable {
         case connected
@@ -94,6 +98,8 @@ public struct ConnectionResumeMachine: Sendable, Equatable {
         case userStop
         /// "Keep recording" while the stop countdown of a lost call runs: the gap closes and the meeting goes on.
         case keepRecording
+        /// "Change Wait Time": this wait lasts this many minutes from when it began (2...60).
+        case changeWait(minutes: Int)
         /// The time moved on: expires the wait when its deadline has passed.
         case tick
     }
@@ -189,6 +195,8 @@ public struct ConnectionResumeMachine: Sendable, Equatable {
             return stopping(at: now)
         case .keepRecording:
             return keptRecording(at: now)
+        case .changeWait(let minutes):
+            return changingWait(minutes: minutes, at: now)
         case .tick:
             return tick(at: now)
         }
@@ -282,6 +290,7 @@ public struct ConnectionResumeMachine: Sendable, Equatable {
         asleep = true
         guard var current = waiting else { return enter(.sleep, callEnded: false, at: now) }
         current.asleep = true
+        current.justWoke = false
         current.remainingAtSleep = current.remaining(at: now)
         current.reason = .sleep
         state = .waiting(current)
@@ -292,6 +301,7 @@ public struct ConnectionResumeMachine: Sendable, Equatable {
         asleep = false
         guard var current = waiting, current.asleep else { return [] }
         current.asleep = false
+        current.justWoke = true
         // Time asleep is not time waited.
         let left = current.remainingAtSleep ?? current.window
         current.deadline = now.addingTimeInterval(left)
@@ -317,6 +327,21 @@ public struct ConnectionResumeMachine: Sendable, Equatable {
         current.window = window
         state = .waiting(current)
         return [.reentered(current)]
+    }
+
+    /// The wait now lasts `minutes` from its start. A shorter wait than the time already spent still gets a minute, so
+    /// the choice never ends the meeting at once.
+    private mutating func changingWait(minutes: Int, at now: Date) -> [Effect] {
+        windowMinutes = minutes
+        guard var current = waiting else { return [] }
+        current.window = window
+        if current.asleep {
+            current.remainingAtSleep = window
+        } else {
+            current.deadline = max(current.since.addingTimeInterval(window), now.addingTimeInterval(Self.shortestRemaining))
+        }
+        state = .waiting(current)
+        return [.waitingChanged(current)]
     }
 
     private mutating func stopping(at now: Date) -> [Effect] {
@@ -373,6 +398,11 @@ public enum ConnectionResumeText {
     /// "3:04 was not recorded."
     public static func notRecorded(seconds: Int) -> String { "\(timeLeft(TimeInterval(seconds))) was not recorded." }
     public static func waitingFor(_ app: String) -> String { "Waiting for \(app)" }
+    public static let wokeTitle = "Your Mac woke up. Checking the call."
+    public static let wokeDetail =
+        "The sleep gap is kept as silence. If the call has ended, Earmark stops after the usual countdown."
+    /// The choices of "Change Wait Time".
+    public static let waitChoices = [5, 10, 15, 30, 60]
     public static let resumed = "Back in the call. Same meeting resumed."
     public static func gapNote(_ seconds: TimeInterval) -> String { "Connection lost, \(timeLeft(seconds)) not recorded" }
     public static func menuBar(_ app: String) -> String { "Connection lost: waiting to resume \(app)" }
@@ -385,6 +415,8 @@ public enum ConnectionResumeText {
 public enum ConnectionBannerState: Sendable, Equatable {
     case hidden
     case waiting(ConnectionLossReason, asleep: Bool)
+    /// The Mac woke from sleep and Earmark is checking the call.
+    case woke
     case expired
     case resumed
 
@@ -396,6 +428,7 @@ public enum ConnectionBannerState: Sendable, Equatable {
             asleep
                 ? "Your Mac went to sleep. Earmark is keeping this meeting."
                 : "Connection lost. Earmark is keeping this meeting and waits up to \(minutes) minutes for \(app). \(Self.reasonWords(reason))"
+        case .woke: "Your Mac woke up. Checking the call."
         case .expired: "The call did not come back. Stopping soon. Stop Now or wait more."
         case .resumed: "Back in the call. Same meeting resumed."
         }

@@ -181,6 +181,23 @@ public struct WaveformSegment: Hashable, Sendable {
     }
 }
 
+/// A stretch with no recording (the call was away). Drawn as a hatched span; a click inside lands where it ends.
+public struct WaveformGap: Hashable, Sendable {
+    public var start: TimeInterval
+    public var end: TimeInterval
+    public var label: String
+    public init(start: TimeInterval, end: TimeInterval, label: String = "") {
+        self.start = start
+        self.end = max(start, end)
+        self.label = label
+    }
+
+    /// Where a click at `time` lands: the end of the gap it falls in, else the time itself.
+    public static func landing(for time: TimeInterval, in gaps: [WaveformGap]) -> TimeInterval {
+        gaps.first { time >= $0.start && time < $0.end }?.end ?? time
+    }
+}
+
 public struct WaveformBookmark: Hashable, Sendable {
     public var time: TimeInterval
     public var label: String

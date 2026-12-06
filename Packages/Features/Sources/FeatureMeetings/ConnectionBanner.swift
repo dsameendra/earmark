@@ -7,6 +7,7 @@ import SwiftUI
 /// green once resumed. Every state has a glyph and words, never colour alone.
 struct ConnectionBanner: View {
     let model: MeetingsModel
+    @Environment(\.openMeetingTranscript) private var openTranscript
 
     // Written out for Swift 6.3, where a private property makes the memberwise initialiser private.
     init(model: MeetingsModel) { self.model = model }
@@ -29,7 +30,7 @@ struct ConnectionBanner: View {
 
     @ViewBuilder private var content: some View {
         if let waiting = model.connection {
-            waitingBanner(waiting)
+            if model.bannerState == .woke { wokeBanner(waiting) } else { waitingBanner(waiting) }
         } else if model.waitExpired, let ending = model.ending {
             expiredBanner(ending)
         } else if let notice = model.resumeNotice {
@@ -47,6 +48,30 @@ struct ConnectionBanner: View {
                 .accessibilityIdentifier("meetings.connection.stopAndSave")
             Button("Wait \(Int(waiting.window / 60)) More Minutes") { Task { await model.keepWaitingForCall() } }
                 .accessibilityIdentifier("meetings.connection.keepWaiting")
+            waitTimeMenu(waiting)
+        }
+    }
+
+    /// "Change Wait Time...": how long this wait lasts, counted from when the call was lost.
+    private func waitTimeMenu(_ waiting: ConnectionWaiting) -> some View {
+        Menu("Change Wait Time...") {
+            ForEach(ConnectionResumeText.waitChoices, id: \.self) { minutes in
+                Button("\(minutes) minutes") { Task { await model.changeWaitTime(minutes: minutes) } }
+                    .accessibilityIdentifier("meetings.connection.waitTime.\(minutes)")
+            }
+        }
+        .accessibilityIdentifier("meetings.connection.changeWaitTime")
+    }
+
+    private func wokeBanner(_ waiting: ConnectionWaiting) -> some View {
+        banner(
+            glyph: "sun.max", tone: DSColor.warning, identifier: "meetings.connection.woke", title: ConnectionResumeText.wokeTitle,
+            detail: ConnectionResumeText.wokeDetail
+        ) {
+            TimeLeft(waiting: waiting)
+            Button("Stop and Save") { Task { await model.stopCapture() } }
+                .accessibilityIdentifier("meetings.connection.woke.stopAndSave")
+            waitTimeMenu(waiting)
         }
     }
 
@@ -77,6 +102,10 @@ struct ConnectionBanner: View {
             detail: "Notes, transcript and files continue. "
                 + ConnectionResumeText.notRecorded(seconds: Int(notice.seconds.rounded()))
         ) {
+            Button("Show the Gap") {
+                if let id = model.requestGapReveal() { openTranscript?(id) }
+            }
+            .accessibilityIdentifier("meetings.connection.showGap")
             Button("Dismiss") { model.dismissResumeNotice() }
                 .accessibilityIdentifier("meetings.connection.dismiss")
         }
@@ -136,5 +165,17 @@ private struct TimeLeft: View {
             .accessibilityLabel("\(ConnectionResumeText.timeLeft(left)) left to wait")
         }
         .accessibilityIdentifier("meetings.connection.timeLeft")
+    }
+}
+
+private struct OpenMeetingTranscriptKey: EnvironmentKey {
+    static let defaultValue: (@MainActor @Sendable (TranscriptID) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    /// Opens a meeting's transcript; set by the running meeting's screen.
+    var openMeetingTranscript: (@MainActor @Sendable (TranscriptID) -> Void)? {
+        get { self[OpenMeetingTranscriptKey.self] }
+        set { self[OpenMeetingTranscriptKey.self] = newValue }
     }
 }

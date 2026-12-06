@@ -229,3 +229,14 @@ import Testing
         #expect(snapped(40) == nil)
     }
 }
+
+@Suite("Gaps on the timeline") struct WaveformGapTests {
+    @Test func aClickInsideAGapLandsWhereTheCallReturned() {
+        let gaps = [WaveformGap(start: 768, end: 952)]
+        #expect(WaveformGap.landing(for: 800, in: gaps) == 952)
+        #expect(WaveformGap.landing(for: 768, in: gaps) == 952)
+        #expect(WaveformGap.landing(for: 952, in: gaps) == 952)
+        #expect(WaveformGap.landing(for: 700, in: gaps) == 700)
+        #expect(WaveformGap(start: 10, end: 5).end == 10)
+    }
+}

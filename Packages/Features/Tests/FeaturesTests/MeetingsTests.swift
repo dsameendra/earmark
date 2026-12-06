@@ -875,6 +875,30 @@ private final class TestClock: Sendable {
         #expect(r.model.ending?.app == .zoom)
     }
 
+    @Test func wakingShowsItsOwnBannerAndChangeWaitTimeResizesTheWait() async {
+        let r = await rig()
+        r.signals.send(.willSleep)
+        #expect(await eventually { r.model.bannerState == .waiting(.sleep, asleep: true) })
+        r.signals.send(.didWake)
+        #expect(await eventually { r.model.bannerState == .woke })
+        #expect(r.model.bannerState.announcement(app: "Zoom", minutes: 10)?.contains("woke") == true)
+        await r.model.changeWaitTime(minutes: 30)
+        #expect(r.model.resumeWindowMinutes == 30)
+        #expect(r.model.connection?.window == 1800)
+    }
+
+    @Test func showTheGapAsksTheTranscriptToScrollToIt() async {
+        let r = await rig()
+        // A meeting that has no transcript yet has nothing to show.
+        if let id = r.model.liveDraftID {
+            #expect(r.model.requestGapReveal() == id)
+            #expect(GapRevealCenter.shared.take(key: id))
+            #expect(!GapRevealCenter.shared.take(key: id))
+        } else {
+            #expect(r.model.requestGapReveal() == nil)
+        }
+    }
+
     @Test func keepRecordingAfterAWaitEndedClosesTheGap() async {
         let r = await rig()
         r.signals.send(.willSleep)

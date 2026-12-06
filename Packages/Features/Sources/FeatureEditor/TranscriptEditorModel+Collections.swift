@@ -1,5 +1,6 @@
 import AppCore
 import DesignSystem
+import FeatureSupport
 import Foundation
 
 // MARK: - Speakers (EDIT-AC-08)
@@ -141,6 +142,34 @@ extension TranscriptEditorModel {
     public func go(to bookmark: TranscriptBookmark) {
         playback.seek(to: bookmark.time)
         if let hit = segments.last(where: { $0.start <= bookmark.time }) { reveal(hit.id) }
+    }
+
+    // MARK: Connection gaps (N5)
+
+    /// The stretches during which the call was away, from the gap notes the recording left as bookmarks.
+    public var connectionGaps: [ConnectionGapSpan] {
+        ConnectionGapSpan.spans(fromBookmarks: bookmarks.map { (time: $0.time, note: $0.note) })
+    }
+
+    /// Where each gap sits among the rows `rowStarts` (the start of every paragraph or segment shown, in order).
+    func gapPlacement(rowStarts: [TimeInterval]) -> [Int: [ConnectionGapSpan]] {
+        ConnectionGapSpan.placement(of: connectionGaps, rowStarts: rowStarts)
+    }
+
+    /// "Show the Gap": scrolls to the newest gap and puts the playhead where the call returned. Returns whether there is one.
+    @discardableResult
+    public func showLatestGap() -> Bool {
+        guard let gap = connectionGaps.last else { return false }
+        playback.seek(to: gap.end)
+        let target = segments.first { $0.start >= gap.start } ?? segments.last
+        if let target { reveal(target.id) }
+        return true
+    }
+
+    /// Carries out a "Show the Gap" asked for before this transcript was open or before its bookmarks had arrived.
+    func revealRequestedGap() {
+        guard GapRevealCenter.shared.isRequested(key: transcriptID), showLatestGap() else { return }
+        _ = GapRevealCenter.shared.take(key: transcriptID)
     }
 
     @discardableResult

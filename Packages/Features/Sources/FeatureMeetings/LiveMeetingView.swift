@@ -377,6 +377,7 @@ struct LiveMeetingView: View {
         // Slides can be dropped anywhere on the meeting, and a PDF never reaches the window's "transcribe this file" drop.
         .dropDestination(for: URL.self) { urls, _ -> Bool in model.addSlides(urls) }
         .accessibilityElement(children: .contain)
+        .environment(\.openMeetingTranscript, { [onOpenTranscript] id in onOpenTranscript(id) })
         .accessibilityLabel("Current meeting")
         .accessibilityIdentifier("meetings.current")
     }

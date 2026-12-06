@@ -1,0 +1,35 @@
+import Foundation
+import Testing
+
+@testable import EarmarkIntelligence
+
+@Suite("Child process")
+struct ChildProcessTests {
+    /// A script whose descendant leaves the process group (setsid) and keeps standard output and error open, the way a daemonised
+    /// helper would. Killing the group cannot reach it, so the pipes never reach end of file by themselves.
+    @Test func aDescendantOutsideTheGroupThatHoldsThePipesDoesNotHangTheRun() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "child-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let pidFile = folder.appending(path: "sleeper.pid")
+        let script = folder.appending(path: "run.sh")
+        try """
+            #!/bin/bash
+            /usr/bin/perl -e 'use POSIX; POSIX::setsid(); open(my $f, ">", $ARGV[0]); print $f $$; close $f; exec "/bin/sleep", "60"' "\(pidFile.path)" &
+            while [ ! -s "\(pidFile.path)" ]; do :; done
+            exit 0
+            """.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        let limits = ChildLimits(
+            overall: .seconds(30), idle: .milliseconds(300), stdoutBytes: 10_000, lineBytes: 10_000, stderrBytes: 1000,
+            grace: .milliseconds(100))
+        let clock = ContinuousClock()
+        let started = clock.now
+        let result = try await ChildProcess.run(
+            executable: script, arguments: [], environment: ["PATH": "/usr/bin:/bin"], directory: folder, input: Data(), limits: limits)
+        let elapsed = clock.now - started
+        if let text = try? String(contentsOf: pidFile, encoding: .utf8), let pid = Int32(text) { kill(pid, SIGKILL) }
+        #expect(result.end == .idle)
+        #expect(elapsed < .seconds(20))
+    }
+}

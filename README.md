@@ -8,7 +8,7 @@
 
 Local transcription, live captions and an editor for the moments worth keeping.
 
-**macOS 26+ · Apple silicon · On-device processing**
+**macOS 26+ · Apple silicon · Works on your Mac by default**
 
 [Features](#features) · [Screenshots](#screenshots) · [Getting started](#getting-started) · [Build](#building-from-source)
 
@@ -29,9 +29,10 @@ Earmark turns audio and video into searchable, editable transcripts on your Mac.
 - **A useful library.** Search titles and transcript text, organize with folders and tags, restore recently deleted items and relink missing media. Ignore rules and replacements preserve the source.
 - **Flexible export.** Save documents, structured data and subtitles, including TXT, Markdown, DOCX, PDF, JSON, CSV, SRT and VTT, with reusable export presets.
 - **Smooth on long recordings (1.2.1).** The transcript page, playback, Notes, Chat, the Library and Live captions do less work on every frame, so hour-long recordings stay responsive.
-- **Notes, summaries, slides, chat and folders (1.2).** Write notes beside any transcript, attach PDF slides, summarise a meeting or lecture on your Mac with Apple Intelligence, and ask questions with sources. Pin folders and transcripts in the sidebar. Works during a live meeting too. Nothing leaves your Mac.
+- **Notes, summaries, slides, chat and folders (1.2).** Write notes beside any transcript, attach PDF slides, summarise a meeting or lecture with Apple Intelligence on your Mac (the default), and ask questions with sources. Pin folders and transcripts in the sidebar. Works during a live meeting too. In 1.2.4 you can choose another AI for summaries and chat; see below.
 - **More models, honestly labelled (1.1).** Speech: Apple Speech, Whisper, Qwen3-ASR, Parakeet (v3, Ultra, Redux, EOU), Nemotron 3.5, Voxtral Realtime, Cohere Transcribe and Canary. Translation: Apple Translation, NLLB-200, MADLAD-400, OPUS packs, Hy-MT2 and TranslateGemma. Live captions translate with their own switch. Most new models are experimental and list only the languages and directions that were verified. See the [changelog](CHANGELOG.md).
-- **Private by design.** Audio and transcripts stay on your Mac. No accounts, cloud transcription or analytics. Models download when you choose; automatic update checks require opt-in.
+- **Choose your AI (1.2.4).** Apple Intelligence on your Mac stays the default. You can add Claude API or OpenAI API with your own key, chosen separately for summaries and chat, only after you agree to what is sent. Each answer says which AI wrote it.
+- **Private by default.** Audio, video and transcripts stay on your Mac. No Earmark account, no analytics, no cloud transcription. If you add another AI for summaries or chat, text goes to that provider, only after you agree. Models download when you choose; automatic update checks require opt-in.
 
 ## Screenshots
 

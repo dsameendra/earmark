@@ -4,10 +4,10 @@ Status: **FROZEN (signed off 2026-11-21)**
 Working name: Earmark · Bundle prefix (placeholder): `lk.dumindu.earmark`
 
 ## 1. Vision
-A privacy-first native macOS app that turns speech into accurate, editable, exportable transcripts, **entirely on-device**. English is the default; Sinhala is first-class; multiple languages may appear in one transcript.
+A privacy-first native macOS app that turns speech into accurate, editable, exportable transcripts, **on-device by default**: audio, video and voice data never leave the Mac, and text goes to an AI provider only if the user set one up and consented (SCR-026). English is the default; Sinhala is first-class; multiple languages may appear in one transcript.
 
 ## 2. Principles (non-negotiable)
-- **P1 Local only.** No cloud ASR/translation, telemetry or analytics. Network use is limited to user-initiated model downloads (Hugging Face / Apple asset catalogs), update checks/downloads, and automatic update checks after explicit opt-in (SCR-006, ADR-005).
+- **P1 Local by default.** No cloud ASR/translation, telemetry or analytics. Network use is limited to user-initiated model downloads (Hugging Face / Apple asset catalogs), update checks/downloads, automatic update checks after explicit opt-in (SCR-006, ADR-005), and, since 1.2.4, summaries and chat through an AI provider the user chose and consented to (transcript, note and file text only; Apple Intelligence stays the default) (SCR-026).
 - **P2 Native.** Swift 6 strict concurrency, SwiftUI first; AppKit only for non-activating panels, global hotkeys, Core Audio.
 - **P3 HIG + Liquid Glass.** Glass for chrome (sidebar, toolbars, overlay, HUD, menu bar popover); solid backgrounds for transcript content. Reduce Transparency / Reduce Motion / Increase Contrast honored.
 - **P4 Resilient.** Engine failures become job failures with retry, never crashes. Crash-safe journaling; no user data loss.

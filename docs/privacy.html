@@ -2,7 +2,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Privacy: Earmark</title>
-<meta name="description" content="What Earmark keeps on your Mac and what uses the network. No accounts, no analytics, no cloud transcription.">
+<meta name="description" content="What Earmark keeps on your Mac and what uses the network. No Earmark account, no analytics, no cloud transcription.">
 <link rel="canonical" href="https://dsameendra.github.io/earmark/privacy.html">
 <meta name="theme-color" content="#f3eee5" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#12110f" media="(prefers-color-scheme: dark)">
@@ -11,7 +11,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Earmark">
 <meta property="og:title" content="Privacy: Earmark">
-<meta property="og:description" content="What Earmark keeps on your Mac and what uses the network. No accounts, no analytics, no cloud transcription.">
+<meta property="og:description" content="What Earmark keeps on your Mac and what uses the network. No Earmark account, no analytics, no cloud transcription.">
 <meta property="og:url" content="https://dsameendra.github.io/earmark/privacy.html">
 <meta property="og:image" content="https://dsameendra.github.io/earmark/assets/og.png">
 <meta property="og:image:width" content="1200">
@@ -19,7 +19,7 @@
 <meta property="og:image:alt" content="Earmark app icon beside the words Listen once. Keep what matters.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Privacy: Earmark">
-<meta name="twitter:description" content="What Earmark keeps on your Mac and what uses the network. No accounts, no analytics, no cloud transcription.">
+<meta name="twitter:description" content="What Earmark keeps on your Mac and what uses the network. No Earmark account, no analytics, no cloud transcription.">
 <meta name="twitter:image" content="https://dsameendra.github.io/earmark/assets/og.png">
 
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -29,7 +29,7 @@
 
 <link rel="preload" href="assets/fonts/Newsreader.woff2" as="font" type="font/woff2" crossorigin>
 <script>try{var t=localStorage.getItem("earmark-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
-<link rel="stylesheet" href="assets/site.css?v=4">
+<link rel="stylesheet" href="assets/site.css?v=5">
 <script>document.documentElement.classList.add("js")</script>
 <script src="assets/site.js?v=3" defer></script>
 
@@ -72,7 +72,7 @@
 <section class="page-head"><div class="wrap">
   <p class="eyebrow">Privacy</p>
   <h1>Your voice stays home.</h1>
-  <p class="lede">Earmark has no accounts, no analytics and no cloud transcription. This page says exactly what that means.</p>
+  <p class="lede">Earmark works on your Mac by default. If you set up another AI provider for summaries or chat, transcript text, and any notes or file text you include, are sent to that provider. Audio and video never leave your Mac. This page says exactly what that means.</p>
 </div></section>
 <div class="wrap prose">
   <h2>What stays on your Mac</h2>
@@ -80,16 +80,29 @@
     <li><strong>Audio and video</strong> you transcribe, and meeting recordings you choose to capture.</li>
     <li><strong>Transcripts</strong>, edits, notes, speaker labels, slides and chat history.</li>
     <li><strong>Live captions and dictation.</strong> Speech is recognised on the device.</li>
-    <li><strong>Summaries and chat.</strong> They use Apple's on-device model, so nothing is sent to a server.</li>
+    <li><strong>Summaries and chat, by default.</strong> They use Apple's on-device model, so nothing is sent to a server unless you choose another AI below.</li>
   </ul>
   <h2>What uses the network</h2>
   <ul>
     <li><strong>Model downloads</strong>, only when you start one. Earmark checks disk space and licences first.</li>
     <li><strong>Update checks</strong>, only if you turn them on in Settings, over HTTPS.</li>
+    <li><strong>Another AI for summaries or chat</strong>, only if you set one up and agree on its consent screen.</li>
   </ul>
+  <h3>If you choose another AI</h3>
+  <p>Apple Intelligence on your Mac stays the default and sends nothing. Earmark never switches provider by itself, shows which one is in use, and records which one wrote each answer. A provider can be turned off again in Settings, which also removes its key. Audio and video are never sent. What is sent is text: the transcript with speaker names and times, notes and the text of attached files if those switches are on, and your questions. Meetings contain other people's words, and the consent screen says so.</p>
+  <table>
+    <thead><tr><th scope="col">Provider</th><th scope="col">Where it goes</th><th scope="col">What is sent</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Apple Intelligence (default)</th><td>Nowhere, it runs on your Mac</td><td>Nothing</td></tr>
+      <tr><th scope="row">Claude API</th><td>api.anthropic.com, with your own API key</td><td>Text only, and only after you consent</td></tr>
+      <tr><th scope="row">OpenAI API</th><td>api.openai.com, with your own API key</td><td>Text only, and only after you consent</td></tr>
+      <tr><th scope="row">Claude Code, Codex</th><td>Run on your Mac by the program you installed, which sends the text to its provider through your own sign-in</td><td>Text only, and only after you consent. Present in 1.2.4 but switched off until their checks pass</td></tr>
+    </tbody>
+  </table>
+  <p>Your keys are kept in your Mac's Keychain and are never shown in full. Each provider has its own privacy terms, which Earmark links to on its consent screen.</p>
   <h2>What Earmark does not do</h2>
   <ul>
-    <li>No accounts or sign-in.</li>
+    <li>No Earmark account. You never sign in to Earmark. A key or sign-in for an AI provider is yours, kept on your Mac.</li>
     <li>No analytics, telemetry or crash reporting.</li>
     <li>No advertising and no tracking libraries.</li>
   </ul>

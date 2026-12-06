@@ -36,7 +36,15 @@ public actor ThumbnailDiskCache {
         return record
     }
 
-    func store(_ record: ThumbnailRecord, for id: TranscriptID) {
+    /// Bumped by every removal. A picture that was being made when its entry was removed carries the number it started with
+    /// and is refused, so a cancelled or late piece of work cannot bring back what was just deleted.
+    private var removals = 0
+    private var removalsByID: [TranscriptID: Int] = [:]
+
+    func generation(for id: TranscriptID) -> Int { removals + removalsByID[id, default: 0] }
+
+    func store(_ record: ThumbnailRecord, for id: TranscriptID, ifGeneration generation: Int? = nil) {
+        if let generation, generation != self.generation(for: id) { return }
         guard let data = try? JSONEncoder().encode(record) else { return }
         let url = file(for: id)
         let fm = FileManager.default
@@ -50,6 +58,7 @@ public actor ThumbnailDiskCache {
     /// Removes the entries of transcripts that are gone (permanent delete) or changed.
     public func remove(_ ids: [TranscriptID]) {
         for id in ids {
+            removalsByID[id, default: 0] += 1
             let url = file(for: id)
             let bytes = size(of: url)
             guard (try? FileManager.default.removeItem(at: url)) != nil else { continue }
@@ -60,6 +69,7 @@ public actor ThumbnailDiskCache {
     /// Removes everything and returns the bytes freed.
     @discardableResult
     public func removeAll() -> Int64 {
+        removals += 1
         let freed = totalBytes()
         try? FileManager.default.removeItem(at: directory)
         knownBytes = 0

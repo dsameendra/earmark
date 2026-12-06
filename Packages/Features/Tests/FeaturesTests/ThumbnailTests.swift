@@ -135,6 +135,24 @@ struct ThumbnailDiskCacheTests {
         #expect(await cache.totalBytes() == 0)
     }
 
+    @Test func aPictureMadeWhileItsEntryWasRemovedIsNotKept() async throws {
+        let folder = try ThumbnailFixtures.tempFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cache = ThumbnailDiskCache(directory: folder, byteLimit: 1_000_000)
+        let (gone, other) = (TranscriptID(), TranscriptID())
+        let goneStart = await cache.generation(for: gone)
+        let otherStart = await cache.generation(for: other)
+        await cache.remove([gone])
+        await cache.store(record("late"), for: gone, ifGeneration: goneStart)
+        await cache.store(record("fine"), for: other, ifGeneration: otherStart)
+        #expect(await cache.load(gone) == nil)
+        #expect(await cache.load(other)?.fingerprint == "fine")
+        let beforeClear = await cache.generation(for: other)
+        _ = await cache.removeAll()
+        await cache.store(record("later"), for: other, ifGeneration: beforeClear)
+        #expect(await cache.load(other) == nil)
+    }
+
     @Test func theCacheStaysWithinItsLimitAndDropsTheOldestFirst() async throws {
         let folder = try ThumbnailFixtures.tempFolder()
         defer { try? FileManager.default.removeItem(at: folder) }

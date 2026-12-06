@@ -20,6 +20,7 @@ struct ThumbnailEngine: Sendable {
     /// nil when the caller was cancelled (scrolled away): nothing is kept and nothing is shown.
     @concurrent
     func produce(_ transcript: Transcript, preferVideoFrame: Bool) async -> Thumbnail? {
+        let generation = await cache.generation(for: transcript.id)
         let plan = await resolver.plan(for: transcript, preferVideoFrame: preferVideoFrame)
         guard !Task.isCancelled else { return nil }
         let record = await cache.load(transcript.id)
@@ -34,7 +35,8 @@ struct ThumbnailEngine: Sendable {
             return Thumbnail.glyph(.placeholder, Self.glyph(for: plan, transcript: transcript))
         }
         guard !Task.isCancelled else { return thumbnail }
-        await cache.store(made, for: transcript.id)
+        // Refused by the cache when the entry was removed while this was being made.
+        await cache.store(made, for: transcript.id, ifGeneration: generation)
         return thumbnail
     }
 

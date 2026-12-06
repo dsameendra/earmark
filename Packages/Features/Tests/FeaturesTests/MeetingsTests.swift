@@ -889,6 +889,29 @@ private final class TestClock: Sendable {
         #expect(r.model.ending == nil)
     }
 
+    @Test func theResumedNoticeGoesByItselfAndEachBannerStateHasWordsForVoiceOver() async {
+        let r = await rig()
+        #expect(r.model.bannerState == .hidden)
+        r.signals.send(.network(up: false))
+        _ = await eventually { !r.model.resumeFacts.networkUp }
+        await r.model.handle(ended())
+        #expect(await eventually { r.model.bannerState == .waiting(.networkDown, asleep: false) })
+        let waiting = r.model.bannerState.announcement(app: "Zoom", minutes: 10)
+        #expect(waiting?.contains("Connection lost") == true && waiting?.contains("10 minutes") == true)
+        r.clock.advance(30)
+        await r.model.handle(started())
+        #expect(r.model.bannerState == .resumed)
+        #expect(r.model.bannerState.announcement(app: "Zoom", minutes: 10)?.contains("Back in the call") == true)
+        // It stays until its time is up, and then goes without anyone dismissing it.
+        #expect(
+            await eventually {
+                r.sleep.fire()
+                return r.model.resumeNotice == nil
+            })
+        #expect(r.model.bannerState == .hidden)
+        #expect(ConnectionBannerState.hidden.announcement(app: "Zoom", minutes: 10) == nil)
+    }
+
     @Test func aTickBeforeTheDeadlineWaitsAgain() async {
         let r = await rig()
         r.signals.send(.network(up: false))

@@ -77,6 +77,10 @@ struct MeetingWarnings: View {
         .background(DSColor.accentTint, in: RoundedRectangle(cornerRadius: DSRadius.medium))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("meetings.current.ending")
+        .onAppear {
+            let seconds = max(0, Int(ending.deadline.timeIntervalSinceNow.rounded()))
+            AccessibilityNotification.Announcement("Meeting ended. Stopping in \(seconds) seconds. Keep recording to carry on.").post()
+        }
     }
 }
 

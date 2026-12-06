@@ -342,8 +342,8 @@ struct CompanionGrip: View {
             return .handled
         }
         .accessibilityElement()
-        .accessibilityLabel("Move handle")
-        .accessibilityHint("Drag, or use the actions, to move the meeting controls")
+        .accessibilityLabel("Move meeting controls")
+        .accessibilityHint("Drag, use the actions, or hold Option and press an arrow key. Option-Home puts them back.")
         .accessibilityAction(named: "Move Left") { mover.nudge(.left) }
         .accessibilityAction(named: "Move Right") { mover.nudge(.right) }
         .accessibilityAction(named: "Move Up") { mover.nudge(.up) }

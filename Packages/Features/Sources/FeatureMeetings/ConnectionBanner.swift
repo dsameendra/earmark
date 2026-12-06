@@ -17,6 +17,17 @@ struct ConnectionBanner: View {
     }
 
     var body: some View {
+        content
+            // The banner appears without any action: VoiceOver is told, once for each state.
+            .onChange(of: model.bannerState) {
+                let minutes = model.resumeWindowMinutes
+                if let text = model.bannerState.announcement(app: appName, minutes: minutes) {
+                    AccessibilityNotification.Announcement(text).post()
+                }
+            }
+    }
+
+    @ViewBuilder private var content: some View {
         if let waiting = model.connection {
             waitingBanner(waiting)
         } else if model.waitExpired, let ending = model.ending {
@@ -34,7 +45,7 @@ struct ConnectionBanner: View {
             if !waiting.asleep { TimeLeft(waiting: waiting) }
             Button("Stop and Save") { Task { await model.stopCapture() } }
                 .accessibilityIdentifier("meetings.connection.stopAndSave")
-            Button("Keep Waiting") { Task { await model.keepWaitingForCall() } }
+            Button("Wait \(Int(waiting.window / 60)) More Minutes") { Task { await model.keepWaitingForCall() } }
                 .accessibilityIdentifier("meetings.connection.keepWaiting")
         }
     }

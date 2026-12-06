@@ -380,3 +380,34 @@ public enum ConnectionResumeText {
         "The call did not come back. Stopping in \(seconds) s. The \(minutes) minute wait is over."
     }
 }
+
+/// What the connection banner shows, and what VoiceOver is told when it changes (the banner appears without any action).
+public enum ConnectionBannerState: Sendable, Equatable {
+    case hidden
+    case waiting(ConnectionLossReason, asleep: Bool)
+    case expired
+    case resumed
+
+    /// The sentence to announce, nil when nothing should be said.
+    public func announcement(app: String, minutes: Int) -> String? {
+        switch self {
+        case .hidden: nil
+        case .waiting(let reason, let asleep):
+            asleep
+                ? "Your Mac went to sleep. Earmark is keeping this meeting."
+                : "Connection lost. Earmark is keeping this meeting and waits up to \(minutes) minutes for \(app). \(Self.reasonWords(reason))"
+        case .expired: "The call did not come back. Stopping soon. Stop Now or wait more."
+        case .resumed: "Back in the call. Same meeting resumed."
+        }
+    }
+
+    private static func reasonWords(_ reason: ConnectionLossReason) -> String {
+        switch reason {
+        case .networkDown: "The network is down."
+        case .appReconnecting: "The call is reconnecting."
+        case .appRestarting: "The app closed and may come back."
+        case .sleep: "The Mac went to sleep."
+        case .deviceChanged: "The sound device changed."
+        }
+    }
+}

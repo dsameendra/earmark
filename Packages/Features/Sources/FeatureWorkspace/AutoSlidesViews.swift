@@ -34,6 +34,18 @@ struct AutoSlidesPanel: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("meetings.autoSlides")
+        // Command-Z belongs to the notes. It undoes a deletion only while the keyboard is in this panel (a capture, Delete or
+        // Undo has focus); everywhere else the Undo button is the way, and it stays for \(AutoSlideCapture.undoSeconds) seconds.
+        .onKeyPress(characters: CharacterSet(charactersIn: "z"), phases: .down) { press in
+            guard press.modifiers == .command, auto.undoableID != nil else { return .ignored }
+            auto.undo()
+            return .handled
+        }
+        .onChange(of: auto.undoableID) {
+            if auto.undoableID != nil {
+                AccessibilityNotification.Announcement("Capture deleted. Undo is available for \(AutoSlideCapture.undoSeconds) seconds.").post()
+            }
+        }
     }
 
     private var header: some View {
@@ -224,10 +236,9 @@ struct AutoSlidesPanel: View {
         let time = auto.items.first { $0.id == id }?.time
         return HStack {
             Text(time.map { "Capture at \(AutoSlideCapture.clock($0)) deleted" } ?? "Capture deleted")
-                .font(.body).foregroundStyle(DSColor.paper)
+                .font(DSTypography.body).foregroundStyle(DSColor.paper)
             Spacer()
             Button("Undo", systemImage: "arrow.uturn.backward") { auto.undo() }  // stock-chrome: undo glyph
-                .keyboardShortcut("z", modifiers: .command)
                 .buttonStyle(.plain)
                 .foregroundStyle(DSColor.primaryText)
                 .padding(.horizontal, DSSpacing.sm).padding(.vertical, DSSpacing.xs)

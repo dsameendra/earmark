@@ -279,6 +279,19 @@ public final class MeetingsModel {
     /// "Back in the call": the same meeting resumed; seconds not recorded. Dismissed by the user or the next loss.
     public struct ResumeNotice: Equatable, Sendable {
         public var seconds: TimeInterval
+        let id = UUID()
+        public init(seconds: TimeInterval) { self.seconds = seconds }
+    }
+    /// The resumed notice goes by itself after this many seconds; the user can dismiss it sooner.
+    static let resumeNoticeSeconds: TimeInterval = 8
+    @ObservationIgnored private var noticeTask: Task<Void, Never>?
+
+    /// Which banner is up, for the view and for what VoiceOver hears.
+    public var bannerState: ConnectionBannerState {
+        if let waiting = connection { return .waiting(waiting.reason, asleep: waiting.asleep) }
+        if waitExpired, ending != nil { return .expired }
+        if resumeNotice != nil { return .resumed }
+        return .hidden
     }
     public private(set) var resumeNotice: ResumeNotice?
     @ObservationIgnored private var resumeMachine = ConnectionResumeMachine()
@@ -1192,6 +1205,8 @@ public final class MeetingsModel {
         resumeMachine = ConnectionResumeMachine()
         connection = nil
         waitExpired = false
+        noticeTask?.cancel()
+        noticeTask = nil
         resumeNotice = nil
     }
 
@@ -1208,7 +1223,7 @@ public final class MeetingsModel {
             case .enteredWaiting(let waiting):
                 connection = waiting
                 waitExpired = false
-                resumeNotice = nil
+                dismissResumeNotice()
                 cancelEnding()
                 scheduleTick()
                 await capture?.connectionLost(reason: waiting.origin)
@@ -1230,6 +1245,7 @@ public final class MeetingsModel {
                 await capture?.connectionResumed()
                 let seconds = gap.duration(at: clock())
                 resumeNotice = ResumeNotice(seconds: seconds)
+                scheduleNoticeDismissal()
                 Task { [prompter] in
                     await prompter?.withdraw(app: app)
                     await prompter?.announceResumed(app: app, seconds: Int(seconds.rounded()))
@@ -1272,7 +1288,26 @@ public final class MeetingsModel {
     /// Minutes of waiting this capture was given.
     public var resumeWindowMinutes: Int { resumeMachine.windowMinutes }
 
-    public func dismissResumeNotice() { resumeNotice = nil }
+    public func dismissResumeNotice() {
+        noticeTask?.cancel()
+        noticeTask = nil
+        resumeNotice = nil
+    }
+
+    private func scheduleNoticeDismissal() {
+        noticeTask?.cancel()
+        guard let shown = resumeNotice?.id else { return }
+        let sleep = sleep
+        noticeTask = Task { [weak self] in
+            do { try await sleep(Self.resumeNoticeSeconds) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.dismissResumeNotice(ifShowing: shown)
+        }
+    }
+
+    private func dismissResumeNotice(ifShowing id: UUID) {
+        if resumeNotice?.id == id { dismissResumeNotice() }
+    }
 
     // MARK: Detector events and policy
 

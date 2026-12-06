@@ -41,7 +41,8 @@ public struct IntelligenceService: IntelligenceServicing {
                         style: request.style, lines: lines, notes: notes, files: files, outputLanguage: await outputLanguage()
                     ) { fraction, detail in continuation.yield(.progress(fraction: fraction, detail: detail)) }
                     for part in output.skippedParts { continuation.yield(.skipped(part: part)) }
-                    let linked = TimestampLinker.link(output.draft, lines: lines, titles: Self.timestampedSections)
+                    let draft = Self.cleaned(output.draft)
+                    let linked = TimestampLinker.link(draft, lines: lines, titles: Self.timestampedSections)
                     continuation.yield(.finished(markdown: SummaryMarkdown.render(linked)))
                     continuation.finish()
                 } catch is CancellationError {
@@ -77,7 +78,8 @@ public struct IntelligenceService: IntelligenceServicing {
                     }
                     continuation.yield(.progress(fraction: 0.9, detail: "Writing the summary"))
                     let summary = try await model.summarizeDocument(text: material, perPage: attachment.role == .slides, outputLanguage: language)
-                    continuation.yield(.finished(markdown: summary))
+                    try Task.checkCancellation()
+                    continuation.yield(.finished(markdown: OutputSanitizer.clean(summary)))
                     continuation.finish()
                 } catch is CancellationError {
                     continuation.finish(throwing: IntelligenceError.cancelled)
@@ -105,7 +107,9 @@ public struct IntelligenceService: IntelligenceServicing {
                         }
                     }
                     let material = ChatEngine.Material(lines: lines, notes: request.notesMarkdown, files: files, languageCode: language)
-                    for try await event in ChatEngine(model: model).answer(request: request, material: material) { continuation.yield(event) }
+                    for try await event in ChatEngine(model: model).answer(request: request, material: material) {
+                        continuation.yield(Self.cleaned(event))
+                    }
                     continuation.finish()
                 } catch is CancellationError {
                     continuation.finish(throwing: IntelligenceError.cancelled)
@@ -123,6 +127,24 @@ public struct IntelligenceService: IntelligenceServicing {
         "Discussion points", "Decisions", "Action items", "Risks and open questions", "Key concepts", "Announcements and deadlines",
         "Key points", "Details",
     ]
+
+    static func cleaned(_ draft: SummaryDraft) -> SummaryDraft {
+        SummaryDraft(
+            sections: draft.sections.map { section in
+                var section = section
+                section.paragraph = section.paragraph.map(OutputSanitizer.clean)
+                section.bullets = section.bullets.map(OutputSanitizer.clean)
+                return section
+            })
+    }
+
+    static func cleaned(_ event: ChatEvent) -> ChatEvent {
+        switch event {
+        case .partial(let text): .partial(OutputSanitizer.clean(text))
+        case .finished(let text, let sources, let upTo): .finished(text: OutputSanitizer.clean(text), sources: sources, upTo: upTo)
+        case .started, .usage: event
+        }
+    }
 
     private func requireReady() async throws {
         let state = await model.availability()

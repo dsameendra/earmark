@@ -123,6 +123,7 @@ struct ChatEngine: Sendable {
                     let historyTokens = history.reduce(0) { $0 + TokenEstimate.tokens($1.text) }
                     let reserve = 700 + 900 + historyTokens + TokenEstimate.tokens(request.question)
                     var budget = max(400, model.contextTokens - reserve)
+                    if let limit = model.chatInputLimit { budget = min(budget, limit) }
                     var pool = routed(route, material: material, budget: budget)
                     if pool.isEmpty {
                         let ranked = Retriever.rank(
@@ -148,6 +149,8 @@ struct ChatEngine: Sendable {
                         final = partial
                         continuation.yield(.partial(partial))
                     }
+                    // A cancelled stream just ends: it must not pass for a finished answer.
+                    try Task.checkCancellation()
                     continuation.yield(.finished(text: final, sources: Self.sources(for: final, among: used), upTo: upTo))
                     continuation.finish()
                 } catch {

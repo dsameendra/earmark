@@ -80,6 +80,11 @@ public struct SummaryDraft: Sendable, Equatable {
 public protocol GenerativeModel: Sendable {
     /// Tokens the model can hold in one request (prompt and answer together).
     var contextTokens: Int { get }
+    /// The most material one summary request should carry, whatever the window holds; nil means only the window limits it.
+    var summaryInputLimit: Int? { get }
+    /// The most excerpt text one chat request should carry; nil means only the window limits it.
+    var chatInputLimit: Int? { get }
+    var runsOnDevice: Bool { get }
     func availability() async -> IntelligenceAvailability
     func supports(languageCode: String?) -> Bool
     /// Extracts the facts from `text`.
@@ -92,6 +97,12 @@ public protocol GenerativeModel: Sendable {
     func answer(question: String, excerpts: String, history: [ChatMessage]) -> AsyncThrowingStream<String, any Error>
     /// A short summary of one attached file's text (key points, one line per page for slides).
     func summarizeDocument(text: String, perPage: Bool, outputLanguage: String?) async throws -> String
+}
+
+extension GenerativeModel {
+    public var summaryInputLimit: Int? { nil }
+    public var chatInputLimit: Int? { nil }
+    public var runsOnDevice: Bool { true }
 }
 
 public enum ModelFailure: Error, Sendable, Equatable {

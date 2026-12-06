@@ -32,6 +32,10 @@ public final class AutoSlideCapture {
     public private(set) var sensitivity = SlideCaptureSensitivity.balanced
     public private(set) var maximum = SlideCaptureTuning.defaultMaximum
     public private(set) var isLimitReached = false
+    /// Saving kept failing, so automatic capture paused itself instead of trying the same view every half second.
+    public private(set) var isCaptureFailing = false
+    /// How many saves in a row may fail before it pauses.
+    static let failureLimit = 3
     /// The capture that just arrived, for its ring.
     public private(set) var newestID: Item.ID?
     public var selectedID: Item.ID?
@@ -49,6 +53,7 @@ public final class AutoSlideCapture {
     @ObservationIgnored public var isRecordingVideo: @MainActor () -> Bool = { false }
     @ObservationIgnored var removalDelay: Duration = .seconds(AutoSlideCapture.undoSeconds)
     @ObservationIgnored var pollInterval: Duration = .milliseconds(500)
+    @ObservationIgnored private var failures = 0
     @ObservationIgnored private var detector = SlideChangeDetector(tuning: .tuning(for: .balanced))
     @ObservationIgnored private var watcher: Task<Void, Never>?
     @ObservationIgnored private var tail: Task<Void, Never>?
@@ -103,7 +108,7 @@ public final class AutoSlideCapture {
     /// One picture seen at `time`. Returns whether a slide was saved. Tests call this with explicit times.
     @discardableResult
     func process(_ grid: FrameGrid, at time: TimeInterval) async -> Bool {
-        guard isOn else { return false }
+        guard isOn, !isCaptureFailing else { return false }
         switch detector.feed(grid, at: time) {
         case .none: return false
         case .limitReached:
@@ -114,8 +119,14 @@ public final class AutoSlideCapture {
                 // Nothing was saved: the view is offered again, and the count must not run ahead of the deck.
                 detector.rollbackLastCapture()
                 detector.setCount(count)
+                failures += 1
+                if failures >= Self.failureLimit {
+                    isCaptureFailing = true
+                    announcement = "Automatic slide capture paused. Slides could not be saved"
+                }
                 return false
             }
+            failures = 0
             return true
         }
     }
@@ -141,7 +152,16 @@ public final class AutoSlideCapture {
 
     // MARK: Choices in the meeting
 
-    public func setOn(_ value: Bool) { isOn = value }
+    public func setOn(_ value: Bool) {
+        isOn = value
+        if value { retryAfterFailure() }
+    }
+
+    /// Lets automatic capture try again after it paused because saving failed.
+    public func retryAfterFailure() {
+        failures = 0
+        isCaptureFailing = false
+    }
 
     public func setSensitivity(_ value: SlideCaptureSensitivity) {
         sensitivity = value

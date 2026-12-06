@@ -168,6 +168,24 @@ struct AutoSlideCaptureTests {
         await page.stop()
     }
 
+    @Test("a save that keeps failing pauses capture with a notice instead of retrying every half second")
+    func failingSavesPause() async {
+        let rig = rig()
+        let page = await page(rig, clock: { 1 }, picture: { slideA })
+        var asked = 0
+        page.autoSlides.pictureSource = {
+            asked += 1
+            return nil
+        }
+        var time = 0.0
+        await show(slideA, for: 60, from: &time, to: page.autoSlides)
+        #expect(asked == AutoSlideCapture.failureLimit)
+        #expect(page.autoSlides.isCaptureFailing && page.autoSlides.announcement != nil)
+        page.autoSlides.retryAfterFailure()
+        #expect(!page.autoSlides.isCaptureFailing)
+        await page.stop()
+    }
+
     @Test("switched off for this meeting it captures nothing")
     func off() async {
         let rig = rig()
@@ -283,6 +301,7 @@ struct AutoSlideCaptureTests {
         await show(slideA, for: 6, from: &time, to: auto)
         #expect(auto.count == 0)
         available = true
+        auto.retryAfterFailure()
         await show(slideA, for: 2, from: &time, to: auto)
         #expect(auto.count == 1)
         await page.stop()

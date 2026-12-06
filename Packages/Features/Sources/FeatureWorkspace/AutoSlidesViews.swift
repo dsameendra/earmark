@@ -74,7 +74,9 @@ struct AutoSlidesPanel: View {
             .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("meetings.autoSlides.sensitivity.detail")
-        if auto.isLimitReached {
+        if auto.isCaptureFailing {
+            failureNotice
+        } else if auto.isLimitReached {
             limitNotice
         } else {
             status("eye", "Watching the meeting window", tint: DSColor.success, id: "meetings.autoSlides.status")
@@ -107,6 +109,21 @@ struct AutoSlidesPanel: View {
         .overlay(RoundedRectangle(cornerRadius: DSRadius.medium).strokeBorder(DSColor.hairlineStrong, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("meetings.autoSlides.empty")
+    }
+
+    private var failureNotice: some View {
+        VStack(alignment: .leading, spacing: DSSpacing.xs) {
+            Label("Slides could not be saved. Automatic capture is paused.", systemImage: "exclamationmark.triangle")  // stock-chrome: notice glyph
+                .font(DSTypography.body.weight(.semibold)).foregroundStyle(DSColor.primaryText)
+            Text("Check that the disk has room. What you have is kept.")
+                .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText).fixedSize(horizontal: false, vertical: true)
+            Button("Try Again") { auto.retryAfterFailure() }
+                .accessibilityIdentifier("meetings.autoSlides.retry")
+        }
+        .padding(DSSpacing.sm)
+        .background(DSColor.accentTint, in: RoundedRectangle(cornerRadius: DSRadius.medium))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("meetings.autoSlides.failure")
     }
 
     private var limitNotice: some View {

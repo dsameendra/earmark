@@ -153,10 +153,28 @@ struct VideoProblemRow: View {
         .accessibilityIdentifier("meetings.video.problem")
     }
 
+    /// Whether the video was showing something picked, which cannot be found again as the meeting window can.
+    private var wasPicked: Bool {
+        if case .picked = model.videoDetail.source { return true }
+        return false
+    }
+
     @ViewBuilder private var retryButtons: some View {
-        Button("Try the meeting window again") { Task { await model.setVideo(true) } }
-            .fixedSize()
-            .accessibilityIdentifier("meetings.video.retry")
+        if model.canPickVideo {
+            Button(MeetingVideoText.chooseAgain) { Task { await model.pickRunningVideo() } }
+                .fixedSize()
+                .accessibilityIdentifier("meetings.video.choose")
+        }
+        if !wasPicked {
+            Button("Try the meeting window again") { Task { await model.useMeetingWindow() } }
+                .fixedSize()
+                .accessibilityIdentifier("meetings.video.retry")
+        } else if model.videoState != .windowClosed {
+            // The same pick again: nothing else is recorded in its place.
+            Button("Try again") { Task { await model.setVideo(true) } }
+                .fixedSize()
+                .accessibilityIdentifier("meetings.video.retry")
+        }
         Button("Turn video off") { Task { await model.setVideo(false) } }
             .fixedSize()
             .accessibilityIdentifier("meetings.video.turnOff")
@@ -212,28 +230,56 @@ struct MeetingLevelMeters: View {
     }
 }
 
-/// Off or the meeting window, changeable while the meeting records.
+/// Off, the meeting window or something picked, changeable while the meeting records.
 struct LiveVideoControl: View {
     let model: MeetingsModel
 
-    var body: some View {
+    private var value: String {
+        guard model.videoState.isOn else { return "Off" }
+        let source = model.videoDetail.source
+        return source == .off ? "Meeting window" : source.title
+    }
+
+    private var status: String? {
+        if model.videoDetail.awaitsBrowser { return MeetingVideoText.awaitingBrowser }
         let state = model.videoState
+        guard state != .off, state != .unavailable else { return nil }
+        guard state == .recording else { return state.title }
+        var words = [state.title]
+        // The control already names a pick; the meeting window says which window was found.
+        if model.videoDetail.source == .meetingWindow, let shown = model.videoDetail.shown { words.append(shown) }
+        let bytes = model.videoDetail.bytes
+        if bytes > 0 { words.append(bytes.formatted(.byteCount(style: .file))) }
+        return words.joined(separator: " · ")
+    }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: DSSpacing.xxs) {
             Text("Video").font(DSTypography.caption).foregroundStyle(DSColor.secondaryText).accessibilityHidden(true)
-            DSMenuField(value: state.isOn ? "Meeting window" : "Off") {
-                Picker("Video", selection: Binding(get: { model.videoState.isOn }, set: { on in Task { await model.setVideo(on) } })) {
-                    Text("Off").tag(false).accessibilityIdentifier("meetings.current.video.off")
-                    Text("Meeting window").tag(true).accessibilityIdentifier("meetings.current.video.meetingWindow")
+            DSMenuField(value: value) {
+                Toggle("Off", isOn: Binding(get: { value == "Off" }, set: { _ in Task { await model.setVideo(false) } }))
+                    .accessibilityIdentifier("meetings.current.video.off")
+                Toggle(
+                    "Meeting window",
+                    isOn: Binding(get: { value == "Meeting window" }, set: { _ in Task { await model.useMeetingWindow() } })
+                )
+                .accessibilityIdentifier("meetings.current.video.meetingWindow")
+                if model.canPickVideo {
+                    Button(MeetingVideoText.chooseSource) { Task { await model.pickRunningVideo() } }
+                        .accessibilityIdentifier("meetings.current.video.choose")
                 }
-                .pickerStyle(.inline).labelsHidden()
             }
-            .disabled(state == .unavailable || !model.isRecording)
+            .disabled(model.videoState == .unavailable || !model.isRecording)
             .accessibilityLabel("Video")
-            .accessibilityValue(state.isOn ? "Meeting window" : "Off")
+            .accessibilityValue(value)
             .accessibilityIdentifier("meetings.current.video")
-            if state != .off && state != .unavailable {
-                Text(state.title).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+            if let status {
+                Text(status).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
                     .accessibilityIdentifier("meetings.current.video.state")
+            }
+            if model.videoState.isOn, model.videoDetail.source.isWholeScreen {
+                Text(MeetingVideoText.wholeScreen).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                    .accessibilityIdentifier("meetings.current.video.wholeScreen")
             }
         }
         .fixedSize()
@@ -523,7 +569,7 @@ struct LiveMeetingSources: View {
         guard records else { return heard }
         let sources = heard + " Turning microphone or computer audio on or off needs a stop and start; video can change at any time."
         guard model.videoState.isOn else { return sources }
-        return sources + " " + MeetingSourceText.videoConsentNote
+        return sources + " " + MeetingSourceText.videoConsentNote(model.videoDetail.source)
     }
 
     private var captions: some View {
@@ -691,6 +737,12 @@ public struct MeetingReturnBar: View {
 
     private var controls: some View {
         HStack(spacing: DSSpacing.md) {
+            Toggle(
+                "Show transcript",
+                isOn: Binding(get: { model.showsTranscriptPanel }, set: { model.setShowsTranscriptPanel($0) })
+            )
+            .toggleStyle(.switch).controlSize(.small)
+            .accessibilityIdentifier("meetings.return.showTranscript")
             OverlayToggle(model: model, identifier: "meetings.return.overlay")
             Button("Back to meeting", action: onReturn).accessibilityIdentifier("meetings.return.back")
             Button("Stop", systemImage: MeetingsSymbol.stop) { Task { await model.stopCapture() } }

@@ -822,3 +822,44 @@ struct VideoControlTests {
         _ = try await rec.stop()
     }
 }
+
+@Suite("Meeting recorder: changing what video shows", .timeLimit(.minutes(1)))
+struct RecorderVideoSourceTests {
+    @Test("a new source ends the running file, starts another and says what it shows")
+    func changeSource() async throws {
+        let dir = tempDirectory()
+        let log = CallLog()
+        let rec = recorder(video: FakeVideo(log: log))
+        let events = Collector(rec.events())
+        var mic: AsyncStream<AudioChunk>.Continuation!
+        let micStream = AsyncStream<AudioChunk> { mic = $0 }
+        try await rec.start(config: RecordingConfig(directory: dir, includeVideo: true), mic: micStream, remote: stream([]))
+        await events.waitFor(count: 3)  // started, videoStarting, videoStarted
+        let picked = PickedVideoContent(kind: .display, label: "Whole screen")
+        await rec.setVideoSource(.picked(picked))
+        await events.waitFor(count: 6)  // videoStarting, videoSource, videoStarted
+        #expect(await events.settled().contains(.videoSource("Whole screen")))
+        #expect(await !events.settled().contains(.videoStopped), "changing the source is not turning video off")
+        mic.yield(tone(seconds: 1))
+        mic.finish()
+        let recording = try await rec.stop()
+        #expect(recording.tracks.filter { $0.role == .video }.map(\.relativePath) == ["video.mov", "video-2.mov"])
+        #expect(await log.entries == ["video.start", "video.stop", "video.start", "video.stop"])
+    }
+
+    @Test("the size of the video is reported as it grows")
+    func bytes() async throws {
+        let dir = tempDirectory()
+        let rec = recorder(video: FakeVideo(log: CallLog(), bytes: 1234), flush: 1)
+        let events = Collector(rec.events())
+        var mic: AsyncStream<AudioChunk>.Continuation!
+        let micStream = AsyncStream<AudioChunk> { mic = $0 }
+        try await rec.start(config: RecordingConfig(directory: dir, includeVideo: true), mic: micStream, remote: stream([]))
+        await events.waitFor(count: 3)
+        mic.yield(tone(seconds: 2, start: 0))
+        await events.waitFor(count: 5)  // flushed, videoBytes
+        #expect(await events.settled().contains(.videoBytes(1234)))
+        mic.finish()
+        _ = try await rec.stop()
+    }
+}

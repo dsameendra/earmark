@@ -249,6 +249,27 @@ struct InMeetingWorkspaceTests {
         await page.stop()
     }
 
+    @Test("a bookmark added on the draft after it was moved arrives once, on the recording's clock (B-77)")
+    func lateBookmarksAreCarried() async throws {
+        let meetingID = MeetingID()
+        let draft = Transcript(title: "Draft", source: .meeting, meetingID: meetingID)
+        let final = Transcript(title: "Final", source: .meeting, meetingID: meetingID, revisionOf: draft.id)
+        var services = services(ScriptedIntelligence(), [draft, final])
+        let repository = FakeTranscriptRepository(transcript: draft, segments: [])
+        try await repository.save(final)
+        try await repository.save(TranscriptBookmark(transcriptID: draft.id, time: 10, note: "late"))
+        services.transcripts = repository
+        services.meetings = InMemoryMeetings(items: [Meeting(id: meetingID, app: .zoom, startedAt: Date(), transcriptID: final.id)])
+        await services.settings.set(3.0, for: SettingsKey.meetingLiveStartOffset(draft.id))
+        let page = WorkspaceModel(transcriptID: draft.id, services: services)
+        await page.start()
+        await page.stop()
+        let moved = try await repository.bookmarks(for: final.id)
+        #expect(moved.map(\.time) == [13])
+        #expect(moved.map(\.note) == ["late"])
+        #expect(try await repository.bookmarks(for: draft.id).allSatisfy { $0.deletedAt != nil })
+    }
+
     @Test("slide times still on the draft move to the recording's clock")
     func lateSlideLinksAreShifted() async throws {
         let meetingID = MeetingID()

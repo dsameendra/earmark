@@ -54,11 +54,15 @@ public struct MenuBarIconView: View {
 public struct MenuBarContentView: View {
     private let model: MenuBarModel
     private let actions: MenuBarActions
+    private let meetings: (any MenuMeetingControlling)?
+    /// The picker for a detected call's computer audio, shown in the panel's place like the other one.
+    @State private var meetingPicker: SourcePickerModel?
     @State private var showsInputOptions = false
     @State private var measuredContentHeight: CGFloat = 370
     @Environment(\.openURL) private var openURL
 
-    public init(model: MenuBarModel, actions: MenuBarActions = MenuBarActions()) {
+    public init(model: MenuBarModel, actions: MenuBarActions = MenuBarActions(), meetings: (any MenuMeetingControlling)? = nil) {
+        self.meetings = meetings
         self.model = model
         self.actions = actions
     }
@@ -77,7 +81,7 @@ public struct MenuBarContentView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .frame(height: min(measuredContentHeight, maximumContentHeight))
-            if model.picker == nil {
+            if model.picker == nil && meetingPicker == nil {
                 Divider()
                 footer
             }
@@ -91,6 +95,7 @@ public struct MenuBarContentView: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Earmark quick controls")
         .accessibilityIdentifier("menuBar.panel")
+        .task { await meetings?.menuLoad() }
     }
 
     /// The pointer locates the display whose menu bar opened this popup; keyboard activation falls back to the key screen.
@@ -100,14 +105,25 @@ public struct MenuBarContentView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if let picker = model.picker { sourcePage(picker) } else { controls }
+        if let picker = model.picker {
+            sourcePage(picker, back: { model.picker = nil }) { Task { await model.finishSourcePicker() } }
+        } else if let picker = meetingPicker {
+            sourcePage(picker, back: { meetingPicker = nil }) {
+                meetingPicker = nil
+                Task { await meetings?.menuFinishSourcePicker(picker) }
+            }
+        } else {
+            controls
+        }
     }
 
     /// The picker takes the panel's place: a popover over a menu bar panel would close it.
-    private func sourcePage(_ picker: SourcePickerModel) -> some View {
+    private func sourcePage(
+        _ picker: SourcePickerModel, back: @escaping () -> Void, done: @escaping () -> Void
+    ) -> some View {
         VStack(alignment: .leading, spacing: DSSpacing.md) {
             HStack {
-                Button("Back", systemImage: "chevron.left") { model.picker = nil }
+                Button("Back", systemImage: "chevron.left", action: back)
                     .labelStyle(.titleAndIcon).buttonStyle(.dsHover(shape: .rounded(DSRadius.small)))
                     .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("menuBar.source.back")
@@ -115,7 +131,7 @@ public struct MenuBarContentView: View {
                 Text("Audio source").font(DSTypography.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
             }
-            SourcePickerView(model: picker, listHeight: 220) { Task { await model.finishSourcePicker() } }
+            SourcePickerView(model: picker, listHeight: 220) { done() }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("menuBar.source.page")
@@ -145,9 +161,13 @@ public struct MenuBarContentView: View {
             .font(DSTypography.caption).accessibilityIdentifier("menuBar.status.microphone")
         LabeledContent("Computer audio", value: AudioSourceText.computerName(selection.computerAudio))
             .font(DSTypography.caption).accessibilityIdentifier("menuBar.status.computer")
+        captureStateBanner
+    }
+
+    @ViewBuilder private var captureStateBanner: some View {
         if let health = model.captureHealth {
             CaptureStateBanner(
-                health: health, name: model.captureName, microphone: selection.microphone, identifier: "menuBar.state",
+                health: health, name: model.captureName, microphone: model.shownSelection.microphone, identifier: "menuBar.state",
                 offered: [.openSettings, .retry]
             ) { action in
                 if action == .openSettings { openURL(model.permissionURL) }
@@ -159,6 +179,9 @@ public struct MenuBarContentView: View {
     private var controls: some View {
         VStack(alignment: .leading, spacing: DSSpacing.md) {
             statusCard.dsEntrance()
+            if let meetings, !model.isLiveRunning, !model.isMeetingActive, let setup = meetings.menuSetup {
+                meetingSetup(setup, meetings)
+            }
             captureActions
             if let hint = model.headphoneHint {
                 Text(hint).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
@@ -212,7 +235,11 @@ public struct MenuBarContentView: View {
                     Text("\(model.inputs.runningJobs) active").font(DSTypography.timestamp).foregroundStyle(DSColor.secondaryText)
                 }
             }
-            if model.isLiveRunning || model.isMeetingActive { runningSources }
+            if let running = meetings?.menuRunning {
+                meetingHeader(running)
+            } else if model.isLiveRunning || model.isMeetingActive {
+                runningSources
+            }
             if model.isLiveRunning {
                 if model.captionPreview.isEmpty {
                     Text("Captions will appear here as people speak.")
@@ -233,6 +260,115 @@ public struct MenuBarContentView: View {
         .background(DSColor.contentBackground, in: RoundedRectangle(cornerRadius: DSRadius.large))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("menuBar.status")
+    }
+
+    @ViewBuilder private func meetingHeader(_ running: MenuMeetingRunning) -> some View {
+        HStack(spacing: DSSpacing.xs) {
+            Text(running.title).font(DSTypography.body.weight(.medium)).lineLimit(1)
+                .accessibilityIdentifier("menuBar.meeting.name")
+            Text("·").accessibilityHidden(true)
+            TimelineView(.periodic(from: running.since, by: 1)) { context in
+                Text(
+                    Duration.seconds(max(0, context.date.timeIntervalSince(running.since))),
+                    format: .time(pattern: .hourMinuteSecond))
+                    .font(DSTypography.timestamp).foregroundStyle(DSColor.secondaryText)
+            }
+            .accessibilityIdentifier("menuBar.meeting.elapsed")
+        }
+        Text(running.state).font(DSTypography.caption).accessibilityIdentifier("menuBar.meeting.state")
+        if let video = running.videoState {
+            Text(video).font(DSTypography.caption).accessibilityIdentifier("menuBar.meeting.videoState")
+        }
+        LabeledContent("Microphone", value: running.microphone)
+            .font(DSTypography.caption).accessibilityIdentifier("menuBar.status.microphone")
+        LabeledContent("Computer audio", value: running.computerAudio)
+            .font(DSTypography.caption).accessibilityIdentifier("menuBar.status.computer")
+        if running.canChangeVideo, let meetings {
+            LabeledContent("Video") { videoMenu(running.video, meetings, identifier: "menuBar.meeting.video") }
+                .font(DSTypography.caption)
+        }
+        captureStateBanner
+    }
+
+    private func videoMenu(
+        _ video: MeetingVideoChoice, _ meetings: any MenuMeetingControlling, identifier: String
+    ) -> some View {
+        Menu(video.title) {
+            Toggle("Off", isOn: Binding(get: { video == .off }, set: { _ in Task { await meetings.menuSetVideo(false) } }))
+                .accessibilityIdentifier("\(identifier).off")
+            Toggle(
+                "Meeting window",
+                isOn: Binding(get: { video == .meetingWindow }, set: { _ in Task { await meetings.menuSetVideo(true) } })
+            )
+            .accessibilityIdentifier("\(identifier).meetingWindow")
+            if meetings.canPickVideo {
+                Button(MeetingVideoText.chooseSource) { Task { await meetings.menuPickVideo() } }
+                    .accessibilityIdentifier("\(identifier).choose")
+            }
+        }
+        .fixedSize()
+        .accessibilityLabel("Video")
+        .accessibilityValue(video.title)
+        .accessibilityIdentifier(identifier)
+    }
+
+    /// A detected call, with the choices the ready card has.
+    private func meetingSetup(_ setup: MenuMeetingSetup, _ meetings: any MenuMeetingControlling) -> some View {
+        VStack(alignment: .leading, spacing: DSSpacing.sm) {
+            Text(setup.title).font(DSTypography.headline).accessibilityAddTraits(.isHeader)
+            Toggle("Microphone", isOn: Binding(get: { setup.microphone }, set: { meetings.menuSetMicrophone($0) }))
+                .toggleStyle(.switch).controlSize(.small)
+                .accessibilityIdentifier("menuBar.detected.microphone")
+            LabeledContent("Computer audio") {
+                Button(setup.computerAudio) { meetingPicker = meetings.menuSourcePicker() }
+                    .accessibilityIdentifier("menuBar.detected.computer")
+            }
+            LabeledContent("Video") { videoMenu(setup.video, meetings, identifier: "menuBar.detected.video") }
+            if setup.video.isWholeScreen {
+                Text(MeetingVideoText.wholeScreen).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+            }
+            Picker(
+                "Captions",
+                selection: Binding(get: { setup.captionLanguage }, set: { meetings.menuSetLanguage($0) })
+            ) {
+                Text("Same as Settings").tag(LanguageMode?.none)
+                ForEach(meetings.menuLanguages) { Text($0.title).tag(LanguageMode?.some($0.mode)) }
+            }
+            .accessibilityIdentifier("menuBar.detected.language")
+            Toggle(
+                "Floating overlay",
+                isOn: Binding(get: { model.meetingOverlayEnabled ?? false }, set: { value in Task { await model.setMeetingOverlay(value) } })
+            )
+            .toggleStyle(.switch).controlSize(.small)
+            .disabled(model.meetingOverlayEnabled == nil)
+            .accessibilityIdentifier("menuBar.detected.overlay")
+            if setup.video.isOn {
+                Text("Tell participants before recording. Video is recorded with Record.")
+                    .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: DSSpacing.sm) {
+                Button("Transcribe") { startMeeting(meetings, record: false) }
+                    .accessibilityIdentifier("menuBar.detected.transcribe")
+                Button("Record") { startMeeting(meetings, record: true) }
+                    .tint(DSColor.recordingText)
+                    .accessibilityIdentifier("menuBar.detected.record")
+            }
+            .buttonStyle(.bordered).disabled(!setup.canStart)
+        }
+        .font(DSTypography.caption)
+        .padding(DSSpacing.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(DSColor.insetBackground, in: RoundedRectangle(cornerRadius: DSRadius.large))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("menuBar.detected")
+    }
+
+    private func startMeeting(_ meetings: any MenuMeetingControlling, record: Bool) {
+        Task {
+            // The consent notice is read in the main window.
+            if await meetings.menuStart(record: record) { actions.openMeetings() }
+        }
     }
 
     private var captureActions: some View {

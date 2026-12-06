@@ -337,7 +337,9 @@ public actor MeetingFinalizer {
 
         // 7. Save: media, transcript header, segments, bookmarks, then link the meeting.
         report(.saving, 0.92)
-        let movie = await attachableMovie(&meeting, input: input, warnings: &warnings)
+        let movie = await VideoAttachment.movie(
+            &meeting, directory: input.recordingDirectory, audioTracks: input.recording.tracks, meetings: deps.meetings,
+            warnings: &warnings)
         let finalID = try await persist(&meeting, input: input, assembly: assembly, movie: movie, warnings: &warnings)
         return FinalizationResult(
             meeting: meeting, transcriptID: finalID, warnings: warnings, voiceSuggestions: suggestions,
@@ -381,73 +383,6 @@ public actor MeetingFinalizer {
         var speakers: [Speaker] = mic.isEmpty ? [] : [you]
         speakers += slotSpeakers.sorted { $0.key < $1.key }.map(\.value.speaker).filter { usedIDs.contains($0.id) }
         return Assembly(segments: segments, speakers: speakers, droppedEcho: dropped)
-    }
-
-    /// The window video with the meeting audio in it, as the meeting's video track (so deleting the meeting removes it).
-    /// Returns nil when there is no video, or it could not be combined.
-    private func attachableMovie(
-        _ meeting: inout Meeting, input: FinalizationInput, warnings: inout [FinalizationWarning]
-    ) async -> RecordingTrack? {
-        let fm = FileManager.default
-        guard var recording = meeting.recording, let first = recording.tracks.first(where: { $0.role == .video }) else { return nil }
-        let name = (first.relativePath as NSString).lastPathComponent
-        if name == VideoMuxer.outputName { return first }  // an earlier pass already combined it
-        let manifest = try? RecordingManifest.read(from: input.recordingDirectory)
-        let pieces = recording.tracks.filter { $0.role == .video }.compactMap { track -> VideoMuxer.Piece? in
-            let file = (track.relativePath as NSString).lastPathComponent
-            let url = input.recordingDirectory.appendingPathComponent(file)
-            guard fm.fileExists(atPath: url.path) else { return nil }
-            let segment = manifest?.videoSegments?.first { $0.file == file }
-            let fallback = file == MeetingRecorder.videoFile ? manifest?.videoStartOffset : nil
-            return VideoMuxer.Piece(video: url, offset: segment?.offset ?? fallback ?? 0)
-        }
-        guard !pieces.isEmpty else { return nil }
-        let audio = [RecordingTrack.Role.mix, .remote, .mic].lazy
-            .compactMap { role in input.recording.tracks.first { $0.role == role } }
-            .map { input.recordingDirectory.appendingPathComponent(($0.relativePath as NSString).lastPathComponent) }
-            .first { fm.fileExists(atPath: $0.path) }
-        guard let audio else {
-            warnings.append(.videoNotAttached(reason: "there is no audio to join it to; its file is kept"))
-            return nil
-        }
-        let joined: [URL]
-        do {
-            joined = try await VideoMuxer.combine(
-                pieces: pieces, audio: audio, to: input.recordingDirectory.appendingPathComponent(VideoMuxer.outputName))
-        } catch {
-            log.error("could not combine video: \(String(describing: error), privacy: .public)")
-            warnings.append(.videoNotAttached(reason: String(describing: error)))
-            return nil
-        }
-        if joined.count < pieces.count {
-            warnings.append(.videoNotAttached(reason: "part of the video could not be read; its file is kept"))
-        }
-        let joinedNames = Set(joined.map(\.lastPathComponent))
-        let prefix = (first.relativePath as NSString).deletingLastPathComponent
-        let combined = RecordingTrack(
-            role: .video, relativePath: prefix.isEmpty ? VideoMuxer.outputName : prefix + "/" + VideoMuxer.outputName)
-        // A piece that could not be joined stays listed, after the movie, so deleting the meeting removes it too.
-        let unjoined = recording.tracks.filter {
-            $0.role == .video && !joinedNames.contains(($0.relativePath as NSString).lastPathComponent)
-        }
-        recording.tracks.removeAll { $0.role == .video }
-        recording.tracks.append(combined)
-        recording.tracks += unjoined
-        meeting.recording = recording
-        do { try await deps.meetings.save(meeting) } catch { return nil }
-        // Recovery reads the manifest: it has to name the files that exist.
-        if var manifest {
-            let kept = manifest.tracks.filter {
-                $0.role == .video && !joinedNames.contains(($0.relativePath as NSString).lastPathComponent)
-            }
-            manifest.tracks.removeAll { $0.role == .video }
-            manifest.tracks.append(RecordingTrack(role: .video, relativePath: VideoMuxer.outputName))
-            manifest.tracks += kept
-            try? manifest.write(to: input.recordingDirectory)
-        }
-        // Only after the meeting points at the combined movie.
-        for url in joined { try? fm.removeItem(at: url) }
-        return combined
     }
 
     private func persist(
@@ -497,6 +432,13 @@ public actor MeetingFinalizer {
             try await deps.transcripts.save(transcript)
         }
         try await carryBookmarks(input, draft: draft, to: finalID)
+        // Carried: only bookmarks added on the draft from now on are left there for the page to hand over.
+        if let draft, transcript.revisionOf != nil {
+            for var bookmark in try await deps.transcripts.bookmarks(for: draft) {
+                bookmark.deletedAt = Date()
+                try await deps.transcripts.save(bookmark)
+            }
+        }
         meeting.transcriptID = finalID
         try await deps.meetings.save(meeting)
         return finalID

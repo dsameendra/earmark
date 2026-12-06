@@ -182,8 +182,13 @@ actor InMemoryTranscripts: TranscriptRepository {
     func restore(_ ids: [TranscriptID]) async throws {}
     func purge(_ ids: [TranscriptID]) async throws {}
     func purgeDeleted(before date: Date) async throws -> Int { 0 }
-    func bookmarks(for id: TranscriptID) async throws -> [TranscriptBookmark] { bookmarkStore.filter { $0.transcriptID == id } }
-    func save(_ bookmark: TranscriptBookmark) async throws { bookmarkStore.append(bookmark) }
+    func bookmarks(for id: TranscriptID) async throws -> [TranscriptBookmark] {
+        bookmarkStore.filter { $0.transcriptID == id && $0.deletedAt == nil }
+    }
+    func save(_ bookmark: TranscriptBookmark) async throws {
+        bookmarkStore.removeAll { $0.id == bookmark.id }
+        bookmarkStore.append(bookmark)
+    }
 }
 
 // MARK: - Engines and diarization

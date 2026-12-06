@@ -128,7 +128,7 @@ final class SystemMeetingPrompter: NSObject, MeetingPromptPresenting, UNUserNoti
         let content = UNMutableNotificationContent()
         content.title = "Recording \(app.occurrenceName)"
         let notice = "You are responsible for telling participants before you record."
-        content.body = video ? notice + " " + MeetingSourceText.videoConsentNote : notice
+        content.body = video ? notice + " " + MeetingSourceText.videoConsentNote(.meetingWindow) : notice
         await add(UNNotificationRequest(identifier: Self.consentIdentifier, content: content, trigger: nil))
     }
 

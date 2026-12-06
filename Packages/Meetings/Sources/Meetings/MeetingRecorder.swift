@@ -12,6 +12,8 @@ public protocol BookmarkingRecorder: Recorder {
     func setVideo(_ on: Bool) async
     /// The app whose window video shows from the next time it starts.
     func setVideoTarget(_ bundleID: String) async
+    /// Records `source` from now on, as a new stretch of video.
+    func setVideoSource(_ source: VideoSource) async
     /// The loudest sample of each track's latest audio, 0...1.
     func levels() async -> TrackLevels?
     /// The newest picture of the video as PNG; nil unless video is running.
@@ -31,6 +33,7 @@ public struct TrackLevels: Sendable, Equatable {
 extension BookmarkingRecorder {
     public func setVideo(_ on: Bool) async {}
     public func setVideoTarget(_ bundleID: String) async {}
+    public func setVideoSource(_ source: VideoSource) async {}
     public func levels() async -> TrackLevels? { nil }
     public func latestFrame() async -> Data? { nil }
     public func setLiveStartOffset(_ seconds: TimeInterval) async {}
@@ -81,6 +84,7 @@ public actor MeetingRecorder: BookmarkingRecorder {
 
     private let session: RecordingSession
     private var videoTarget: String?
+    private var videoSource: VideoSource
     private let diskSpace: any DiskSpaceProviding
     private let config: MeetingRecorderConfig
     private let video: (any MeetingVideoRecording)?
@@ -119,6 +123,7 @@ public actor MeetingRecorder: BookmarkingRecorder {
     ) {
         self.session = session
         videoTarget = session.videoTargetBundleID
+        videoSource = session.videoSource
         self.diskSpace = diskSpace
         self.config = config
         self.video = video
@@ -184,6 +189,17 @@ public actor MeetingRecorder: BookmarkingRecorder {
 
     public func setVideoTarget(_ bundleID: String) async { videoTarget = bundleID }
 
+    /// Changing the source closes the running file and starts another; the pieces are joined after the meeting.
+    public func setVideoSource(_ source: VideoSource) async {
+        guard state == .recording, !closing, video != nil else { return }
+        videoSource = source
+        videoWanted = true
+        // A start in flight notices the change itself.
+        guard !videoStarting else { return }
+        await closeVideoSegment(turnedOff: true)
+        if videoWanted, state == .recording, !closing, !videoRunning, !videoStarting { beginVideo() }
+    }
+
     public func levels() async -> TrackLevels? {
         guard state == .recording else { return nil }
         return TrackLevels(microphone: level(.mic), computer: level(.remote))
@@ -212,7 +228,8 @@ public actor MeetingRecorder: BookmarkingRecorder {
     public static let noWindowReason = "no meeting window was found"
 
     private func startVideo(_ video: any MeetingVideoRecording, target: String?, in dir: URL) async {
-        defer { videoStarting = false }
+        var restarted = false
+        defer { if !restarted { videoStarting = false } }
         await videoClosing?.value
         videoReserve = await video.reserveBytes()
         // The same floor as while running, or a retry would start and be stopped at the next flush.
@@ -225,8 +242,11 @@ public actor MeetingRecorder: BookmarkingRecorder {
         videoCount += 1
         // Subscribed before `start`, so nothing the stream reports while starting is lost.
         let events = video.events()
+        let source = videoSource
+        let shown: String?
         do {
-            try await video.start(app: session.app, targetBundleID: target, to: dir.appendingPathComponent(name))
+            shown = try await video.start(
+                source: source, app: session.app, targetBundleID: target, to: dir.appendingPathComponent(name))
         } catch {
             // Video (Screen Recording permission, no window) must never stop audio recording.
             log.error("video start failed: \(String(describing: error), privacy: .public)")
@@ -240,6 +260,15 @@ public actor MeetingRecorder: BookmarkingRecorder {
             try? FileManager.default.removeItem(at: dir.appendingPathComponent(name))  // not in any manifest
             return
         }
+        // Another source was chosen while this one was starting: this file is not what was asked for.
+        guard source == videoSource else {
+            try? await video.stop()
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent(name))
+            restarted = true
+            videoStarting = false
+            beginVideo()
+            return
+        }
         videoRunning = true
         videoName = name
         videoFollower = Task { [weak self] in
@@ -250,6 +279,7 @@ public actor MeetingRecorder: BookmarkingRecorder {
         manifest.videoSegments = (manifest.videoSegments ?? []) + [RecordingManifest.VideoSegment(file: name)]
         self.manifest = manifest
         try? manifest.write(to: dir)
+        if let shown { broadcaster.send(.videoSource(shown)) }
         broadcaster.send(.videoStarted)
     }
 
@@ -459,6 +489,7 @@ public actor MeetingRecorder: BookmarkingRecorder {
             try? manifest.write(to: directory)
         }
         broadcaster.send(.flushed(seconds: seconds))
+        if videoRunning, let directory { broadcaster.send(.videoBytes(videoBytesWritten(in: directory))) }
         if let directory {
             let available = diskSpace.availableBytes(at: directory)
             if available < config.stopBelowFreeBytes {
@@ -473,12 +504,15 @@ public actor MeetingRecorder: BookmarkingRecorder {
 
     /// Below this, video stops: audio keeps its own margin, and joining the video later needs room for a copy of it.
     private func videoFloor(in directory: URL) -> Int64 {
-        let written = (manifest?.videoSegments ?? []).reduce(Int64(0)) { total, segment in
+        max(videoReserve, config.stopBelowFreeBytes + videoBytesWritten(in: directory))
+    }
+
+    private func videoBytesWritten(in directory: URL) -> Int64 {
+        (manifest?.videoSegments ?? []).reduce(Int64(0)) { total, segment in
             let path = directory.appendingPathComponent(segment.file).path
             let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int) ?? 0
             return total + Int64(size)
         }
-        return max(videoReserve, config.stopBelowFreeBytes + written)
     }
 
     /// Stops accepting audio but keeps the recording stoppable: files are flushed and closed cleanly.

@@ -118,6 +118,12 @@ struct IntelligenceSettingsView: View {
                 .accessibilityIdentifier("settings.intelligence.language")
                 Toggle("Summarise automatically when a meeting finishes", isOn: model.autoSummarize.binding)
                     .accessibilityIdentifier("settings.intelligence.auto")
+                    .disabled(!BackgroundGeneration.isAllowed())
+                if !BackgroundGeneration.isAllowed() {
+                    Text(BackgroundGeneration.notAllowedNote)
+                        .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                        .accessibilityIdentifier("settings.intelligence.auto.memory")
+                }
             } header: {
                 Text("Summaries")
             } footer: {

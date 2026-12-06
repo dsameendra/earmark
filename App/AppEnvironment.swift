@@ -1,3 +1,4 @@
+import os
 import AppCore
 import AppKit
 import AudioCapture
@@ -267,9 +268,19 @@ final class AppEnvironment {
         meetingPrompter.install()
         let diarizer = FluidAudioDiarizer(models: models)
         let embeddings = FluidSpeakerEmbeddingProvider(models: models)
+        // Filled in once the meeting runtime exists; finalization jobs ask it before generating anything.
+        let meetingBusy = OSAllocatedUnfairLock<MeetingSessionController?>(initialState: nil)
         let finalization = MeetingFinalization(
             database: database, models: models, hardware: hardware, settings: settings, whisper: whisper, engines: engines,
-            diarizer: diarizer, embeddings: embeddings, router: DefaultEngineRouter())
+            diarizer: diarizer, embeddings: embeddings, router: DefaultEngineRouter(),
+            isCapturing: { [session = live.session] in
+                var states = session.state().makeAsyncIterator()
+                switch await states.next() {
+                case .starting, .running, .stopping: return true
+                case .idle, .failed, nil: break
+                }
+                return await meetingBusy.withLock { $0 }?.currentMeetingID != nil
+            })
         let translationJob = TranslationJob(transcripts: database.transcripts, router: translation.router)
         let queue = makeJobQueue(
             database: database, models: models, hardware: hardware, settings: settings, whisper: whisper, engines: engines,
@@ -289,6 +300,7 @@ final class AppEnvironment {
         let meetings = MeetingRuntimeFactory.make(
             database: database, settings: settings, permissions: permissions, jobs: queue, live: live.session, liveAudio: live.audio,
             prompts: meetingPrompter, models: models, features: captureFeatures)
+        meetingBusy.withLock { $0 = meetings.controller }
         let explicitModel: @Sendable () async -> ModelID? = { await PreferredModel.explicitID(for: .file, settings: settings) }
         var services = AppServices(
             jobQueue: queue, transcripts: database.transcripts, meetings: database.meetings, models: models, live: live.session,
@@ -302,6 +314,7 @@ final class AppEnvironment {
             mediaRoots: { [recordings = meetings.recordingsRoot] in [await recordings()] + MediaFiles.defaultRoots })
         services.captureFeatures = captureFeatures
         services.audioApps = AudioAppDirectory()
+        services.videoPicker = meetings.videoPicker
         services.workspace = makeWorkspace(database: database, settings: settings)
         // Live transcription has priority over chat.
         services.workspace.transcriptionBehind = { [session = live.session] in session.transcriptionBehind() }

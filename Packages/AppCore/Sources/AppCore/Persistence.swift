@@ -56,6 +56,9 @@ public protocol TranscriptRepository: Sendable {
     func list(_ query: LibraryQuery) async throws -> [Transcript]
     func transcript(_ id: TranscriptID) async throws -> Transcript?
     func save(_ transcript: Transcript) async throws
+    /// What a running session knows about its transcript (duration, languages, speakers, modification date), keeping
+    /// everything others own as stored, in one step. Inserts the header when there is none (SCR-027).
+    func saveSessionProgress(_ header: Transcript) async throws
     func segments(for id: TranscriptID) async throws -> [Segment]
     /// Incremental persistence per chunk (crash-safe).
     func upsertSegments(_ segments: [Segment], for id: TranscriptID) async throws
@@ -68,6 +71,18 @@ public protocol TranscriptRepository: Sendable {
     func purgeDeleted(before date: Date) async throws -> Int
     func bookmarks(for id: TranscriptID) async throws -> [TranscriptBookmark]
     func save(_ bookmark: TranscriptBookmark) async throws
+}
+
+extension TranscriptRepository {
+    /// Not atomic: for in-memory fakes.
+    public func saveSessionProgress(_ header: Transcript) async throws {
+        guard var stored = try await transcript(header.id) else { return try await save(header) }
+        stored.duration = header.duration
+        stored.languages = header.languages
+        stored.speakers = header.speakers
+        stored.modifiedAt = header.modifiedAt
+        try await save(stored)
+    }
 }
 
 public protocol MediaRepository: Sendable {

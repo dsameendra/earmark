@@ -99,10 +99,24 @@ public enum MeetingSourceText {
         }
     }
 
-    public static func videoOnNote(_ quality: MeetingVideoQuality) -> String {
-        "Video of the meeting window is recorded with Transcribe and record. " + quality.estimate + "."
+    public static func videoOnNote(_ video: MeetingVideoChoice, quality: MeetingVideoQuality) -> String {
+        var note = "Video of \(videoSubject(video)) is recorded with Transcribe and record. " + quality.estimate + "."
+        if video == .meetingWindow { note += " Meeting window needs Screen Recording access." }
+        if video.isWholeScreen { note += " " + MeetingVideoText.wholeScreen }
+        return note
     }
-    public static let videoConsentNote = "Video of the meeting window is recorded too."
+
+    /// What the consent notice adds when video is recorded.
+    public static func videoConsentNote(_ video: MeetingVideoChoice) -> String {
+        "Video of \(videoSubject(video)) is recorded too."
+    }
+
+    private static func videoSubject(_ video: MeetingVideoChoice) -> String {
+        switch video {
+        case .off, .meetingWindow: return "the meeting window"
+        case .picked(let pick): return pick.isWholeScreen ? "your whole screen" : pick.label
+        }
+    }
 
     /// The final transcript is made from the recording, so a paused stretch is still in it.
     public static func pausedNote(recording: Bool) -> String {

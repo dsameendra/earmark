@@ -32,7 +32,7 @@ Effort includes each stage's verification and release. It excludes owner time to
 - 100% local. Chat and summaries stay on device; Apple's Private Cloud Compute model is not used. No telemetry, no new network use.
 - Never silently widen a per-app choice to all computer audio. Never mute another app.
 - A video fault never costs audio. Stopping or hiding captions never stops recording.
-- Swift 6 strict concurrency, warnings as errors, Xcode 26 and 27. `AppCore` changes only through SCR-022 and SCR-023.
+- Swift 6 strict concurrency, warnings as errors, Xcode 26 and 27. `AppCore` changes only through numbered change requests (SCR-022 and SCR-023 when the plan was approved).
 - DesignSystem tokens only, at most three glass layers per screen (companion included), Apple HIG and Liquid Glass, no glass in the content layer.
 - Accessibility identifiers on every control; Reduce Motion, Reduce Transparency and Increase Contrast keep working; state never shown by colour alone.
 - Every bug in the register is fixed in its stage. No silent deferral: a failed gate is recorded and gets a scope decision.
@@ -387,7 +387,7 @@ One switch point, `CaptureFeatures` ([SCR-025](../../changes/SCR-025-capture-fea
 | `meetingTranscriptUsesMeetingApp` | One capture per source for recorder and captions; the transcript hears the meeting's choice (N7) | E7, E14 (G0) | on | off: two captures, transcript hears all computer audio |
 | `allExcept` | "All apps except chosen" | E2 | on | off: cut |
 | `faceTimeEntry` | "FaceTime and Phone" entry. Read by no code yet | E7 | **off** | stays off |
-| `systemContentPicker` | Video chosen with the system picker. Read by no code yet | S1 | on | off: one grant-based flow |
+| `systemContentPicker` | Video chosen with the system picker | S1 | on | off: one grant-based flow |
 | `b06TapBuffersOnly` | Read only the tap's buffers; if its stream cannot be identified, leave the output device out of the aggregate | E5 (and E4) | on | off: average every buffer |
 | `b07AggregateRate` | Take the aggregate's own rate, and rebuild when its rate or stream layout changes | E6 | on | off: the tap's rate; rebuild on output switch only |
 | `b10NoAutoStart` | Aggregate auto-start off | E11 | on | off: wait for the first sound |
@@ -419,7 +419,7 @@ Status on `feature/1.2.4`, 2026-12-05. "Done" means code and unit tests; nothing
 | Real computer audio is reported to the permission service (partial: silence is still not read as a denial, so the status does not reflect it) | B-05 |
 | No screen-capture fallback for one app; All apps falls back only when Screen Recording is already granted | B-08 |
 | Headphone hint (also for menu bar captions), Home card copy, worded capture errors | B-40, B-41, B-17 |
-| Speaker names, You, bookmarks, highlights, slide times and notes time links carried to the final transcript on the recording's clock (B-77: see [the later gaps](#gaps-that-needed-no-hardware); bookmarks added on a draft after the move are still not covered) | B-65, B-66, B-77, B-80 |
+| Speaker names, You, bookmarks, highlights, slide times and notes time links carried to the final transcript on the recording's clock (B-77: see [the later gaps](#gaps-that-needed-no-hardware); bookmarks added on a draft after the move came [with the video batch](#video-chooser-and-states-and-the-leftovers)) | B-65, B-66, B-77, B-80 |
 | One clock on the live page for Insert time, slide marks and bookmarks | B-78, B-79 |
 | A replaced draft hands over to the final transcript, with late notes; a failed move keeps the draft listed | B-67, B-68, B-69 |
 | Speakers, Translate, Export and Re-transcribe wait for the session to end; names and title refresh; a stale page no longer overwrites finished values | B-70, B-74, B-75 |
@@ -430,7 +430,7 @@ Status on `feature/1.2.4`, 2026-12-05. "Done" means code and unit tests; nothing
 | Lane times jump forward by what a restart lost; live engines and the diarizer follow the jump (not tried on hardware; a stall with no restart is still compressed, which needs spike E11) | B-09, B-19, B-20 |
 | Two live lanes, the recorder and a meeting's captions count from one host time; a slow computer-audio start keeps the microphone; a recorded meeting's draft starts when the recording does (not tried on hardware) | B-15, B-18 |
 
-Not done in Stage 1: items waiting for hardware (B-06, B-07, B-10, B-11, the rest of B-05, B-53 with spike S7, the B-43 screenshot); B-76 (theoretical, needs a transactional save). B-82 belongs to Stage 5. SCR-022 is applied only as marked in its file; SCR-023 was applied in Stage 3.
+Not done in Stage 1: items waiting for hardware (B-06, B-07, B-10, B-11, the rest of B-05, B-53 with spike S7, the B-43 screenshot); B-76 (fixed later, [video batch](#video-chooser-and-states-and-the-leftovers)). B-82 belongs to Stage 5. SCR-022 is applied only as marked in its file; SCR-023 was applied in Stage 3.
 
 Package unit tests for AppCore, AudioCapture, Transcription, Diarization, QwenASR, LiveCaptions, Meetings, Dictation and Features pass locally (Xcode 27), and the app builds. Exception: the Features suites `SeekLatencyTests` and `EditorRenderTests` are skipped while the screen is locked; rerun them at the Mac. Not yet compiled with Xcode 26: that needs the branch pushed.
 
@@ -493,13 +493,13 @@ On `feature/1.2.4-workspace`, 2026-12-05. Everything here was proven with unit t
 | Task | State |
 |---|---|
 | 5.1 Inspector | Transcript, Chat and Slides tabs beside the notes, on the transcript view's own models (one `WorkspaceModel` held for the running meeting; the conversation is one object per transcript). Answers are finished and saved after the page is left (B-82), and go to the final transcript if the meeting was finalized meanwhile. "Show transcript" now hides the lines, not the inspector |
-| 5.2 Chat | "Last N minutes" and "Catch me up" (last five minutes) read the end of the transcript; "Decisions so far" and "Action items so far" read all of it, or the latest part and the passages that sound like one when it is too long. Recognised in English only. One answer is written at a time. On this Mac the new real-model case passes; its prompts were tuned on that one fixture, one run each. The existing question case answered 7 of 8 once (below the 90% gate; "How much budget is left unspent?", unchanged search path) and 8 of 8 in three reruns. The lecture case and S9 at a 4096-token window were not run. Transcription priority came [later](#gaps-that-needed-no-hardware). **Not done:** the 8 GB rule |
+| 5.2 Chat | "Last N minutes" and "Catch me up" (last five minutes) read the end of the transcript; "Decisions so far" and "Action items so far" read all of it, or the latest part and the passages that sound like one when it is too long. Recognised in English only. One answer is written at a time. On this Mac the new real-model case passes; its prompts were tuned on that one fixture, one run each. The existing question case answered 7 of 8 once (below the 90% gate; "How much budget is left unspent?", unchanged search path) and 8 of 8 in three reruns. The lecture case and S9 at a 4096-token window were not run. Transcription priority came [later](#gaps-that-needed-no-hardware), the 8 GB rule for automatic summaries [with the video batch](#video-chooser-and-states-and-the-leftovers) |
 | 5.3 Slides | Drop on the meeting screen or choose files; "Slide changes here" on the live clock. "Capture slide" came [later](#gaps-that-needed-no-hardware); its frame can only be checked on hardware |
 | 5.4 Companion panel | Built: timer, two levels, captions switches, video state, bookmark, quick note, Stop, Open, countdown and notices. **Off until chosen** on the meeting screen ("Floating controls"), with "May appear if you share your screen", because S4 has not run. Window behaviour (focus, typing, Spaces, position) is unchecked |
 | 5.5 Contention, 5.6 | Chat waits for transcription ([later](#gaps-that-needed-no-hardware)). S5 and G5 not run; 5.6 not started |
 | 4.2 Recorder | Video events (starting, recording, paused, resumed, window closed, failed, disk low) through the recorder. **No picker, no region.** The ScreenCaptureKit recorder reports only failures: paused and window closed are driven by fakes until S3 |
 | 4.3 Mid-meeting | Off or Meeting window while recording, for that meeting only; each stretch is its own file, joined onto the audio timeline after the meeting; an unreadable piece is kept and listed. **Not done:** changing to another window or screen |
-| 4.4 Presets and disk | Small, Standard, Sharp in Settings and the ready card, Small suggested on 8 GB, sizes labelled as estimates; video does not start, or stops before audio, when space is low. Free space is shown beside the estimate. **Not done:** attaching old silent videos (decision 13) |
+| 4.4 Presets and disk | Small, Standard, Sharp in Settings and the ready card, Small suggested on 8 GB, sizes labelled as estimates; video does not start, or stops before audio, when space is low. Free space is shown beside the estimate. Attaching old silent videos came [later](#video-chooser-and-states-and-the-leftovers) |
 | 4.5 Interface | Video control and its states on the meeting screen, with retry. The menu bar has no video control |
 | 4.1, 4.6 | Not started (spikes, G4). Gate GV is open |
 
@@ -513,13 +513,13 @@ On `feature/1.2.4-finish`, 2026-12-05. "Built" means code with unit tests, fakes
 
 | Stage | Built | Not built | Gate |
 |---|---|---|---|
-| 1. Fix what is broken | The register items marked above | B-76; items that need hardware (rest of B-05, B-53, the B-43 screenshot). B-06, B-07, B-10 and B-11 are built behind flags, unproven | G1 open |
+| 1. Fix what is broken | The register items marked above, B-76 | Items that need hardware (rest of B-05, B-53, the B-43 screenshot). B-06, B-07, B-10 and B-11 are built behind flags, unproven | G1 open |
 | 2. Per-app audio | SCR-022 types, resolver and app directory, source model, engine and fan-out (see below, unproven on hardware), ADR-010, feature specs | Source picker and the rest of task 2.5 | G0 not run |
 | 3. Meetings redesign | Tasks 3.1 to 3.4 as in the table above; test support | Changing audio sources while running, choosing a browser; UI tests not run | G3 open |
-| 4. Video controls | Video events, Off or Meeting window mid-meeting, joining, presets, low-disk handling, free space | System content picker, window, screen or region choice, attaching old silent videos | GV and G4 not run |
-| 5. In-meeting workspace | Inspector with chat and slides, quick actions, capture slide, chat waiting for transcription, companion panel (off until chosen) | 8 GB rule | S4, S5, S9 and G5 not run |
+| 4. Video controls | Video events, presets, low-disk handling, joining; later the system picker, window or screen choice and old silent videos (see the video batch) | Region (not planned); nothing of it tried on hardware | GV and G4 not run |
+| 5. In-meeting workspace | Inspector with chat and slides, quick actions, capture slide, chat waiting for transcription, companion panel (off until chosen), no automatic summary on 8 GB | Pausing an answer being written | S4, S5, S9 and G5 not run |
 
-`AppCore` changes are SCR-022, SCR-023, SCR-024 and SCR-025. The `feature/1.2.4-gaps` work has not been compiled with Xcode 26.
+`AppCore` changes are SCR-022 to SCR-025, and SCR-027 (session save). The `feature/1.2.4-gaps` work has not been compiled with Xcode 26.
 
 ### Engine, fan-out and flagged capture fixes
 
@@ -545,12 +545,35 @@ On `feature/1.2.4-picker`, 2026-12-06. Proven with unit tests, fakes and offscre
 |---|---|
 | Picker A | One view for Live, Meetings, Settings and the menu bar: Playing audio, Open, Recently used (`capture.recentApps`), search, "All tabs", Done disabled with nothing chosen; `severalApps` and `allExcept` honoured. Unattributed web content is hidden. No "FaceTime and Phone" (flag off, E7) |
 | Live and menu bar | "Mic + Zoom" control replaces the segments; Sources card with a meter per track and per-app rows; menu bar Source row, in-panel picker, start choices and running status; one stored choice (B-26); computer audio changes while running; "Hide captions" while a meeting owns the session |
-| Capture states | Words and actions of 3.3 with Retry, Switch source and Open System Settings on Live, the meeting screen and (Retry and Settings) the menu bar. The floating controls and the meeting hero have none; a meeting that is still "Starting…" has no Stop |
+| Capture states | Words and actions of 3.3 with Retry, Switch source and Open System Settings on Live, the meeting screen and (Retry and Settings) the menu bar. The floating controls and the meeting hero show them too; Stop while "Starting…" came [with the video batch](#video-chooser-and-states-and-the-leftovers) |
 | Engine limits | Quiet or waiting is no longer followed by "Sound is arriving again". With the microphone on, a tap that cannot be built starts Interrupted and is retried (B-16); with it off the start fails and names the app |
 | Meetings | Several or excluded apps per app, in the ready card and Settings; change mid-meeting; a browser call with an unknown browser records the microphone, waits and asks (B-24), and records no video; every running app of a native product is captured (B-25) |
 | Labels | Cards and the transcript's "Captured" row say what was asked; a saved Live session's default title ends with its source (decision 7) |
 
-Open: changing the source was never tried on a real tap; the popovers, menus and toolbar have not been seen on screen; VoiceOver and keyboard passes; the menu bar has no source controls before a meeting starts (item 28). A browser call that started with an unknown browser can record video once one browser is chosen (Video is then turned on by hand); not tried on hardware.
+Open: changing the source was never tried on a real tap; the popovers, menus and toolbar have not been seen on screen; VoiceOver and keyboard passes. The menu bar's pre-start controls and the automatic video after choosing a browser came [with the video batch](#video-chooser-and-states-and-the-leftovers).
+
+### Video chooser and states, and the leftovers
+
+On `feature/1.2.4-video`, 2026-12-06. Proven with unit tests, fakes and generated files. Nothing was recorded or captured, the app was not launched, **no UI test was run** (new ones were written; the app builds) and no permission was asked for. Not compiled with Xcode 26.
+
+| Item | State |
+|---|---|
+| System content picker (13, 14) | `SCContentSharingPicker` behind `systemContentPicker`: ready card, running screen, floating problem row and menu bar. The picked path neither lists windows through ScreenCaptureKit nor asks for Screen Recording. **Compile-checked only** (S1). Not in Settings: a pick cannot be saved. Whether a whole-screen pick leaves Earmark out is unknown |
+| Window states (15, 16) | "Window closed: choose again". The recorder now emits paused, resumed and closed, from frame statuses and the window list; the rules are unit-tested, **the stream itself is untried** (S3). A window on another Space may read as paused. App and screen picks have no window to watch |
+| Canvas and encoding (17, 18) | Fixed 16:9 canvas per preset with aspect fit, `420v`, BT.709, keyframe every 4 s, 8/15/30 frames a second. Settings are tested, the picture is not (S8). B-47, B-54 |
+| Change mid-meeting (4.3) | A new source starts a new file, joined afterwards; the control names what is recorded; the source never changes without a choice |
+| Automatic video (19) | Separate from the choice for one meeting (`meetings.sources.<app>.video`); the Screen Recording cost is beside the switch |
+| Old silent videos (20) | "Attach video" on the meeting card, after a confirmation that sync is approximate. Tested on generated files |
+| Size, menu bar (21, 22, 28, 29) | Video size beside the state; detected-call controls and running header in the menu bar, starting through the consent notice |
+| Browser chosen later | Video that was asked for starts once the browser is chosen |
+| Stop while starting (31), "Show transcript" on the return bar (34) | Done |
+| No computer audio (30) | Said on the finished transcript of a recorded meeting. A transcribe-only meeting has no finalization pass and says nothing |
+| 8 GB and priority (35, 36) | No automatic summary on 8 GB (Settings says so), and it waits while anything is captured. A chat answer already being written is still not paused |
+| Fixes | B-23; B-76 under [SCR-027](../../changes/SCR-027-session-progress-save.md); B-77's late bookmarks |
+| Closed without a change | B-28: no caller asks for unlabelled lanes any more. Items 32 and 37: the "Captured" row and the words after fan-out were already there |
+| Not done | Bookmarks as chapters (33): neither mock-up draws chapters, so the owner has to say what is meant. The rest of B-05 (E8) and of B-09 (E11) wait for hardware. The floating controls already carry the state actions; their "Switch source" popover is unchecked |
+
+Spikes S1 to S3 and S6 to S8, and gate GV, are still open.
 
 ### Gaps that needed no hardware
 
@@ -560,9 +583,9 @@ On `feature/1.2.4-gaps`, 2026-12-05. Proven with unit tests, fakes and generated
 |---|---|
 | B-69 | The finished transcript says that notes, files and chat stayed on the live draft, with Open live draft and Dismiss. It also says when video could not be added (that warning was produced and never shown, so the earlier B-55 row overstated it) |
 | B-83 | Crash recovery drops a computer track of only zeros, as a normal stop does; a single non-zero sample keeps it, and the microphone is never dropped. The captured-app label is still Stage 2 |
-| B-77 | Chat source times move with the chat; notes and answers that arrive on the draft after the move are put on the recording's clock. Bookmarks added on a draft after the move are not covered |
+| B-77 | Chat source times move with the chat; notes and answers that arrive on the draft after the move are put on the recording's clock. Late bookmarks came [with the video batch](#video-chooser-and-states-and-the-leftovers) |
 | Capture slide (5.3) | Built under [SCR-024](../../changes/SCR-024-captured-slides.md), offered only while video is recording. **Taking the picture from ScreenCaptureKit is compile-checked only** |
-| Transcription priority (5.5) | A chat answer does not start while 2 s or more of audio wait for an engine, and says so. An answer already being written is not paused, summaries are not deferred, and an engine that buffers audio itself (Apple Speech may) looks caught up. Thresholds are not tuned on hardware (S5). No 8 GB rule |
+| Transcription priority (5.5) | A chat answer does not start while 2 s or more of audio wait for an engine, and says so. An answer already being written is not paused and an engine that buffers audio itself (Apple Speech may) looks caught up. Thresholds are not tuned on hardware (S5). Automatic summaries are deferred and skipped on 8 GB [since the video batch](#video-chooser-and-states-and-the-leftovers) |
 | Docs | [ADR-010](../../adr/ADR-010-per-app-attribution.md); audio and meetings feature specs say what is built |
 | Visual review | Offscreen renders of the home, meeting screen and its tabs, floating controls and return bar, light and dark, 760 and 1240 points. Fixed: unreadable prominent buttons in a window that is not active, a cut caption-language value, a wrapping header and slide number, a cut retry button, video state said twice in the floating controls. The renders do not show glass, popovers, menus or the toolbar |
 

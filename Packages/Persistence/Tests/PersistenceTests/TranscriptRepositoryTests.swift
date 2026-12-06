@@ -290,3 +290,29 @@ struct TranscriptRepositoryTests {
         #expect(try await repo.transcript(pair.final.id)?.deletedAt == nil)
     }
 }
+
+@Suite("Session progress save")
+struct SessionProgressTests {
+    @Test("a running session's save keeps what others changed, and inserts a missing header")
+    func keepsOwnership() async throws {
+        let db = try makeDB()
+        var header = Transcript(title: "Live captions", source: .liveCaptions, duration: 1)
+        try await db.transcripts.saveSessionProgress(header)
+        var stored = try #require(try await db.transcripts.transcript(header.id))
+        stored.title = "Renamed"
+        stored.tags = ["kept"]
+        stored.source = .meeting
+        stored.pinOrder = 2
+        stored.deletedAt = Date(timeIntervalSince1970: 100)
+        try await db.transcripts.save(stored)
+        header.duration = 9
+        try await db.transcripts.saveSessionProgress(header)
+        let after = try #require(try await db.transcripts.transcript(header.id))
+        #expect(after.duration == 9)
+        #expect(after.title == "Renamed")
+        #expect(after.tags == ["kept"])
+        #expect(after.source == .meeting)
+        #expect(after.pinOrder == 2)
+        #expect(after.deletedAt != nil)
+    }
+}

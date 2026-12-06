@@ -187,6 +187,49 @@ final class EarmarkUITests: XCTestCase {
         }
     }
 
+    /// A closed window offers to choose again, and a pick is named on the control. The picker is scripted.
+    func testChoosingAnotherWindowForVideo() {
+        let app = launch(appearance: "light", arguments: ["-EarmarkTestMeetingState", "videoClosed"])
+        defer { app.terminate() }
+        app.typeKey("3", modifierFlags: .command)
+        XCTAssertTrue(element(app, "meetings.video.problem").waitForExistence(timeout: 8))
+        capture(app, "meetings-video-closed")
+        app.buttons["meetings.video.choose"].click()
+        XCTAssertTrue(element(app, "meetings.video.problem").waitForNonExistence(timeout: 5))
+        XCTAssertEqual(element(app, "meetings.current.video").value as? String, "Keynote window")
+    }
+
+    /// Stop is offered while a meeting is still starting, and an old silent video can be attached.
+    func testStopWhileStartingAndAttachVideo() {
+        let starting = launch(appearance: "light", arguments: ["-EarmarkTestMeetingState", "starting"])
+        starting.typeKey("3", modifierFlags: .command)
+        XCTAssertTrue(starting.buttons["meetings.current.stopStarting"].waitForExistence(timeout: 8))
+        starting.terminate()
+
+        let app = launch(appearance: "light", arguments: ["-EarmarkTestMeetings", "YES"])
+        defer { app.terminate() }
+        app.typeKey("3", modifierFlags: .command)
+        let attach = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier ENDSWITH %@", ".attachVideo")).firstMatch
+        XCTAssertTrue(attach.waitForExistence(timeout: 8))
+        attach.click()
+        XCTAssertTrue(app.buttons["meetings.attachVideo.confirm"].firstMatch.waitForExistence(timeout: 5))
+        capture(app, "meetings-attach-video")
+    }
+
+    /// A detected call can be started from the menu bar.
+    func testMenuBarOffersADetectedCall() {
+        let app = launch(appearance: "light", arguments: ["-EarmarkTestMeetingState", "detected"])
+        defer { app.terminate() }
+        let status = app.menuBars.statusItems.firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        status.click()
+        XCTAssertTrue(app.buttons["menuBar.detected.record"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["menuBar.detected.transcribe"].exists)
+        XCTAssertTrue(element(app, "menuBar.detected.video").exists)
+        XCTAssertTrue(element(app, "menuBar.detected.computer").exists)
+    }
+
     /// The countdown after a call ends, a video failure, and processing after a meeting.
     func testMeetingEndingVideoFailureAndProcessingStates() {
         let ending = launch(appearance: "light", arguments: ["-EarmarkTestMeetingState", "ending"])

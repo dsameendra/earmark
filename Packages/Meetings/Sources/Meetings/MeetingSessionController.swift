@@ -131,6 +131,8 @@ public actor MeetingSessionController {
         var startedLive = false
         /// N7 for this meeting: decided once, when it starts.
         var followsChoice = false
+        var videoSource = VideoSource.meetingWindow
+        var videoAwaitsBrowser = false
         var liveTranscriptID: TranscriptID?
         var bookmarks: [RecordingManifest.Bookmark] = []
     }
@@ -174,6 +176,7 @@ public actor MeetingSessionController {
     private var startingDirectory: URL?
     /// The name the user gave the meeting before or while it started (SCR-023).
     private var requestedTitle: String?
+    private var nextVideoSource = VideoSource.meetingWindow
     private var pendingPrompts: [MeetingApp: Date] = [:]
     private var listener: Task<Void, Never>?
     private let log = AppLog.logger("meetings.session")
@@ -356,6 +359,14 @@ public actor MeetingSessionController {
             if active == nil { requestedTitle = nil }
         }
         pendingPrompts[app] = nil
+        // Spent by this start: the next one says again what it wants.
+        let videoSource = nextVideoSource
+        nextVideoSource = .meetingWindow
+        // A browser's window is not picked by guessing: video waits until the browser is known.
+        let awaitsBrowser =
+            record && video && videoSource == .meetingWindow && (app == .meet || app == .browser)
+            && sources.videoTargetBundleID(for: app) == nil
+        let video = video && !awaitsBrowser
         let started = startedAt ?? clock.now()
         // A transcribe-only meeting has the live transcript alone, whose computer audio is everything.
         let everything: ComputerAudio? = parts.computer ? .allApps : nil
@@ -371,6 +382,8 @@ public actor MeetingSessionController {
             meetingID: meeting.id, app: app, startedAt: started, transcribing: transcribe, recording: false, recordsVideo: false)
         var state = Active(info: info, meeting: meeting, helpers: [], timelineStart: clock.now())
         state.followsChoice = follows
+        state.videoSource = videoSource
+        state.videoAwaitsBrowser = awaitsBrowser
 
         if record {
             if await consent.needsNotice() { broadcaster.send(.consentNoticeRequired) }
@@ -419,6 +432,7 @@ public actor MeetingSessionController {
         liveStartPending = false
         broadcaster.send(.sessionStarted(info))
         if info.recording { broadcaster.send(.recordingIndicator(true)) }
+        if awaitsBrowser, info.recording { broadcaster.send(.recorder(.videoAwaitingBrowser)) }
         // Renamed while capture was starting.
         if requestedTitle != state.meeting.title { await rename(requestedTitle) }
         // The meeting ended while capture was still starting: finish it now instead of recording an empty room forever.
@@ -498,6 +512,9 @@ public actor MeetingSessionController {
         // A browser call that did not know its browser can record the window of the one now chosen.
         if state.info.app == .meet || state.info.app == .browser, let browser = Self.browserChosen(in: audio) {
             await state.recorder?.setVideoTarget(browser)
+            // Video was asked for and only waited for the browser.
+            if active?.info.meetingID == meetingID, active?.videoAwaitsBrowser == true { await setVideo(true) }
+            active?.videoAwaitsBrowser = false
         }
         state.quietIsNews.set(audio.mode == .chosenApps)
         guard var current = active, current.info.meetingID == meetingID else { return }
@@ -590,7 +607,7 @@ public actor MeetingSessionController {
             RecordingSession(
                 meetingID: state.info.meetingID, app: app, startedAt: state.info.startedAt, relativeDirectory: folder,
                 videoTargetBundleID: sources.videoTargetBundleID(for: app), originHostTime: shared ? origin : nil,
-                languageMode: sources.captionLanguage(for: app)))
+                languageMode: sources.captionLanguage(for: app), videoSource: state.videoSource))
 
         // A part that is off gets no source at all, so nothing is opened or prompted for it.
         let parts = sources.audioParts(for: app)
@@ -801,9 +818,21 @@ public actor MeetingSessionController {
     /// when a `TranscriptRepository` was provided.
     /// Turns window video on or off for the running recording only; the app's policy is not changed.
     public func setVideo(_ on: Bool) async {
+        if !on { active?.videoAwaitsBrowser = false }
         guard let recorder = active?.recorder else { return }
         active?.info.recordsVideo = on
         await recorder.setVideo(on)
+    }
+
+    /// What the next recording's video shows, when it has video.
+    public func setNextVideoSource(_ source: VideoSource) { nextVideoSource = source }
+
+    /// Changes what the running recording's video shows, turning it on when it was off. Only ever on the user's word.
+    public func setVideoSource(_ source: VideoSource) async {
+        guard let recorder = active?.recorder else { return }
+        active?.videoAwaitsBrowser = false
+        active?.info.recordsVideo = true
+        await recorder.setVideoSource(source)
     }
 
     public func levels() async -> TrackLevels? { await active?.recorder?.levels() }

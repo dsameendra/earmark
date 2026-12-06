@@ -41,6 +41,8 @@ public struct AppServices: Sendable {
     public var audioApps: (any AudioAppListing)?
     /// The hardware-unverified capture behaviour this run uses (SCR-025).
     public var captureFeatures: CaptureFeatures = .off
+    /// The system content picker; `nil` where it is not available.
+    public var videoPicker: (any MeetingVideoPicking)?
     /// Folders, pins, notes, attachments, summaries and chat (SCR-018 to SCR-021).
     public var workspace: WorkspaceServices = .inMemory()
 

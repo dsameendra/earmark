@@ -89,10 +89,14 @@ public struct RecordingSession: Sendable, Equatable {
     public var originHostTime: UInt64?
     /// The spoken language chosen for this meeting, saved in the manifest.
     public var languageMode: LanguageMode? = nil
+    /// What video shows when it starts.
+    public var videoSource: VideoSource = .meetingWindow
     public init(
         meetingID: MeetingID = MeetingID(), app: MeetingApp, startedAt: Date = Date(), relativeDirectory: String? = nil,
-        videoTargetBundleID: String? = nil, originHostTime: UInt64? = nil, languageMode: LanguageMode? = nil
+        videoTargetBundleID: String? = nil, originHostTime: UInt64? = nil, languageMode: LanguageMode? = nil,
+        videoSource: VideoSource = .meetingWindow
     ) {
+        self.videoSource = videoSource
         self.languageMode = languageMode
         self.originHostTime = originHostTime
         self.videoTargetBundleID = videoTargetBundleID
@@ -131,6 +135,12 @@ public enum RecorderEvent: Sendable, Equatable {
     case videoWindowClosed
     /// Free space is too low for video: it stopped (or did not start) and audio carries on.
     case videoDiskLow
+    /// What the video that is about to be reported as started shows.
+    case videoSource(String)
+    /// How much the video files of this recording hold so far.
+    case videoBytes(Int64)
+    /// Video was asked for but the browser is not known; it starts once one is chosen.
+    case videoAwaitingBrowser
     /// A track write failed (disk error); capture halted, call `stop()` to keep what was written.
     case writeFailed(reason: String)
     case mixFailed(reason: String)
@@ -166,6 +176,8 @@ public protocol MeetingVideoRecording: Sendable {
     func start(app: MeetingApp, to url: URL) async throws
     /// As above, for a call known to run in one particular browser.
     func start(app: MeetingApp, targetBundleID: String?, to url: URL) async throws
+    /// Records `source`. Returns what is shown, in words, when that is known.
+    func start(source: VideoSource, app: MeetingApp, targetBundleID: String?, to url: URL) async throws -> String?
     func stop() async throws
     /// The newest picture of the window as PNG; nil when there is none.
     func latestFrame() async -> Data?
@@ -179,6 +191,11 @@ public protocol MeetingVideoRecording: Sendable {
 }
 
 extension MeetingVideoRecording {
+    public func start(source: VideoSource, app: MeetingApp, targetBundleID: String?, to url: URL) async throws -> String? {
+        try await start(app: app, targetBundleID: targetBundleID, to: url)
+        if case .picked(let content) = source { return content.label }
+        return nil
+    }
     public func start(app: MeetingApp, targetBundleID: String?, to url: URL) async throws { try await start(app: app, to: url) }
     public func firstFrameHostSeconds() async -> Double? { nil }
     public func latestFrame() async -> Data? { nil }
@@ -197,9 +214,11 @@ public struct VideoEncoding: Sendable, Equatable {
     /// Longest edge of the recorded picture, in pixels.
     public var maxLongEdge: Int
     public var bitRate: Int
-    public init(maxLongEdge: Int, bitRate: Int) {
+    public var framesPerSecond: Int
+    public init(maxLongEdge: Int, bitRate: Int, framesPerSecond: Int = 15) {
         self.maxLongEdge = maxLongEdge
         self.bitRate = bitRate
+        self.framesPerSecond = framesPerSecond
     }
     public static let standard = VideoEncoding(maxLongEdge: 1920, bitRate: 1_800_000)
     /// Bytes an hour at the full bit rate.

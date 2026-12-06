@@ -1,4 +1,5 @@
 import AVFoundation
+import AppCore
 import CoreMedia
 import Foundation
 import Testing
@@ -109,5 +110,41 @@ struct VideoMuxerTests {
             try await VideoMuxer.combine(video: video, audio: audio, videoStartOffset: 0, to: output)
         }
         #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted() == ["mix.m4a", "video.mov"])
+    }
+
+    @Test("an old silent video is joined at the start of the audio and becomes what the transcript plays")
+    func attachSaved() async throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let dir = root.appendingPathComponent("old", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try await writeVideo(dir.appendingPathComponent("video.mov"), seconds: 1)
+        try writeAudio(dir.appendingPathComponent("mix.m4a"), seconds: 3)
+        let transcript = Transcript(title: "Old", source: .meeting, duration: 3)
+        let transcripts = InMemoryTranscripts()
+        try await transcripts.save(transcript)
+        var meeting = Meeting(app: .zoom, startedAt: Date(), transcriptID: transcript.id)
+        meeting.recording = Recording(
+            tracks: [
+                RecordingTrack(role: .mix, relativePath: "old/mix.m4a"),
+                RecordingTrack(role: .video, relativePath: "old/video.mov"),
+            ], duration: 3)
+        let meetings = InMemoryMeetings()
+        try await meetings.save(meeting)
+        let media = InMemoryMedia()
+        try await VideoAttachment.attachSaved(
+            meetingID: meeting.id, recordingsRoot: root, meetings: meetings, transcripts: transcripts, media: media)
+        let asset = try #require(await media.assets.first)
+        #expect(asset.kind == .video)
+        #expect(asset.libraryRelativePath == "old/meeting.mov")
+        #expect(try await transcripts.transcript(transcript.id)?.mediaAssetID == asset.id)
+        let saved = try await meetings.meetings().first
+        #expect(saved?.recording?.tracks.filter { $0.role == .video }.map(\.relativePath) == ["old/meeting.mov"])
+        #expect(try await trackStart(dir.appendingPathComponent("meeting.mov"), .video) < 0.2)
+        #expect(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("video.mov").path))
+        await #expect(throws: VideoAttachmentError.nothingToAttach) {
+            try await VideoAttachment.attachSaved(
+                meetingID: MeetingID(), recordingsRoot: root, meetings: meetings, transcripts: transcripts, media: media)
+        }
     }
 }

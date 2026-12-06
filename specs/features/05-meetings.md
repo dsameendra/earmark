@@ -39,18 +39,19 @@ Primary signal: the app's own audio process has input **and** output running at 
 
 | ID | Behaviour | Test |
 |---|---|---|
-| MTG-AC-21 | Before a start the user chooses microphone (device or off), computer audio (the meeting app, all apps or off), video (off or meeting window) and caption language, remembered per app; both audio parts off disables Start | unit |
+| MTG-AC-21 | Before a start the user chooses microphone (device or off), computer audio (the meeting app, chosen apps, all apps or off), video (off, meeting window, or a window or screen from the system picker) and caption language, remembered per app; both audio parts off disables Start | unit |
 | MTG-AC-22 | A meeting's name can be set from detection onward and is never overwritten by checkpoints, stop, finalization or a re-run (SCR-023) | unit |
 | MTG-AC-23 | Notes, bookmarks, highlights, speaker names, slide times, note time links and chat source times are carried to the final transcript on the recording's clock. If notes cannot be moved, the draft stays listed and the final transcript says so | unit |
 | MTG-AC-24 | Crash recovery finishes the recording, keeps the user's own data, drops a computer track of only zeros as a normal stop does, and keeps an unplayable video on disk | unit |
 | MTG-AC-25 | Live and the menu bar stop the whole meeting; captions that were already running are not ended, and the meeting offers to take over | unit |
 | MTG-AC-26 | During a meeting: chat with quick actions (recognised in English only), slides added by drop or file choice, and, only while video is recording, "Capture slide" from the window (SCR-024) | unit (fakes) / manual |
 | MTG-AC-27 | A chat answer waits to start while live transcription is falling behind, says so, and can be stopped; one answer is written at a time | unit (fakes) |
+| MTG-AC-29 | Video chosen for one meeting never changes the automatic setting; the source changes only on the user's word, is named, and a closed window says "Window closed: choose again" | unit (fakes) / manual |
 | MTG-AC-28 | Optional floating controls, off until chosen, with a warning that they may appear when the screen is shared | unit / manual |
 
-**Limits.** The live transcript hears the meeting's computer-audio choice through the recording's own captures; with the `meetingTranscriptUsesMeetingApp` flag off it hears all computer audio. Audio sources cannot change during a meeting. The backlog behind MTG-AC-27 counts audio an engine has not taken yet, so an engine that buffers audio itself can look caught up.
+**Limits.** The live transcript hears the meeting's computer-audio choice through the recording's own captures; with the `meetingTranscriptUsesMeetingApp` flag off it hears all computer audio. Computer audio and video can change during a meeting; turning an audio part on or off cannot. A pick from the system picker is used once and not saved. The backlog behind MTG-AC-27 counts audio an engine has not taken yet, so an engine that buffers audio itself can look caught up.
 
-**Not built:** choosing which browser from the Change control, a per-app picker, a system content picker, choosing another window or screen for video, region or webcam capture, attaching old silent videos, a separate 8 GB limit on chat.
+**Not built:** region or webcam capture, bookmarks as video chapters, pausing a chat answer already being written. The system picker and the window states are untried on hardware.
 
 ## Edge cases
 Two meetings in different apps; muted mic with remote audio only; Zoom helper processes; waiting rooms (no audio); app updates changing helper names; user joins by phone; Bluetooth HFP mic; sleep during meeting.

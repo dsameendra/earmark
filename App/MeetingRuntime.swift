@@ -26,6 +26,8 @@ struct MeetingRuntime: Sendable {
     let controller: MeetingSessionController
     let capture: MeetingCaptureAdapter
     let recordingsRoot: @Sendable () async -> URL
+    /// The system content picker, when its flag is on.
+    let videoPicker: SystemVideoPicker?
 }
 
 enum MeetingRuntimeFactory {
@@ -57,16 +59,19 @@ enum MeetingRuntimeFactory {
                 let translation = await LiveTranslationPreferences.load(settings: settings, legacyPreset: nil)
                 return (language, translation.isEnabled ? translation.target : nil)
             })
+        let videoPicker = features[.systemContentPicker] ? SystemVideoPicker() : nil
         let capture = MeetingCaptureAdapter(
-            controller: controller, policies: policies, meetings: database.meetings, live: live, prompts: prompts, targets: targets,
-            permissions: permissions, settings: settings, recordingsRoot: root, models: models)
-        return MeetingRuntime(detector: detector, controller: controller, capture: capture, recordingsRoot: root)
+            videoPicker: videoPicker, controller: controller, policies: policies, meetings: database.meetings, live: live, prompts: prompts, targets: targets,
+            permissions: permissions, settings: settings, recordingsRoot: root, models: models,
+            transcripts: database.transcripts, media: database.media)
+        return MeetingRuntime(
+            detector: detector, controller: controller, capture: capture, recordingsRoot: root, videoPicker: videoPicker)
     }
 
     /// The quality setting as the recorder encodes it.
     static func videoEncoding(settings: any SettingsStore) async -> VideoEncoding {
         let quality = await settings.value(for: SettingsKey.meetingVideoQuality, as: MeetingVideoQuality.self) ?? .suggested()
-        return VideoEncoding(maxLongEdge: quality.maxLongEdge, bitRate: quality.bitRate)
+        return VideoEncoding(maxLongEdge: quality.maxLongEdge, bitRate: quality.bitRate, framesPerSecond: quality.framesPerSecond)
     }
 
     /// `meetings.storageLocation`, else `<library location or Application Support/Earmark>/Meetings`.
@@ -272,6 +277,8 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
     private let settings: any SettingsStore
     private let recordingsRoot: @Sendable () async -> URL
     private let models: any ModelManaging
+    private let transcripts: any TranscriptRepository
+    private let media: any MediaRepository
     private let microphoneOff = OSAllocatedUnfairLock(initialState: false)
     /// This meeting started without knowing the browser, so no window of it can be picked either.
     private let browserUnknown = OSAllocatedUnfairLock(initialState: false)
@@ -282,14 +289,23 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
     private let videoBus = FeatureSupport.Broadcaster<MeetingVideoState>()
     private let video = OSAllocatedUnfairLock(initialState: MeetingVideoState.off)
     private let current = OSAllocatedUnfairLock<MeetingCaptureState>(initialState: .idle)
+    private let videoPicker: SystemVideoPicker?
+    /// What the next capture's video shows, as said before `start`.
+    private let nextVideo = OSAllocatedUnfairLock<MeetingVideoChoice?>(initialState: nil)
+    private let detail = OSAllocatedUnfairLock(initialState: MeetingVideoDetail())
+    private let detailBus = FeatureSupport.Broadcaster<MeetingVideoDetail>()
     private let log = AppLog.logger("meetings.capture")
 
     init(
-        controller: MeetingSessionController, policies: MeetingPolicyStore, meetings: any MeetingRepository,
+        videoPicker: SystemVideoPicker?, controller: MeetingSessionController, policies: MeetingPolicyStore, meetings: any MeetingRepository,
         live: LiveSessionOrchestrator, prompts: (any MeetingPromptPresenting)?, targets: MeetingCaptureTargets,
         permissions: any PermissionsServicing, settings: any SettingsStore,
-        recordingsRoot: @escaping @Sendable () async -> URL, models: any ModelManaging
+        recordingsRoot: @escaping @Sendable () async -> URL, models: any ModelManaging,
+        transcripts: any TranscriptRepository, media: any MediaRepository
     ) {
+        self.transcripts = transcripts
+        self.media = media
+        self.videoPicker = videoPicker
         self.models = models
         self.recordingsRoot = recordingsRoot
         self.settings = settings
@@ -342,15 +358,22 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
         if let refused { notice("language", refused) }
         publish(.starting)
         publishVideo(.off)
-        var video = mode.recordsAudio ? await policies.policy(for: app).recordVideo : false
-        // A browser's window is not picked by guessing either.
+        let planned = nextVideo.withLock { value in
+            let planned = value
+            value = nil
+            return planned
+        }
+        let automatic = await policies.policy(for: app).recordVideo ? MeetingVideoChoice.meetingWindow : .off
+        let asked = mode.recordsAudio ? planned ?? automatic : .off
+        let source = videoSource(for: asked)
+        let video = source != nil
+        updateDetail { $0 = MeetingVideoDetail(source: video ? asked : .off) }
+        if asked.isOn, !video { notice("video", "Video was not started: what you picked is no longer available.") }
+        await controller.setNextVideoSource(source ?? .meetingWindow)
         targets.beginSession(of: app)
+        // A browser's window is not picked by guessing: the session waits for the browser to be chosen.
         let unknown = app.isBrowserCall && targets.meetingApps(for: app).isEmpty
         browserUnknown.withLock { $0 = unknown }
-        if video, unknown {
-            video = false
-            notice("video", "Video was not started: Earmark can't tell which browser the call is in.")
-        }
         let heard = targets.computerAudio(for: app)
         remoteAudio.withLock { $0 = heard }
         let microphone = choice.microphone
@@ -451,11 +474,55 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
     func setTitle(_ title: String?) async { await controller.rename(title) }
     func videoStates() -> AsyncStream<MeetingVideoState> { videoBus.stream(initial: video.withLock { $0 }) }
     func setVideo(_ on: Bool) async {
-        if on, browserUnknown.withLock({ $0 }) {
-            publishVideo(.failed("Earmark can't tell which browser's window to record."))
+        if on, needsBrowser(detail.withLock { $0.source }) { return }
+        if !on { updateDetail { $0.awaitsBrowser = false } }
+        await controller.setVideo(on)
+    }
+
+    func setNextVideo(_ choice: MeetingVideoChoice) async { nextVideo.withLock { $0 = choice } }
+
+    func setVideoSource(_ choice: MeetingVideoChoice) async {
+        guard choice.isOn else { return await setVideo(false) }
+        guard let source = videoSource(for: choice) else {
+            publishVideo(.failed("What you picked is no longer available."))
             return
         }
-        await controller.setVideo(on)
+        guard !needsBrowser(choice) else { return }
+        updateDetail { $0 = MeetingVideoDetail(source: choice, bytes: $0.bytes) }
+        await controller.setVideoSource(source)
+    }
+
+    func attachVideo(to meeting: MeetingID) async throws {
+        try await VideoAttachment.attachSaved(
+            meetingID: meeting, recordingsRoot: await recordingsRoot(), meetings: meetings, transcripts: transcripts,
+            media: media)
+    }
+
+    func videoDetails() -> AsyncStream<MeetingVideoDetail> { detailBus.stream(initial: detail.withLock { $0 }) }
+
+    /// Nil for off, and for a pick whose filter is gone.
+    private func videoSource(for choice: MeetingVideoChoice) -> VideoSource? {
+        switch choice {
+        case .off: nil
+        case .meetingWindow: .meetingWindow
+        case .picked(let pick): videoPicker?.content(for: pick).map { .picked($0) }
+        }
+    }
+
+    /// The meeting window of a browser call whose browser is unknown cannot be found, and is said so.
+    private func needsBrowser(_ choice: MeetingVideoChoice) -> Bool {
+        if case .picked = choice { return false }
+        guard browserUnknown.withLock({ $0 }) else { return false }
+        publishVideo(.failed("Earmark can't tell which browser's window to record."))
+        return true
+    }
+
+    private func updateDetail(_ change: @Sendable (inout MeetingVideoDetail) -> Void) {
+        let next = detail.withLock { value -> MeetingVideoDetail in
+            change(&value)
+            return value
+        }
+        detailBus.send(next)
     }
     func videoFrame() async -> Data? { await controller.latestVideoFrame() }
 
@@ -506,6 +573,7 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
             publish(
                 .capturing(info.app, mode: info.recording ? .transcribeAndRecord : .transcribeOnly, since: info.startedAt))
         case .sessionEnded:
+            updateDetail { $0 = MeetingVideoDetail() }
             updateStatus { $0 = LiveCaptureStatus() }
             publishVideo(.off)
             clearNotices()
@@ -562,7 +630,18 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
             notice("interrupted", nil)
         case .microphoneChanged:
             notice("device", MeetingNotice.microphoneChanged)
-        case .recorder(.videoStarting): publishVideo(.starting)
+        case .recorder(.videoAwaitingBrowser):
+            updateDetail { $0.awaitsBrowser = true }
+            notice("video", MeetingVideoText.awaitingBrowser)
+        case .recorder(.videoSource(let label)): updateDetail { $0.shown = label }
+        case .recorder(.videoBytes(let bytes)): updateDetail { $0.bytes = bytes }
+        case .recorder(.videoStarting):
+            // Started by choosing the browser: it is the meeting window.
+            updateDetail {
+                $0.awaitsBrowser = false
+                if $0.source == .off { $0.source = .meetingWindow }
+            }
+            publishVideo(.starting)
         case .recorder(.videoStarted), .recorder(.videoResumed): publishVideo(.recording)
         case .recorder(.videoStopped): publishVideo(.off)
         case .recorder(.videoPaused): publishVideo(.paused)
@@ -622,6 +701,8 @@ struct MeetingFinalization: Sendable {
     let diarizer: any Diarizer
     let embeddings: any SpeakerEmbeddingProvider
     let router: any EngineRouter
+    /// Whether anything is being captured, which an automatic summary waits for.
+    let isCapturing: @Sendable () async -> Bool
 
     var handler: JobHandler {
         { context in
@@ -663,7 +744,7 @@ struct MeetingFinalization: Sendable {
 
     /// The finished transcript shows what could not be done (a later pass that succeeds clears it).
     private func keepNotice(of result: FinalizationResult, draft: TranscriptID?) async {
-        var notice = MeetingFinalizationNotice()
+        var notice = MeetingFinalizationNotice(missingAudio: MeetingFinalizationNotice.missingAudio(of: result.meeting))
         for warning in result.warnings {
             switch warning {
             case .notesNotMoved: notice.notesLeftOn = draft
@@ -695,7 +776,10 @@ struct MeetingFinalization: Sendable {
     /// "Summarise automatically when a meeting finishes" (off by default): writes the summary into the notes, keeping whatever
     /// was on the page as a version. Quietly does nothing when Apple Intelligence or the language is not available.
     private func autoSummarize(_ id: TranscriptID, draft: TranscriptID?) async {
-        guard await settings.value(for: SettingsKey.intelligenceAutoSummarize, as: Bool.self) == true else { return }
+        guard await settings.value(for: SettingsKey.intelligenceAutoSummarize, as: Bool.self) == true,
+            BackgroundGeneration.isAllowed()
+        else { return }
+        guard (try? await BackgroundGeneration.waitForQuiet(isCapturing: isCapturing)) != nil else { return }
         let service = IntelligenceService(transcripts: database.transcripts, attachments: database.attachments)
         guard await service.availability().isAvailable else { return }
         let existing = try? await database.notes.notes(for: id)

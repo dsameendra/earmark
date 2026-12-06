@@ -61,7 +61,7 @@ struct MeetingScreenTests {
         for _ in 0..<200 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
     }
 
-    @Test("the source choices are saved per app, and video is the policy Settings shows")
+    @Test("the source choices are saved per app, and video chosen here is not the automatic setting")
     func sources() async {
         let settings = InMemorySettingsStore()
         let model = model(ScreenCapture(), settings: settings)
@@ -73,7 +73,10 @@ struct MeetingScreenTests {
         let stored = await settings.value(for: SettingsKey.meetingSources("zoom"), as: MeetingSourceChoice.self)
         #expect(stored?.computerAudio == .allApps)
         let policy = await settings.value(for: SettingsKey.meetingPolicy("browser"), as: MeetingPolicy.self)
-        #expect(policy?.recordVideo == true)
+        #expect(policy?.recordVideo != true, "automatic video is changed in Settings only")
+        let video = await settings.value(for: SettingsKey.meetingSources("browser"), as: MeetingSourceChoice.self)?.video
+        #expect(video == .meetingWindow)
+        #expect(model.videoChoice(for: .browser) == .meetingWindow)
         #expect(model.sourceChoice(for: .teams).computerAudio == .meetingApp)
     }
 
@@ -87,10 +90,11 @@ struct MeetingScreenTests {
         defer { following.cancel() }
         try? await Task.sleep(for: .milliseconds(50))
         await meetings.load()
-        meetings.chooseVideo(true, for: .zoom)
-        await settle { pane.policy(for: .zoom).recordVideo }
+        meetings.chooseVideo(false, for: .zoom)
+        pane.apply(.zoom) { $0.recordVideo = true }
         await pane.setBehavior(.autoTranscribe, for: .zoom)
         #expect(await settings.value(for: SettingsKey.meetingPolicy("zoom"), as: MeetingPolicy.self)?.recordVideo == true)
+        #expect(meetings.videoChoice(for: .zoom) == .off, "the choice for this app stands beside the automatic setting")
         await settings.set("gone-headset", for: SettingsKey.inputDeviceUID)
         await meetings.loadSources()
         #expect(meetings.microphoneName == "System Default (chosen device disconnected)")
@@ -163,7 +167,7 @@ struct MeetingScreenTests {
             let model = model(ScreenCapture(), settings: settings)
             await model.startCapture(.zoom, mode: .transcribeAndRecord, automatic: true)
             #expect(model.consentReminder == .zoom)
-            #expect(model.consentReminderDetail == (video ? MeetingSourceText.videoConsentNote : nil))
+            #expect(model.consentReminderDetail == (video ? MeetingSourceText.videoConsentNote(.meetingWindow) : nil))
         }
     }
 

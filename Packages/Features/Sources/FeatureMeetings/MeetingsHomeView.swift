@@ -123,7 +123,8 @@ struct MeetingMessages: View {
         if let pending = model.pendingRecording {
             RecordingConsentNotice(
                 onAcknowledge: { Task { await model.confirmConsent() } }, onCancel: { model.cancelConsent() },
-                detail: model.policy(for: pending.app).recordVideo ? MeetingSourceText.videoConsentNote : nil
+                detail: model.videoChoice(for: pending.app).isOn
+                    ? MeetingSourceText.videoConsentNote(model.videoChoice(for: pending.app)) : nil
             )
             .accessibilityHint("Acknowledge to start recording \(pending.app.title)")
         }
@@ -199,7 +200,13 @@ struct MeetingHeroCard: View {
             heading(current.app.occurrenceName, app: current.app) {
                 Text(current.phase == .starting ? "Starting…" : "Finishing…")
             }
-            ProgressView().controlSize(.small)
+            HStack(spacing: DSSpacing.md) {
+                ProgressView().controlSize(.small)
+                if current.phase == .starting {
+                    Button("Stop", systemImage: MeetingsSymbol.stop) { Task { await model.stopCapture() } }
+                        .accessibilityIdentifier("meetings.current.stopStarting")
+                }
+            }
         case .failed(let message):
             heading(current.app.occurrenceName, app: current.app) { Text(message).foregroundStyle(DSColor.danger) }
             ForEach(model.captureNotices, id: \.self) { CaptureNoticeRow(notice: $0) }
@@ -470,10 +477,34 @@ struct MeetingCard: View {
     let progress: Double?
     let onOpen: () -> Void
     @State private var thumbnail: CGImage?
+    @State private var confirmsAttach = false
     private var canOpen: Bool { row.meeting.transcriptID != nil || row.isInProgress }
     private var hasVideo: Bool { row.meeting.recording?.tracks.contains { $0.role == .video } ?? false }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: DSSpacing.xs) {
+            card
+            if row.hasSilentVideo, progress == nil { attachVideo }
+        }
+    }
+
+    private var attachVideo: some View {
+        Button(model.attachingVideo == row.id ? "Adding video…" : "Attach video") { confirmsAttach = true }
+            .buttonStyle(.link).font(DSTypography.caption)
+            .disabled(model.attachingVideo != nil)
+            .accessibilityLabel("Attach video to \(row.title)")
+            .accessibilityIdentifier("meetings.row.\(row.id).attachVideo")
+            .confirmationDialog("Attach the video to this transcript?", isPresented: $confirmsAttach) {
+                Button("Attach video") { Task { await model.attachVideo(row) } }
+                    .accessibilityIdentifier("meetings.attachVideo.confirm")
+                Button("Cancel", role: .cancel) {}
+                    .accessibilityIdentifier("meetings.attachVideo.cancel")
+            } message: {
+                Text("Sync is approximate: the video's start time may not have been saved, so picture and sound can be out of step.")
+            }
+    }
+
+    @ViewBuilder private var card: some View {
         if canOpen {
             Button(action: onOpen) { content }
                 .buttonStyle(.dsCard(radius: DSRadius.large))

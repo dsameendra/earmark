@@ -11,26 +11,25 @@ public enum VideoRecordingError: Error, Equatable, Sendable {
     case writerFailed(String)
 }
 
-/// Opt-in meeting-window video (MTG-AC-09): `SCStream` of the app's largest on-screen window encoded to HEVC `.mov` with
+/// Opt-in meeting video (MTG-AC-09): `SCStream` of the meeting app's window, or of what was picked, encoded to HEVC `.mov` with
 /// `AVAssetWriter` (10 s movie fragments so an interrupted file stays playable). The first `start` triggers the Screen
 /// Recording permission prompt: the permission is needed only at that moment, never at launch.
 ///
 /// Compile-checked only: ScreenCaptureKit behaviour, the TCC prompt and HEVC output are unverified on a real meeting.
 public final class ScreenCaptureVideoRecorder: MeetingVideoRecording, @unchecked Sendable {
     private let signatures: [MeetingAppSignature]
-    private let framesPerSecond: Int
     private let encoding: @Sendable () async -> VideoEncoding
     private let lock = OSAllocatedUnfairLock()
     private var stream: SCStream?
     private var output: FrameWriter?
+    private var watcher: Task<Void, Never>?
     private let broadcaster = Broadcaster<VideoStreamEvent>()
 
     public init(
-        signatures: [MeetingAppSignature] = MeetingAppSignature.defaults, framesPerSecond: Int = 10,
+        signatures: [MeetingAppSignature] = MeetingAppSignature.defaults,
         encoding: @escaping @Sendable () async -> VideoEncoding = { .standard }
     ) {
         self.signatures = signatures
-        self.framesPerSecond = framesPerSecond
         self.encoding = encoding
     }
 
@@ -80,41 +79,62 @@ public final class ScreenCaptureVideoRecorder: MeetingVideoRecording, @unchecked
     }
 
     public func start(app: MeetingApp, targetBundleID: String?, to url: URL) async throws {
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        let onScreen = content.windows.filter(\.isOnScreen)
-        let candidates = onScreen.map { window in
-            WindowCandidate(
-                bundleID: window.owningApplication?.bundleIdentifier ?? "", title: window.title ?? "",
-                width: window.frame.width, height: window.frame.height)
-        }
-        guard let index = Self.chooseWindow(candidates, app: app, targetBundleID: targetBundleID, signatures: signatures) else {
-            throw VideoRecordingError.noMeetingWindow
-        }
-        let window = onScreen[index]
-        let filter = SCContentFilter(desktopIndependentWindow: window)
-        // The window frame is in points: record its pixels (Retina), up to the quality setting's long edge.
-        let chosen = await encoding()
-        let scale = Double(filter.pointPixelScale)
-        let longEdge = max(window.frame.width, window.frame.height) * scale
-        let fit = min(1, Double(chosen.maxLongEdge) / longEdge) * scale
-        let width = Int(window.frame.width * fit) / 2 * 2
-        let height = Int(window.frame.height * fit) / 2 * 2
-        let writer = try FrameWriter(url: url, width: width, height: height, bitRate: chosen.bitRate, events: broadcaster)
+        _ = try await start(source: .meetingWindow, app: app, targetBundleID: targetBundleID, to: url)
+    }
 
-        let configuration = SCStreamConfiguration()
-        configuration.width = width
-        configuration.height = height
-        configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(framesPerSecond))
-        configuration.pixelFormat = kCVPixelFormatType_32BGRA
-        configuration.showsCursor = true
-        configuration.capturesAudio = false
-        let stream = SCStream(filter: filter, configuration: configuration, delegate: writer)
+    /// A picked source goes straight to the stream: nothing here may look at the window list through ScreenCaptureKit or
+    /// ask for a permission, either of which could prompt (spike S1).
+    public func start(source: VideoSource, app: MeetingApp, targetBundleID: String?, to url: URL) async throws -> String? {
+        switch source {
+        case .picked(let content):
+            guard let filter = content.filter else { throw VideoRecordingError.noMeetingWindow }
+            let window = content.kind == .window ? filter.includedWindows.first?.windowID : nil
+            try await run(filter, watching: window, to: url)
+            return content.label
+        case .meetingWindow:
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            let onScreen = content.windows.filter(\.isOnScreen)
+            let candidates = onScreen.map { window in
+                WindowCandidate(
+                    bundleID: window.owningApplication?.bundleIdentifier ?? "", title: window.title ?? "",
+                    width: window.frame.width, height: window.frame.height)
+            }
+            guard let index = Self.chooseWindow(candidates, app: app, targetBundleID: targetBundleID, signatures: signatures)
+            else { throw VideoRecordingError.noMeetingWindow }
+            let window = onScreen[index]
+            try await run(SCContentFilter(desktopIndependentWindow: window), watching: window.windowID, to: url)
+            return window.owningApplication.map { "\($0.applicationName) window" }
+        }
+    }
+
+    /// Compile-checked only: the stream, its frame statuses and the window watch are untried on hardware.
+    private func run(_ filter: SCContentFilter, watching window: CGWindowID?, to url: URL) async throws {
+        let chosen = await encoding()
+        let writer = try FrameWriter(url: url, encoding: chosen, events: broadcaster)
+        let stream = SCStream(filter: filter, configuration: chosen.streamConfiguration(), delegate: writer)
         try stream.addStreamOutput(writer, type: .screen, sampleHandlerQueue: writer.queue)
         try await stream.startCapture()
+        let watcher = window.map { id in
+            Task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(1))
+                    if Task.isCancelled { break }
+                    writer.look(Self.presence(of: id))
+                }
+            }
+        }
         lock.withLock {
             self.stream = stream
             self.output = writer
+            self.watcher = watcher
         }
+    }
+
+    /// The window list answers without a permission (names are left out of it then, which are not needed here).
+    private static func presence(of id: CGWindowID) -> WindowPresence {
+        guard let list = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]], let info = list.first
+        else { return .gone }
+        return (info[kCGWindowIsOnscreen as String] as? Bool) == true ? .onScreen : .offScreen
     }
 
     public func firstFrameHostSeconds() async -> Double? {
@@ -131,6 +151,8 @@ public final class ScreenCaptureVideoRecorder: MeetingVideoRecording, @unchecked
             defer {
                 self.stream = nil
                 self.output = nil
+                self.watcher?.cancel()
+                self.watcher = nil
             }
             return (self.stream, self.output)
         }
@@ -158,18 +180,19 @@ private final class FrameWriter: NSObject, SCStreamOutput, SCStreamDelegate, @un
         return CIContext().pngRepresentation(of: CIImage(cvPixelBuffer: buffer), format: .RGBA8, colorSpace: space)
     }
     private let events: Broadcaster<VideoStreamEvent>
+    private let monitor = OSAllocatedUnfairLock(initialState: VideoWindowMonitor())
 
-    init(url: URL, width: Int, height: Int, bitRate: Int, events: Broadcaster<VideoStreamEvent>) throws {
+    /// What the window list says now.
+    func look(_ presence: WindowPresence) {
+        if let event = monitor.withLock({ $0.window(presence) }) { events.send(event) }
+    }
+
+    init(url: URL, encoding: VideoEncoding, events: Broadcaster<VideoStreamEvent>) throws {
         self.events = events
         try? FileManager.default.removeItem(at: url)
         writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         writer.movieFragmentInterval = CMTime(seconds: 10, preferredTimescale: 600)
-        input = AVAssetWriterInput(
-            mediaType: .video,
-            outputSettings: [
-                AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: width, AVVideoHeightKey: height,
-                AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: bitRate],
-            ])
+        input = AVAssetWriterInput(mediaType: .video, outputSettings: encoding.writerSettings())
         input.expectsMediaDataInRealTime = true
         guard writer.canAdd(input) else { throw VideoRecordingError.writerFailed("cannot add video input") }
         writer.add(input)
@@ -179,7 +202,7 @@ private final class FrameWriter: NSObject, SCStreamOutput, SCStreamDelegate, @un
 
     /// macOS ended the stream: the window closed, sharing was stopped from the menu bar, or capture failed.
     func stream(_ stream: SCStream, didStopWithError error: any Error) {
-        events.send(.failed(error.localizedDescription))
+        events.send(VideoWindowMonitor.stopped(error))
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
@@ -189,12 +212,14 @@ private final class FrameWriter: NSObject, SCStreamOutput, SCStreamDelegate, @un
             events.send(.failed(writer.error?.localizedDescription ?? "the video file failed"))
         }
         guard type == .screen, sampleBuffer.isValid, writer.status == .writing else { return }
-        // Only complete frames carry pixel data (idle/blank frames are status-only).
         guard
             let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false)
                 as? [[SCStreamFrameInfo: Any]],
-            let raw = attachments.first?[.status] as? Int, SCFrameStatus(rawValue: raw) == .complete
+            let raw = attachments.first?[.status] as? Int, let status = SCFrameStatus(rawValue: raw)
         else { return }
+        if let event = monitor.withLock({ $0.frame(status) }) { events.send(event) }
+        // Only complete frames carry pixel data (idle and blank frames are status-only).
+        guard status == .complete else { return }
         if !sessionStarted {
             writer.startSession(atSourceTime: sampleBuffer.presentationTimeStamp)
             sessionStarted = true

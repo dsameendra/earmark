@@ -109,6 +109,12 @@ public final class StorageSettingsModel {
     public private(set) var breakdown: StorageBreakdown?
     public private(set) var lastFreedBytes: Int64?
     public private(set) var lastPurged: Int?
+    /// "Show thumbnails", the grid size and what a recording with slides shows (N7).
+    public let showThumbnails: Pref<Bool>
+    public let prefersVideoFrame: Pref<Bool>
+    public let thumbnailGridSize: Pref<String>
+    public private(set) var thumbnailBytes: Int64?
+    @ObservationIgnored private let thumbnails: ThumbnailService?
     @ObservationIgnored private let purger: MediaPurger?
     /// A move waiting for the user's confirmation.
     public private(set) var pendingMove: PendingLibraryMove?
@@ -128,13 +134,17 @@ public final class StorageSettingsModel {
 
     public init(
         store: any SettingsStore, models: any ModelManaging, transcripts: (any TranscriptRepository)?,
-        purger: MediaPurger? = nil, clearCaches: @escaping @Sendable () async -> Int64,
+        purger: MediaPurger? = nil, clearCaches: @escaping @Sendable () async -> Int64, thumbnails: ThumbnailService? = nil,
         defaultBase: URL = LibraryLocation.defaultBase,
         cachesDirectory: URL? = SettingsDependencies.defaultCachesDirectory,
         databaseFiles: [URL] = LibraryLocation.databaseFiles,
         activate: @escaping @Sendable (URL) -> Void = { LibraryLocation.use(base: $0) }
     ) {
         self.purger = purger
+        self.thumbnails = thumbnails
+        showThumbnails = Pref(SettingsKey.libraryShowThumbnails, default: true, store: store)
+        prefersVideoFrame = Pref(SettingsKey.libraryThumbnailPrefersVideo, default: false, store: store)
+        thumbnailGridSize = Pref(SettingsKey.libraryGridDensity, default: "comfortable", store: store)
         self.models = models
         self.transcripts = transcripts
         clearCachesAction = clearCaches
@@ -164,6 +174,9 @@ public final class StorageSettingsModel {
         await libraryLocation.load()
         await meetingLocation.load()
         await retentionDays.load()
+        await showThumbnails.load()
+        await prefersVideoFrame.load()
+        await thumbnailGridSize.load()
         modelUsage = await models.diskUsage()
         await refreshBreakdown()
     }
@@ -180,6 +193,20 @@ public final class StorageSettingsModel {
                 caches: caches.map { DiskMeasure.bytes(of: $0) } ?? 0)
         }.value
     }
+
+    public var hasThumbnails: Bool { thumbnails != nil }
+
+    /// Removes every thumbnail; they are made again when a card needs one.
+    public func clearThumbnails() async {
+        await thumbnails?.clearAll()
+        await refreshThumbnailBytes()
+        await refreshBreakdown()
+    }
+
+    public func refreshThumbnailBytes() async { thumbnailBytes = await thumbnails?.cacheBytes() }
+
+    /// "18 MB used" and the limit.
+    public var thumbnailLimit: Int64 { thumbnails?.cacheByteLimit ?? 0 }
 
     public func clearCaches() async {
         lastFreedBytes = await clearCachesAction()
@@ -230,6 +257,8 @@ public final class StorageSettingsModel {
         await libraryLocation.set(pending.toDefault ? "" : plan.destination.path)
         activate(base)
         pendingMove = nil
+        // Thumbnails were made from the old paths: they are removed with the move and made again where the files now are.
+        await thumbnails?.clearAll()
         movedNotice = "Library moved. New meeting recordings use the new folder after you restart Earmark."
         await refreshBreakdown()
     }

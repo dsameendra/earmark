@@ -61,6 +61,16 @@ public final class LibraryModel {
     public private(set) var availableSpeakers: [String] = []
     public private(set) var availableLanguages: [LanguageCode] = []
 
+    // MARK: Thumbnails (N7)
+
+    /// "Show thumbnails" (off for screen sharing): nothing is read, made or shown while it is off.
+    public private(set) var showsThumbnails = true
+    public private(set) var density: LibraryDensity = .comfortable
+    /// A recording with slides and video shows a video frame instead of the first slide.
+    public private(set) var prefersVideoFrame = false
+    /// Bumped when thumbnails were removed or changed, so visible cards ask again.
+    public private(set) var thumbnailRevision = 0
+
     public static let defaultRetentionDays = 30
     public static let retentionOptions = [7, 14, 30, 60, 90, 0]
 
@@ -87,9 +97,11 @@ public final class LibraryModel {
     }
 
     private var purger: MediaPurger {
-        MediaPurger(
+        var removeThumbnails: (@Sendable ([TranscriptID]) async -> Void)?
+        if let service = services.thumbnails { removeThumbnails = { ids in await service.remove(ids) } }
+        return MediaPurger(
             transcripts: services.transcripts, media: services.media, meetings: services.meetings, roots: services.mediaRoots,
-            attachments: services.workspace.attachmentPurge)
+            attachments: services.workspace.attachmentPurge, thumbnails: removeThumbnails)
     }
 
     // MARK: Query
@@ -175,6 +187,7 @@ public final class LibraryModel {
         }
         collapsedGroups = Set(await services.settings.value(for: SettingsKey.libraryCollapsedGroups, as: [String].self) ?? [])
         showsFolders = await services.settings.value(for: SettingsKey.libraryShowFolders, as: Bool.self) ?? true
+        await loadThumbnailPreferences()
         await reloadFolders()
         await purgeExpired()
         await reload()
@@ -460,6 +473,7 @@ public final class LibraryModel {
             switch event {
             case .libraryChanged: await refresh()
             case .foldersChanged: await reloadFolders()
+            case .attachmentsChanged(let id): await invalidateThumbnails([id])
             default: break
             }
         }
@@ -574,6 +588,92 @@ public final class LibraryModel {
 
     public func openFolder(_ id: FolderID?) { filters.folderID = id }
 
+    // MARK: Thumbnails
+
+    private func loadThumbnailPreferences() async {
+        showsThumbnails = await services.settings.value(for: SettingsKey.libraryShowThumbnails, as: Bool.self) ?? true
+        prefersVideoFrame = await services.settings.value(for: SettingsKey.libraryThumbnailPrefersVideo, as: Bool.self) ?? false
+        if let raw = await services.settings.value(for: SettingsKey.libraryGridDensity, as: String.self), let value = LibraryDensity(rawValue: raw) {
+            density = value
+        }
+    }
+
+    /// Follows the three thumbnail settings, so a change in the Settings window shows in an open Library at once.
+    public func watchThumbnailSettings() async {
+        let keys = [SettingsKey.libraryShowThumbnails, SettingsKey.libraryGridDensity, SettingsKey.libraryThumbnailPrefersVideo]
+        let streams = keys.map { services.settings.changes(for: $0) }
+        await withTaskGroup(of: Void.self) { group in
+            for stream in streams {
+                group.addTask { [weak self] in
+                    for await _ in stream { await self?.loadThumbnailPreferences() }
+                }
+            }
+        }
+    }
+
+    public func setShowsThumbnails(_ on: Bool) async {
+        showsThumbnails = on
+        await services.settings.set(on, for: SettingsKey.libraryShowThumbnails)
+    }
+
+    public func setDensity(_ value: LibraryDensity) async {
+        density = value
+        await services.settings.set(value.rawValue, for: SettingsKey.libraryGridDensity)
+    }
+
+    public func setPrefersVideoFrame(_ on: Bool) async {
+        prefersVideoFrame = on
+        await services.settings.set(on, for: SettingsKey.libraryThumbnailPrefersVideo)
+    }
+
+    /// A thumbnail already in memory; nil while thumbnails are hidden.
+    public func cachedThumbnail(for item: Transcript) -> Thumbnail? {
+        guard showsThumbnails else { return nil }
+        return services.thumbnails?.cached(item.id, preferVideoFrame: prefersVideoFrame)
+    }
+
+    /// Makes (or reads) the thumbnail. Does nothing while thumbnails are hidden. nil when cancelled.
+    public func loadThumbnail(for item: Transcript) async -> Thumbnail? {
+        guard showsThumbnails else { return nil }
+        guard let service = services.thumbnails else { return Thumbnail.glyph(.placeholder, glyph(for: item)) }
+        return await service.load(item, preferVideoFrame: prefersVideoFrame)
+    }
+
+    /// The kind of thumbnail a card shows, spoken by VoiceOver ("first slide", "waveform").
+    public func thumbnailKindName(for item: Transcript) -> String {
+        guard showsThumbnails else { return "no thumbnail" }
+        let kind = services.thumbnails?.cached(item.id, preferVideoFrame: prefersVideoFrame)?.kind ?? .placeholder
+        return "\(kind.accessibilityName) thumbnail"
+    }
+
+    public func cardAccessibilityLabel(for item: Transcript, duration: String, source: String) -> String {
+        "\(item.title), \(source), \(thumbnailKindName(for: item)), \(duration)"
+    }
+
+    /// What a card asks again for: the transcript, a removal or change, and the slides-or-video choice.
+    public func thumbnailTaskID(for item: Transcript) -> String { "\(item.id)|\(thumbnailRevision)|\(showsThumbnails)|\(prefersVideoFrame)" }
+
+    /// The glyph for a card with no picture.
+    public func glyph(for item: Transcript) -> ThumbnailGlyph {
+        switch item.source {
+        case .liveCaptions: .captions
+        case .dictation: .dictation
+        case .file, .meeting: item.mediaAssetID == nil ? .document : .audio
+        }
+    }
+
+    /// The newest transcripts in a folder, for its collage.
+    public func folderPreview(_ id: FolderID, limit: Int = 4) async -> [Transcript] {
+        let found = (try? await transcripts.list(LibraryQuery(folderID: id, sort: .createdDesc))) ?? []
+        return Array(found.prefix(limit))
+    }
+
+    /// Media or slides changed: the old thumbnail is removed and visible cards ask again.
+    public func invalidateThumbnails(_ ids: [TranscriptID]) async {
+        await services.thumbnails?.remove(ids)
+        thumbnailRevision += 1
+    }
+
     // MARK: Missing media (LIB-AC-10)
 
     /// Checks (once per row, lazily) whether referenced media can still be resolved.
@@ -606,6 +706,7 @@ public final class LibraryModel {
             try await media.save(asset)
             mediaStates[item.id] = .available
             errorMessage = nil
+            await invalidateThumbnails([item.id])
         } catch {
             errorMessage = String(describing: error)
         }

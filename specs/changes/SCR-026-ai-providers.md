@@ -361,6 +361,18 @@ WHEN the app runs THE SYSTEM SHALL make no network request except model download
 - `AIProviderManaging.suggestedModels(for:)`: Earmark's own model table, no network, shown until the account's list has been fetched (the list is fetched only after Test Key or Test Again, never when a page opens).
 - **Image seam (for a later batch that attaches a screen or slide to a chat message):** `AIImageAttachment`, `ChatRequest.images` (always empty today), `AIProviderID.canReadImages` (false for every provider until a backend sends images) and `AIProviderIssue.imagesNotSupported`. `IntelligenceService.answer` refuses a request with images for a provider that cannot read them, before anything is sent. The consent sheet lists images under "Leaves this Mac" only for a provider with `canReadImages`; raise `AIConsent.currentVersion` when the first backend turns it on, so users are asked again.
 
+## Added in phase A5 (Codex and Sign in with ChatGPT)
+
+The amendment this document foresaw for D4:
+
+- `AIProviderID.chatGPTPlan` (raw value `chatgpt-plan`, the Settings row identifier it already had) and `usesSignIn`.
+- `AIProviderIssue.needsApproval`: Sign in with ChatGPT needs a client ID and addresses that OpenAI has not given Earmark. They are one value in `Intelligence`, `ChatGPTSignInConfig.approved`, which is nil; while nil nothing can be started and nothing contacts OpenAI.
+- `AIProviderManaging.signIn(_:)` and `signOut(_:)` (defaults: `status(of:)` and nothing).
+- `AIFeatures.Flag.chatGPTPlan`, off in `releaseDefaults`, like the two command-line flags.
+- The Settings list now has one row per `AIProviderID`; the placeholder `Row.chatGPTPlan` is gone.
+- Codex uses no further contract change. `AIProviderIssue.unsafe` is also what Codex reports when a feature that must be off still reads on (see the plan, section 11).
+- Network guard: a listener bound to 127.0.0.1 (`LoopbackCallbackReceiver.swift`) is allowed to use `NWListener`, nothing else new.
+
 ## Not included
 
-A `chatGPTPlan` provider (Sign in with ChatGPT). If the owner approves it (D4), it is one more `AIProviderID` case plus sign-in methods on `AIProviderManaging`, as an amendment here.
+OpenAI's approval, the real client ID and addresses, and a token revocation call at sign-out (sign-out forgets the tokens locally only).

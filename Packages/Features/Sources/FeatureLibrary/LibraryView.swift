@@ -10,6 +10,7 @@ public struct LibraryView: View {
     private let searchFocusToken: Int
     @FocusState private var searchFocused: Bool
     @Environment(\.shellLayout) private var shell
+    @Environment(\.exportTranscripts) private var exportTranscripts
     private let onOpenTranscript: (TranscriptID) -> Void
 
     @State private var confirmPurge = false
@@ -43,6 +44,7 @@ public struct LibraryView: View {
                 .frame(maxWidth: .infinity, alignment: .leading).padding(DSSpacing.lg)
                 .accessibilityIdentifier("library.retention")
             }
+            if !model.showsThumbnails { ThumbnailsHiddenBanner(model: model) }
             if model.showsFolderCards { FolderCardsRow(model: model) { isCreatingFolder = true } }
             if model.mode == .library, let id = model.filters.folderID { FolderBreadcrumb(model: model, folderID: id) }
             if model.layout == .list && !model.items.isEmpty { LibraryColumnsHeader(isSelecting: model.isSelecting) }
@@ -100,6 +102,7 @@ public struct LibraryView: View {
         .dsAnimation(.glide, value: model.newlyAddedIDs)
         .task { await model.watchJobCompletions() }
         .task { await model.watchWorkspace() }
+        .task { await model.watchThumbnailSettings() }
     }
 
     @ViewBuilder private var content: some View {
@@ -196,7 +199,7 @@ public struct LibraryView: View {
     private var grid: some View {
         ScrollView {
             LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 220), spacing: DSSpacing.md)], spacing: DSSpacing.md, pinnedViews: [.sectionHeaders]
+                columns: [GridItem(.adaptive(minimum: model.density.minimumCardWidth), spacing: DSSpacing.md)], spacing: DSSpacing.md, pinnedViews: [.sectionHeaders]
             ) {
                 ForEach(model.groups) { group in
                     Section {
@@ -266,6 +269,7 @@ public struct LibraryView: View {
             Button(item.pinOrder == nil ? "Pin to Sidebar" : "Unpin from Sidebar", systemImage: item.pinOrder == nil ? "pin" : "pin.slash") {
                 Task { await model.togglePin(transcript: item.id) }
             }
+            Button("Export…", systemImage: "square.and.arrow.up") { exportTranscripts(ids) }  // stock-chrome: export glyph
             Button("Duplicate", systemImage: "plus.square.on.square") { Task { await model.duplicate(item.id) } }
             Menu("Move to Folder", symbol: .folder) {
                 Button("Library Root") { Task { await model.move(ids, to: nil) } }
@@ -355,6 +359,8 @@ public struct LibraryView: View {
                 .accessibilityLabel("Group by")
             }
             ToolbarSpacer(.fixed)
+            ToolbarItem { LibraryViewMenu(model: model) }
+            ToolbarSpacer(.fixed)
             ToolbarItem { LibrarySelectToolbar(model: model, confirmPurge: $confirmPurge) }
         } else {
             ToolbarItem {
@@ -376,6 +382,8 @@ public struct LibraryView: View {
                 .accessibilityHint("How long deleted items are kept before they are removed")
             }
             ToolbarSpacer(.fixed)
+            ToolbarItem { LibraryViewMenu(model: model) }
+            ToolbarSpacer(.fixed)
             ToolbarItem { LibrarySelectToolbar(model: model, confirmPurge: $confirmPurge) }
         }
     }
@@ -393,6 +401,8 @@ extension LibraryView {
             .keyboardShortcut(.delete, modifiers: .command)
             .disabled(!model.isSelecting || model.selection.isEmpty)
             Button("Done") { model.setSelecting(false) }.keyboardShortcut(.escape, modifiers: []).disabled(!model.isSelecting)
+            Button("Show Thumbnails") { Task { await model.setShowsThumbnails(!model.showsThumbnails) } }
+                .keyboardShortcut("t", modifiers: [.command, .option])
         }
         .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
     }
@@ -403,6 +413,7 @@ extension LibraryView {
 /// are not observation-tracked.
 struct LibrarySelectToolbar: View {
     let model: LibraryModel
+    @Environment(\.exportTranscripts) private var exportTranscripts
     @Binding var confirmPurge: Bool
 
     var body: some View {
@@ -432,6 +443,11 @@ struct LibrarySelectToolbar: View {
             } label: { DSToolbarLabel("Move to folder", symbol: .folder, iconOnly: true) }
                 .labelStyle(.iconOnly).dsToolbarControl().help("Move the selected transcripts to a folder")
                 .accessibilityIdentifier("library.moveSelection")
+            Button { exportTranscripts(Array(model.selection)) } label: {
+                DSToolbarLabel("Export", symbol: .export, iconOnly: true)
+            }
+            .labelStyle(.iconOnly).dsToolbarControl().help("Export the selected transcripts")
+            .accessibilityIdentifier("library.exportSelection")
             Button { Task { await model.pinSelected() } } label: {
                 DSToolbarLabel(model.selectionIsPinned ? "Unpin" : "Pin", systemImage: model.selectionIsPinned ? "pin.slash" : "pin", iconOnly: true)  // stock-chrome: pin
             }
@@ -499,5 +515,61 @@ private struct UndoToast: View {
 private extension View {
     @ViewBuilder func toolbarLabelStyle(iconOnly: Bool) -> some View {
         if iconOnly { labelStyle(.iconOnly) } else { labelStyle(.titleAndIcon) }
+    }
+}
+
+
+/// The View menu: grid size, thumbnails on or off (Option-Command-T, for a screen share) and what a recording with slides shows.
+/// Its own view, because toolbar closures are not observation-tracked.
+struct LibraryViewMenu: View {
+    let model: LibraryModel
+
+    var body: some View {
+        Menu {
+            Picker("Grid size", selection: Binding(get: { model.density }, set: { value in Task { await model.setDensity(value) } })) {
+                ForEach(LibraryDensity.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.inline)
+            Divider()
+            Toggle("Show Thumbnails", isOn: Binding(get: { model.showsThumbnails }, set: { on in Task { await model.setShowsThumbnails(on) } }))
+                .keyboardShortcut("t", modifiers: [.command, .option])
+            Picker(
+                "Recordings with slides",
+                selection: Binding(get: { model.prefersVideoFrame }, set: { on in Task { await model.setPrefersVideoFrame(on) } })
+            ) {
+                Text("First slide").tag(false)
+                Text("Video frame").tag(true)
+            }
+            .pickerStyle(.inline)
+            .disabled(!model.showsThumbnails)
+        } label: {
+            DSToolbarLabel("View", systemImage: "slider.horizontal.3")  // stock-chrome: view options
+        }
+        .labelStyle(.titleAndIcon)
+        .dsToolbarControl()
+        .help("Grid size and thumbnails")
+        .accessibilityIdentifier("library.view")
+    }
+}
+
+/// Shown while thumbnails are off, with a button to turn them back on.
+struct ThumbnailsHiddenBanner: View {
+    let model: LibraryModel
+
+    var body: some View {
+        HStack(spacing: DSSpacing.sm) {
+            Image(systemName: "eye.slash").accessibilityHidden(true)  // stock-chrome: hidden state glyph
+            Text("Thumbnails are hidden.").font(DSTypography.caption)
+            Spacer()
+            Button("Show") { Task { await model.setShowsThumbnails(true) } }
+                .buttonStyle(.dsLink)
+                .accessibilityIdentifier("library.thumbnails.show")
+        }
+        .foregroundStyle(DSColor.secondaryText)
+        .padding(.horizontal, DSSpacing.lg).padding(.vertical, DSSpacing.sm)
+        .background(DSColor.accentTint, in: RoundedRectangle(cornerRadius: DSRadius.medium, style: .continuous))
+        .padding(.horizontal, DSSpacing.lg).padding(.top, DSSpacing.sm)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("library.thumbnails.hidden")
     }
 }

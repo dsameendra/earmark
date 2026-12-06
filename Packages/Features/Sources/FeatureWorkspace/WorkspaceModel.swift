@@ -26,6 +26,8 @@ public final class WorkspaceModel {
     public let notes: NotesModel
     public let chat: ChatModel
     public let files: FilesModel
+    /// Automatic slide capture while a meeting records video (1.2.4 N4).
+    @ObservationIgnored public let autoSlides = AutoSlideCapture()
 
     /// For summaries (notes and files); chat has its own, because each may use a different provider.
     public private(set) var availability: IntelligenceAvailability = .unavailable(.osTooOld)
@@ -77,6 +79,7 @@ public final class WorkspaceModel {
         chat = ChatModel.shared(for: transcriptID, services: services)
         files = FilesModel(transcriptID: transcriptID, services: services)
         bindChat()
+        autoSlides.workspace = self
     }
 
     /// The conversation is shared between pages: whichever page is showing it supplies its notes.
@@ -134,6 +137,7 @@ public final class WorkspaceModel {
             await chat.pageClosed()
         }
         await notes.flush()
+        await autoSlides.stop()
     }
 
     public func refreshTranscript() async {
@@ -166,6 +170,8 @@ public final class WorkspaceModel {
         }
         if !choices.contains(summariesRoute.provider) { choices.append(summariesRoute.provider) }
         writeWithChoices = choices
+        chat.chatRoute = chatRoute
+        await chat.refreshPictureConsent()
         chat.appleCanTakeOver = appleCanTakeOver
         notes.appleCanTakeOver = appleCanTakeOver
         files.appleCanTakeOver = appleCanTakeOver
@@ -205,6 +211,8 @@ public final class WorkspaceModel {
     /// Whatever was typed on the draft after its page was moved goes to the final transcript before opening it.
     private func supersede(by final: TranscriptID, staysIfUnmoved: Bool = false) async {
         await notes.flush()
+        // Deletions still waiting for their Undo time are done before the pages move to the final transcript.
+        await autoSlides.flush()
         let repository = services.workspace.notes
         // Everything still on the draft was written on the live clock.
         let offset = await services.settings.value(for: SettingsKey.meetingLiveStartOffset(transcriptID), as: TimeInterval.self) ?? 0
@@ -228,6 +236,7 @@ public final class WorkspaceModel {
         do {
             try await repository.moveWorkspace(from: transcriptID, to: final)
             await AIProvenance(store: services.settings).move(from: transcriptID, to: final)
+            await services.workspace.chatPictures?.move(from: transcriptID, to: final)
             for message in asked {
                 var moved = LiveClock.shifting(message, by: offset)
                 guard moved.sources != message.sources else { continue }
@@ -325,6 +334,62 @@ public final class WorkspaceModel {
         if let draft = notice?.notesLeftOn { onSuperseded(draft) }
     }
 
+    // MARK: Attaching a screen or a slide to a question (SCR-028)
+
+    /// The current picture of the recorded window (a running meeting) or the frame at the playhead (a recording with video), as
+    /// PNG; nil when there is none. Set by the page that hosts this one. Only the recorded window: never the whole display.
+    @ObservationIgnored public var screenFrame: @MainActor () async -> Data? = { nil }
+    /// Why the screen cannot be attached right now, in words, or nil when it can. Read in a view body, so it may read observable
+    /// state of the host.
+    @ObservationIgnored public var screenUnavailableReason: @MainActor () -> String? = { "This recording has no video." }
+    /// Slides that can be attached: a deck with at least one page.
+    public var attachableDecks: [Attachment] { files.slideDecks.filter { $0.pageCount > 0 } }
+    public private(set) var isAttachingPicture = false
+
+    /// Why nothing can be attached, or nil when the screen or a slide can.
+    public var attachDisabledReason: String? {
+        guard screenUnavailableReason() != nil, attachableDecks.isEmpty else { return nil }
+        return isLive
+            ? "Turn on video to attach the screen, or add slides to attach one."
+            : "This recording has no video. Add slides to attach one."
+    }
+
+    /// "Screen at 12:48" in a running meeting, "Frame at 12:11" in a recording.
+    private func screenLabel() -> String {
+        let prefix = isLive ? "Screen at" : "Frame at"
+        guard let time = currentTime() else { return isLive ? "Screen now" : "Frame" }
+        return "\(prefix) \(NotesModel.timestamp(time).trimmingCharacters(in: CharacterSet(charactersIn: "[]")))"
+    }
+
+    public func attachScreen() async {
+        guard !isAttachingPicture else { return }
+        if let reason = screenUnavailableReason() {
+            chat.noteAttachFailure(reason)
+            return
+        }
+        isAttachingPicture = true
+        defer { isAttachingPicture = false }
+        let label = screenLabel()
+        guard let frame = await screenFrame() else {
+            chat.noteAttachFailure("The video has no picture yet. Try again in a moment.")
+            return
+        }
+        chat.attach(frame, kind: .screen, label: label)
+    }
+
+    /// A slide of `deck` as the picture of the next question.
+    public func attachSlide(of deck: Attachment, page: Int) async {
+        guard !isAttachingPicture else { return }
+        isAttachingPicture = true
+        defer { isAttachingPicture = false }
+        guard let location = await files.location(of: deck), let data = SlideSource(attachment: deck, location: location).pictureData(at: page)
+        else {
+            chat.noteAttachFailure("That slide could not be read, so nothing was attached.")
+            return
+        }
+        chat.attach(data, kind: .slide, label: "Slide \(page + 1)")
+    }
+
     // MARK: Summarise gating
 
     public var hasIntelligence: Bool { services.workspace.intelligence != nil }
@@ -401,7 +466,7 @@ public final class WorkspaceModel {
     }
 
     /// The deck captured pictures go to.
-    static let capturedDeckTitle = "Captured slides"
+    public static let capturedDeckTitle = "Captured slides"
 
     /// Adds a picture from the video to the captured deck and links it to `time` (SCR-024). Returns the slide's number,
     /// or nil when it could not be saved (`files.errorMessage` then says why).
@@ -410,18 +475,61 @@ public final class WorkspaceModel {
         let target = files.slideDecks.first { $0.kind == .images && $0.title == Self.capturedDeckTitle }
         guard let saved = await files.append(png, to: target?.id, title: Self.capturedDeckTitle) else { return nil }
         let page = saved.pageCount - 1
-        // Links that cannot be read are not replaced: that would drop every earlier slide's time.
-        if let time, var updated = try? await services.workspace.attachments.links(for: saved.id) {
-            updated.removeAll { abs($0.time - time) <= 0.5 }
-            updated.append(SlideLink(attachmentID: saved.id, page: page, time: time))
-            updated.sort { $0.time < $1.time }
-            try? await services.workspace.attachments.replaceLinks(updated, for: saved.id)
-        }
+        await linkSlide(of: saved.id, page: page, at: time)
         await refreshDeck()
         if let current = files.slideDecks.first(where: { $0.id == saved.id }) { await select(deck: current) }
         goTo(page: page)
         showSlides()
         return page + 1
+    }
+
+    /// The slide `page` of `deckID` is up from `time`. Links that cannot be read are not replaced: that would drop every earlier
+    /// slide's time.
+    func linkSlide(of deckID: AttachmentID, page: Int, at time: TimeInterval?) async {
+        guard let time, var updated = try? await services.workspace.attachments.links(for: deckID) else { return }
+        updated.removeAll { abs($0.time - time) <= 0.5 }
+        updated.append(SlideLink(attachmentID: deckID, page: page, time: time))
+        updated.sort { $0.time < $1.time }
+        try? await services.workspace.attachments.replaceLinks(updated, for: deckID)
+    }
+
+    func links(of deckID: AttachmentID) async throws -> [SlideLink] {
+        try await services.workspace.attachments.links(for: deckID)
+    }
+
+    /// The deck automatic captures go to, when it exists.
+    public var autoDeck: Attachment? {
+        files.slideDecks.first { $0.kind == .images && $0.title == AutoSlideCapture.deckTitle }
+    }
+
+    /// Adds a picture to the automatic deck and links it to `time`. Unlike a manual capture it does not move the stage or the
+    /// selected deck: the slide being read stays up, and the newest one is followed only by someone already on the last.
+    /// Returns the new page, or nil when it could not be saved.
+    func saveAutomaticSlide(_ png: Data, at time: TimeInterval?) async -> Int? {
+        await files.load()
+        guard let saved = await files.append(png, to: autoDeck?.id, title: AutoSlideCapture.deckTitle) else { return nil }
+        let newPage = saved.pageCount - 1
+        await linkSlide(of: saved.id, page: newPage, at: time)
+        let wasOnLast = deck?.id == saved.id && page == newPage - 1
+        await refreshDeck()
+        if wasOnLast { goTo(page: newPage) }
+        return newPage
+    }
+
+    /// Removes page `index` of the automatic deck and moves its links with it. True when the page is gone.
+    func removeSlidePage(_ index: Int, of deckID: AttachmentID) async -> Bool {
+        guard await files.removePage(index, of: deckID) != nil else { return false }
+        // Links of later pages move up with their pages; the removed page's own link goes.
+        if let current = try? await services.workspace.attachments.links(for: deckID) {
+            let moved = current.filter { $0.page != index }.map { link -> SlideLink in
+                var copy = link
+                if link.page > index { copy.page -= 1 }
+                return copy
+            }
+            try? await services.workspace.attachments.replaceLinks(moved, for: deckID)
+        }
+        await refreshDeck()
+        return true
     }
 
     public func clearLinks() async {

@@ -146,6 +146,10 @@ public final class ScreenCaptureVideoRecorder: MeetingVideoRecording, @unchecked
         lock.withLock { output }?.latestFramePNG()
     }
 
+    public func latestFrameGrid() async -> VideoFrameGrid? {
+        lock.withLock { output }?.latestGrid()
+    }
+
     public func stop() async throws {
         let (stream, writer) = lock.withLock { () -> (SCStream?, FrameWriter?) in
             defer {
@@ -178,6 +182,12 @@ private final class FrameWriter: NSObject, SCStreamOutput, SCStreamDelegate, @un
     func latestFramePNG() -> Data? {
         guard let buffer = newest.withLockUnchecked({ $0 }), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
         return CIContext().pngRepresentation(of: CIImage(cvPixelBuffer: buffer), format: .RGBA8, colorSpace: space)
+    }
+    /// A small grey grid of the newest picture, taken on demand from its brightness plane by sampling: no copy of the
+    /// picture and no encoding. Runs on the caller's thread, never on the writer's queue.
+    func latestGrid() -> VideoFrameGrid? {
+        guard let buffer = newest.withLockUnchecked({ $0 }) else { return nil }
+        return VideoFrameGrid.sample(buffer)
     }
     private let events: Broadcaster<VideoStreamEvent>
     private let monitor = OSAllocatedUnfairLock(initialState: VideoWindowMonitor())

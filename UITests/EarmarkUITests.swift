@@ -127,6 +127,14 @@ final class EarmarkUITests: XCTestCase {
         title.click()
         app.typeText("Release planning\r")
         capture(app, "meetings-running")
+        // N1: the divider takes focus and the arrow keys; a double-click returns it to the default width.
+        let divider = element(app, "meetings.panelDivider")
+        XCTAssertTrue(divider.exists)
+        divider.click()
+        divider.typeKey(.leftArrow, modifierFlags: [])
+        XCTAssertEqual(divider.value as? String, "386 points")
+        divider.doubleClick()
+        XCTAssertEqual(divider.value as? String, "370 points")
         element(app, "meetings.current.showTranscript").click()
         XCTAssertTrue(element(app, "meetings.liveTranscript").waitForNonExistence(timeout: 5))
         XCTAssertTrue(element(app, "meetings.inspector.note").exists)
@@ -299,14 +307,13 @@ final class EarmarkUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["Customize for this transcript only"].firstMatch.waitForExistence(timeout: 5))
         app.typeKey(.escape, modifierFlags: [])
         app.buttons["editor.export"].click()
-        let srt = app.buttons["export.format.srt"]
-        XCTAssertTrue(srt.waitForExistence(timeout: 5))
-        srt.click()
+        // The N6 sheet: a format menu per item (the transcript's holds the subtitle formats), the file preview and Export.
+        let transcriptFormat = app.menuButtons["export.format.transcript"]
+        XCTAssertTrue(transcriptFormat.waitForExistence(timeout: 5))
+        transcriptFormat.click()
+        app.menuItems["SubRip (.srt)"].click()
         XCTAssertTrue(app.buttons["export.save"].exists)
-        let presetName = app.textFields["export.presetName"]
-        if presetName.waitForExistence(timeout: 3) {
-            presetName.click()
-        }
+        XCTAssertTrue(app.descendants(matching: .any)["export.preview"].exists)
         capture(app, "export-\(appearance)")
         app.typeKey(.escape, modifierFlags: [])
         app.typeKey("k", modifierFlags: .command)

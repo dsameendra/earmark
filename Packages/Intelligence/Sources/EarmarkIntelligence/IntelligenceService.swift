@@ -127,10 +127,9 @@ public struct IntelligenceService: IntelligenceServicing {
     public func answer(_ request: ChatRequest) -> AsyncThrowingStream<ChatEvent, any Error> {
         stream { continuation in
             let resolved = try await providers.resolve(.chat, override: request.providerOverride)
-            // An image leaves the Mac like text does, and only a backend written for it may send one.
-            if !request.images.isEmpty, !resolved.route.provider.canReadImages {
-                throw IntelligenceError.unavailable(.provider(resolved.route.provider, .imagesNotSupported))
-            }
+            // A picture is sent as a picture only to a provider that reads them and that the user allowed it for; every other
+            // provider gets the text read from it on this Mac. Either way, or the request fails here and nothing is sent.
+            let pictures = try await pictures(for: request.images, route: resolved.route)
             let model = resolved.model
             continuation.yield(.started(resolved.route))
             let (lines, language) = try await loadTranscript(request.transcriptID)
@@ -142,11 +141,59 @@ public struct IntelligenceService: IntelligenceServicing {
                 }
             }
             let material = ChatEngine.Material(lines: lines, notes: request.notesMarkdown, files: files, languageCode: language)
-            for try await event in ChatEngine(model: model).answer(request: request, material: material) {
+            for try await event in ChatEngine(model: model).answer(request: request, material: material, pictures: pictures) {
                 if case .finished = event, let usage = resolved.meter.usage { continuation.yield(.usage(usage)) }
                 continuation.yield(Self.cleaned(event))
             }
             try Task.checkCancellation()
+        }
+    }
+
+    /// What one question carries from the screen (SCR-028). Nothing about a picture or the text read from it is logged.
+    private func pictures(for images: [AIImageAttachment], route: AIRoute) async throws -> ChatPictures {
+        guard !images.isEmpty else { return ChatPictures() }
+        let provider = route.provider
+        guard images.count <= PictureLimits.maxPictures else {
+            throw IntelligenceError.failed("Too many pictures are attached. Send at most \(PictureLimits.maxPictures).")
+        }
+        if provider.canReadImages {
+            guard await providers.imageConsent(provider) != nil else {
+                throw IntelligenceError.unavailable(.provider(provider, .imageConsentNeeded))
+            }
+            do {
+                return ChatPictures(images: try images.map { try PicturePreparation.prepare($0) })
+            } catch PictureError.tooLarge {
+                throw IntelligenceError.failed("The picture is too large to send. Nothing was sent.")
+            } catch {
+                throw IntelligenceError.failed("The picture could not be read. Nothing was sent.")
+            }
+        }
+        // Text only: Apple Intelligence, Claude Code, Codex and Sign in with ChatGPT. A small window gets less.
+        let limit = provider == .apple ? 2400 : PictureLimits.maxReadCharacters
+        var texts: [ReadText] = []
+        for image in images {
+            guard image.png.count <= PictureLimits.maxInputBytes else {
+                throw IntelligenceError.failed("The picture is too large to read. Nothing was sent.")
+            }
+            let text = await ScreenText.read(image, maxCharacters: limit)
+            guard !text.isEmpty else {
+                let name = Self.plainName(provider)
+                throw IntelligenceError.failed(
+                    "\(name) cannot see pictures and no text could be read from \(image.label.lowercased()). Nothing was sent. Ask without the picture.")
+            }
+            texts.append(ReadText(label: image.label, text: text))
+        }
+        return ChatPictures(readTexts: texts)
+    }
+
+    private static func plainName(_ provider: AIProviderID) -> String {
+        switch provider {
+        case .apple: "Apple Intelligence"
+        case .claudeAPI: "The Claude API"
+        case .openAIAPI: "The OpenAI API"
+        case .claudeCode: "Claude Code"
+        case .codex: "Codex"
+        case .chatGPTPlan: "ChatGPT"
         }
     }
 

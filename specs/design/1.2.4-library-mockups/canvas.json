@@ -1,0 +1,103 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-06T16:10:00Z"
+ },
+ "title": "Earmark 1.2.4 N7: thumbnails in the Library",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": 260,
+   "w": 1440,
+   "h": 900,
+   "title": "N7 \u00b7 Library grid, comfortable"
+  },
+  "LibraryGridDark.dc.html": {
+   "x": 1520,
+   "y": 260,
+   "w": 1440,
+   "h": 900,
+   "title": "N7 \u00b7 Library grid, compact, dark"
+  },
+  "LibraryList.dc.html": {
+   "x": 0,
+   "y": 1280,
+   "w": 1440,
+   "h": 900,
+   "title": "N7 \u00b7 Library list, light"
+  },
+  "LibraryNarrow.dc.html": {
+   "x": 1520,
+   "y": 1280,
+   "w": 1440,
+   "h": 920,
+   "title": "N7 \u00b7 Narrow windows"
+  },
+  "ThumbKinds.dc.html": {
+   "x": 0,
+   "y": 2320,
+   "w": 1480,
+   "h": 900,
+   "title": "N7 \u00b7 Every thumbnail kind"
+  },
+  "ThumbStates.dc.html": {
+   "x": 1560,
+   "y": 2320,
+   "w": 1480,
+   "h": 1090,
+   "title": "N7 \u00b7 Placeholder, fade, missing, hover, selection"
+  },
+  "SearchDeleted.dc.html": {
+   "x": 0,
+   "y": 3530,
+   "w": 1460,
+   "h": 910,
+   "title": "N7 \u00b7 Search results and Recently Deleted"
+  },
+  "ThumbSettings.dc.html": {
+   "x": 1540,
+   "y": 3530,
+   "w": 1340,
+   "h": 920,
+   "title": "N7 \u00b7 Settings, View menu and hidden thumbnails"
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "LibraryGridDark.dc.html",
+  "LibraryList.dc.html",
+  "LibraryNarrow.dc.html",
+  "ThumbKinds.dc.html",
+  "ThumbStates.dc.html",
+  "SearchDeleted.dc.html",
+  "ThumbSettings.dc.html"
+ ],
+ "notes": {
+  "t1": {
+   "x": 0,
+   "y": 20,
+   "text": "N7 \u00b7 Thumbnails in the Library",
+   "kind": "title1",
+   "w": 240,
+   "maxW": 3000
+  },
+  "s1": {
+   "x": 0,
+   "y": 70,
+   "w": 1100,
+   "text": "Recommended: the Library cards and rows gain the same picture-first look as Meetings. Cards use a 16 by 10 thumbnail in 10 pt corners on the card colour, rows a 64 by 40 thumbnail. Two grid sizes: Comfortable (about 270 pt wide, three lines of detail) and Compact (about 178 pt, title and one line). Priority per item: first slide, else video frame, else waveform, else text preview, else a type glyph (setting can prefer the video frame). No new glass; one hairline border, no shadow except on hover."
+  },
+  "s2": {
+   "x": 0,
+   "y": 130,
+   "w": 1100,
+   "text": "Behaviour: made lazily off the main thread for visible items only, cached on disk (bounded), fade in over 150 ms, a cut with Reduce Motion. Missing media keeps the dimmed cached picture plus a Media missing chip. Hide Thumbnails (View menu and Settings) swaps every picture for a type glyph so nothing jumps. Recently Deleted and search results use the same thumbnails."
+  }
+ },
+ "designSystems": []
+}

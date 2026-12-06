@@ -70,6 +70,15 @@ public final class FilesModel {
         return nil
     }
 
+    /// Removes one page of an image deck (SCR-030). Returns the deck as saved, or nil.
+    func removePage(_ index: Int, of deck: AttachmentID) async -> Attachment? {
+        guard let files = services.workspace.files else { return nil }
+        let saved = try? await files.removePage(index, of: deck, transcript: transcriptID)
+        await load()
+        services.workspace.events.send(.attachmentsChanged(transcriptID))
+        return saved ?? nil
+    }
+
     public func remove(_ attachment: Attachment) async {
         try? await services.workspace.files?.remove(attachment)
         await load()

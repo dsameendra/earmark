@@ -36,6 +36,8 @@ public final class InMemoryLaunchAtLogin: LaunchAtLoginControlling {
 public struct SettingsDependencies: Sendable {
     /// Removes expired Recently Deleted items together with their library-owned media files; nil removes rows only.
     public var mediaPurger: MediaPurger?
+    /// The Library's thumbnails, for the size line, Clear thumbnails and the library move; nil hides that section.
+    public var thumbnails: ThumbnailService?
     public var store: any SettingsStore
     public var models: any ModelManaging
     /// Offline lookup of reviewed recipes. Never acquires weights or executes repository code.

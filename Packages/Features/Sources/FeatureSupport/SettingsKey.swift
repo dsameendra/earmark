@@ -2,6 +2,12 @@ import AppCore
 
 /// `SettingsStore` keys shared by the shell, menu bar and Settings scene.
 public enum SettingsKey {
+    /// `Bool`; show thumbnails in the Library and on the Meetings home (default `true`). Off for screen sharing.
+    public static let libraryShowThumbnails = "library.showThumbnails"
+    /// `String`; the Library grid density, `comfortable` or `compact`.
+    public static let libraryGridDensity = "library.gridDensity"
+    /// `Bool`; a recording that has both slides and video shows a video frame instead of the first slide (default `false`).
+    public static let libraryThumbnailPrefersVideo = "library.thumbnailPrefersVideo"
     /// `Bool`; the one-time headphone hint has been shown (AUD-AC-12).
     public static let headphoneHintShown = "capture.headphoneHintShown"
     /// `String` raw value of the last selected sidebar section (NAV-AC-15).
@@ -70,9 +76,19 @@ public enum SettingsKey {
     public static func meetingSources(_ appRawValue: String) -> String { "meetings.sources.\(appRawValue)" }
     /// `Bool`; the live transcript panel on the running meeting screen is shown (default `true`).
     public static let meetingShowsTranscript = "meetings.showTranscript"
+    /// `Double`; width in points of the panel beside the notes on the running meeting screen (1.2.4 N1; default 370).
+    public static let meetingPanelWidth = "meetings.panelWidth"
     /// `MeetingVideoQuality` for window video. Absent means the suggestion for this Mac's memory.
     public static let meetingVideoQuality = "meetings.videoQuality"
+    /// `Bool`; automatic slide capture while video records (1.2.4 N4; default `true`).
+    public static let autoSlidesEnabled = "meetings.autoSlides"
+    /// `SlideCaptureSensitivity` raw value (default balanced).
+    public static let autoSlidesSensitivity = "meetings.autoSlides.sensitivity"
+    /// `Int`; most automatic captures in one meeting (default 200).
+    public static let autoSlidesMaximum = "meetings.autoSlides.maximum"
     /// `Bool`; floating meeting controls while Earmark is not in front (default `false`).
+    /// Int: minutes Earmark waits for a call to come back after the connection is lost (2 to 60, default 10).
+    public static let meetingResumeMinutes = "meetings.resumeMinutes"
     public static let meetingCompanion = "meetings.companion"
     /// `Bool`; show the one-time recording consent notice (default `true`).
     public static let meetingConsentNotice = "meetings.consentNotice"
@@ -170,6 +186,10 @@ public enum SettingsKey {
     public static let intelligenceIncludeFiles = "intelligence.includeFiles"
     /// `Bool`; chat conversations are kept with the transcript (default true).
     public static let intelligenceKeepChat = "intelligence.keepChat"
+    /// `ExportPackChoices`; what the Export sheet remembers (never names or places) (N6, SCR-029).
+    public static let exportPackChoices = "export.pack.choices"
+    /// `Bool`; the Export sheet opens the way it was left (default true).
+    public static let exportPackRemember = "export.pack.remember"
     /// `Bool`; Export includes the notes page (default false).
     public static let exportIncludeNotes = "export.includeNotes"
     /// `Bool`; first-run onboarding was completed or skipped (ONB-AC-01). Setting it to `false` shows the welcome flow again.

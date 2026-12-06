@@ -2,8 +2,10 @@ import AVFoundation
 import AppCore
 import FeatureSupport
 import Foundation
+import ImageIO
 import Observation
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The playback surface the editor needs. The production implementation wraps `AVPlayer`; tests use a scripted fake.
 @MainActor
@@ -304,6 +306,23 @@ public final class AVPlayerEngine: PlayerControlling {
         return value.isFinite ? value : 0
     }
     public var isPlaying: Bool { isSeeking || player.timeControlStatus != .paused }
+
+    /// The picture of the video at `time` as PNG (the frame at the playhead), or nil when there is none. Only the recording's own
+    /// video: nothing is captured from the screen.
+    public func frame(at time: TimeInterval) async -> Data? {
+        guard let asset = player.currentItem?.asset else { return nil }
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        generator.maximumSize = CGSize(width: 3200, height: 3200)
+        let target = CMTime(seconds: max(0, time), preferredTimescale: 600)
+        guard let image = try? await generator.image(at: target).image else { return nil }
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, nil)
+        return CGImageDestinationFinalize(destination) ? output as Data : nil
+    }
 
     /// Whether the item has a video track.
     public func hasVideo() async -> Bool {

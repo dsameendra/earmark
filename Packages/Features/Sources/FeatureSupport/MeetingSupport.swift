@@ -324,6 +324,8 @@ public protocol MeetingCapturing: Sendable {
     func levels() async -> MeetingLevels?
     /// The newest picture of the video being recorded, as PNG; `nil` unless video is recording.
     func videoFrame() async -> Data?
+    /// The newest picture of the video as a small grey grid, for automatic slide capture; `nil` unless video is recording.
+    func videoGrid() async -> FrameGrid?
     /// A bookmark at the current time of the running capture.
     func bookmarkMoment() async
     /// Free space on the disk recordings are written to; `nil` when it cannot be read.
@@ -335,9 +337,15 @@ public protocol MeetingCapturing: Sendable {
     func retryComputerAudio() async
     /// What the running meeting listens to and what is happening with it; the current value, then every change.
     func captureStatus() -> AsyncStream<LiveCaptureStatus>
+    /// The call went away but the meeting did not end (N5): keep everything, pad the gap, pause video.
+    func connectionLost(reason: ConnectionLossReason) async
+    /// The call came back: the same meeting goes on.
+    func connectionResumed() async
 }
 
 extension MeetingCapturing {
+    public func connectionLost(reason: ConnectionLossReason) async {}
+    public func connectionResumed() async {}
     public func notices() -> AsyncStream<[String]> { AsyncStream { $0.finish() } }
     public func ownsLiveSession() async -> Bool { false }
     public func activeMeetingID() async -> MeetingID? { nil }
@@ -354,6 +362,7 @@ extension MeetingCapturing {
     public func levels() async -> MeetingLevels? { nil }
     public func bookmarkMoment() async {}
     public func videoFrame() async -> Data? { nil }
+    public func videoGrid() async -> FrameGrid? { nil }
     public func recordingFreeBytes() async -> Int64? { nil }
     public func changeComputerAudio(to audio: ComputerAudio) async throws {
         throw AppError.other("The audio source cannot be changed in this session.")
@@ -433,6 +442,8 @@ public enum MeetingPromptAction: String, CaseIterable, Codable, Sendable {
     case record, transcribeOnly, ignoreThisMeeting, alwaysForApp, neverForApp
     /// Offered when a meeting being captured has ended and the stop countdown is running.
     case keepRecording
+    /// N5: "Keep waiting" on the connection-lost notification.
+    case keepWaiting
 
     /// The actions on a "meeting detected" notification.
     public static let detectionActions: [MeetingPromptAction] = [.record, .transcribeOnly, .ignoreThisMeeting, .alwaysForApp, .neverForApp]
@@ -453,6 +464,7 @@ public enum MeetingPromptAction: String, CaseIterable, Codable, Sendable {
         case .alwaysForApp: "Always transcribe \(app.badgeTitle)"
         case .neverForApp: "Never ask for \(app.badgeTitle)"
         case .keepRecording: "Keep recording"
+        case .keepWaiting: "Keep waiting"
         }
     }
 
@@ -497,6 +509,10 @@ public protocol MeetingPromptPresenting: Sendable {
     /// The captured meeting ended; capture stops in `seconds` unless the user answers ``MeetingPromptAction/keepRecording``.
     /// Withdrawn with ``withdraw(app:)``.
     func announceEnding(app: MeetingApp, seconds: Int) async
+    /// N5: the call went away and the meeting waits for it. Withdrawn with ``withdraw(app:)``.
+    func announceConnectionLost(app: MeetingApp, minutes: Int) async
+    /// N5: the same meeting resumed; `seconds` were not recorded.
+    func announceResumed(app: MeetingApp, seconds: Int) async
     func responses() -> AsyncStream<MeetingPromptResponse>
 }
 
@@ -506,6 +522,8 @@ extension MeetingPromptPresenting {
 
 extension MeetingPromptPresenting {
     public func announceEnding(app: MeetingApp, seconds: Int) async {}
+    public func announceConnectionLost(app: MeetingApp, minutes: Int) async {}
+    public func announceResumed(app: MeetingApp, seconds: Int) async {}
 }
 
 // MARK: - Speaker reconciliation (DIA-AC-06)

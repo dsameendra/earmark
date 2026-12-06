@@ -21,6 +21,7 @@ public enum IntelligenceCopy {
         case .openAIAPI: "OpenAI API"
         case .claudeCode: "Claude Code"
         case .codex: "Codex"
+        case .chatGPTPlan: "Sign in with ChatGPT"
         }
     }
 
@@ -36,13 +37,47 @@ public enum IntelligenceCopy {
         case .notInstalled: "\(name) is not installed."
         case .unsupportedVersion(let found): "This version of \(name) (\(found)) is not supported."
         case .signedOut: "\(name) is signed out."
+        case .needsApproval: "\(name) needs OpenAI's approval of Earmark first, so it is not available yet."
         case .unsafe: "\(name) did something Earmark does not allow, so it was stopped."
         case .offline: "No internet connection."
         case .outOfCredit: "The \(name) account has no credit."
         case .rateLimited(let retryAfter): rateLimit(name, retryAfter)
         case .modelUnavailable(let model): "The model \(model) is not available. Choose another model."
         case .imagesNotSupported: "\(name) cannot read images, so nothing was sent."
+        case .imageConsentNeeded: "Sending pictures to \(name) has not been allowed yet, so nothing was sent."
         case .serviceError(let code): "\(name) could not complete the request (\(code))."
+        }
+    }
+
+    /// What to do about a command-line tool's problem. Earmark does not do it for the user.
+    public static func nextStep(_ issue: AIProviderIssue?, of provider: AIProviderID) -> String? {
+        switch provider {
+        case .claudeCode: claudeCodeNextStep(issue)
+        case .codex: codexNextStep(issue)
+        default: nil
+        }
+    }
+
+    private static func claudeCodeNextStep(_ issue: AIProviderIssue?) -> String? {
+        switch issue {
+        case .notInstalled?: "Install Claude Code, then choose Check Again. If it is somewhere unusual, choose its location."
+        case .signedOut?: "Sign in yourself: run \"claude auth login\" in Terminal, then choose Check Again. Earmark never signs in for you."
+        case .unsupportedVersion?: "Update Claude Code (\"claude update\" in Terminal), then choose Check Again."
+        case .unsafe?: "Earmark stopped it because it tried to do more than write text. Check its configuration and managed settings."
+        case nil: "Earmark runs your own copy with every tool, plugin and setting switched off, and never reads or passes on your login."
+        default: nil
+        }
+    }
+
+    private static func codexNextStep(_ issue: AIProviderIssue?) -> String? {
+        switch issue {
+        case .notInstalled?: "Install Codex, then choose Check Again. If it is somewhere unusual, choose its location."
+        case .signedOut?: "Sign in yourself: run \"codex login\" in Terminal, then choose Check Again. Earmark never signs in for you."
+        case .unsupportedVersion?: "Update Codex (\"codex update\" in Terminal), then choose Check Again."
+        case .unsafe?:
+            "Earmark could not confirm that this version of Codex has its command tool switched off, so it will not send anything through it. A newer version may allow it."
+        case nil: "Earmark runs your own copy read-only with its tools and your settings switched off, and never reads or passes on your login. Global instructions in ~/.codex/AGENTS.md may still be sent."
+        default: nil
         }
     }
 
@@ -88,12 +123,14 @@ public enum IntelligenceCopy {
         case .notInstalled: "notInstalled"
         case .unsupportedVersion: "unsupportedVersion"
         case .signedOut: "signedOut"
+        case .needsApproval: "needsApproval"
         case .unsafe: "unsafe"
         case .offline: "offline"
         case .outOfCredit: "outOfCredit"
         case .rateLimited: "rateLimited"
         case .modelUnavailable: "modelUnavailable"
         case .imagesNotSupported: "imagesNotSupported"
+        case .imageConsentNeeded: "imageConsentNeeded"
         case .serviceError(let code): "serviceError \(code)"
         }
     }

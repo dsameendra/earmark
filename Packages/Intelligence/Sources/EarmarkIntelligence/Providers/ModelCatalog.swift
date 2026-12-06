@@ -20,6 +20,13 @@ enum ModelCatalog {
                 info("gpt-6.1-terra", "gpt-6.1-terra", 1_050_000, 1, 5),
                 info("gpt-6.2-astra", "gpt-6.2-astra", 1_050_000, 8, 40),
             ]
+        case .chatGPTPlan:
+            // Which models a plan may use is OpenAI's list ("models and inference" page); these are the API's suggestions, with no
+            // price because the plan pays. To be checked by the owner before the first live sign-in.
+            [
+                AIModelInfo(id: "gpt-6.2-sol", name: "gpt-6.2-sol", contextTokens: 1_050_000),
+                AIModelInfo(id: "gpt-6-luna", name: "gpt-6-luna", contextTokens: 1_050_000),
+            ]
         case .apple, .claudeCode, .codex: []
         }
     }
@@ -40,6 +47,8 @@ enum ModelCatalog {
     }
 
     static let chatInputLimit = 24_000
+    /// A command-line tool has its own overhead and plan limits: keep each request small.
+    static let cliSummaryInputLimit = 100_000
     /// An assumption used only for the cost estimate.
     static let assumedOutputTokens = 4_000
 
@@ -59,7 +68,7 @@ enum ModelCatalog {
         switch provider {
         case .claudeAPI: AnthropicBackend.host
         case .openAIAPI: OpenAIBackend.host
-        case .apple, .claudeCode, .codex: nil
+        case .apple, .claudeCode, .codex, .chatGPTPlan: nil
         }
     }
 

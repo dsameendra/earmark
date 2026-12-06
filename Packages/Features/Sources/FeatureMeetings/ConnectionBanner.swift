@@ -1,0 +1,129 @@
+import AppCore
+import DesignSystem
+import FeatureSupport
+import SwiftUI
+
+/// N5: the meeting is waiting for its call, or the wait ran out, or the call is back. Amber while waiting and expiring,
+/// green once resumed. Every state has a glyph and words, never colour alone.
+struct ConnectionBanner: View {
+    let model: MeetingsModel
+
+    // Written out for Swift 6.3, where a private property makes the memberwise initialiser private.
+    init(model: MeetingsModel) { self.model = model }
+
+    private var appName: String {
+        if case .capturing(let app, _, _) = model.captureState { return app.badgeTitle }
+        return "the call"
+    }
+
+    var body: some View {
+        if let waiting = model.connection {
+            waitingBanner(waiting)
+        } else if model.waitExpired, let ending = model.ending {
+            expiredBanner(ending)
+        } else if let notice = model.resumeNotice {
+            resumedBanner(notice)
+        }
+    }
+
+    private func waitingBanner(_ waiting: ConnectionWaiting) -> some View {
+        banner(
+            glyph: waiting.asleep ? "moon" : "wifi.slash", tone: DSColor.warning, identifier: "meetings.connection.waiting",
+            title: ConnectionResumeText.title, detail: ConnectionResumeText.detail(waiting, app: appName)
+        ) {
+            if !waiting.asleep { TimeLeft(waiting: waiting) }
+            Button("Stop and Save") { Task { await model.stopCapture() } }
+                .accessibilityIdentifier("meetings.connection.stopAndSave")
+            Button("Keep Waiting") { Task { await model.keepWaitingForCall() } }
+                .accessibilityIdentifier("meetings.connection.keepWaiting")
+        }
+    }
+
+    private func expiredBanner(_ ending: MeetingsModel.EndingCountdown) -> some View {
+        let minutes = model.resumeWindowMinutes
+        return banner(
+            glyph: "clock", tone: DSColor.warning, identifier: "meetings.connection.expired",
+            title: "The call did not come back",
+            detail: "The \(minutes) minute wait is over. Notes, transcript and recording up to the loss are saved."
+        ) {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let left = max(0, Int(ending.deadline.timeIntervalSince(context.date).rounded()))
+                Text("Stopping in \(left) s").font(DSTypography.caption).monospacedDigit().foregroundStyle(DSColor.warning)
+            }
+            .accessibilityIdentifier("meetings.connection.expiredCountdown")
+            Button("Stop Now") { Task { await model.stopCapture() } }
+                .buttonStyle(EmberButtonStyle())
+                .accessibilityIdentifier("meetings.connection.stopNow")
+            Button("Wait \(minutes) More Minutes") { Task { await model.keepWaitingForCall() } }
+                .accessibilityIdentifier("meetings.connection.waitMore")
+        }
+    }
+
+    private func resumedBanner(_ notice: MeetingsModel.ResumeNotice) -> some View {
+        banner(
+            glyph: "checkmark", tone: DSColor.success, identifier: "meetings.connection.resumed",
+            title: ConnectionResumeText.resumed,
+            detail: "Notes, transcript and files continue. "
+                + ConnectionResumeText.notRecorded(seconds: Int(notice.seconds.rounded()))
+        ) {
+            Button("Dismiss") { model.dismissResumeNotice() }
+                .accessibilityIdentifier("meetings.connection.dismiss")
+        }
+    }
+
+    private func banner<Actions: View>(
+        glyph: String, tone: Color, identifier: String, title: String, detail: String, @ViewBuilder actions: () -> Actions
+    ) -> some View {
+        // Wide: one row. Narrow (the floating controls): the words, then the actions underneath.
+        let words = VStack(alignment: .leading, spacing: DSSpacing.xs) {
+            Text(title).font(DSTypography.body.weight(.semibold)).foregroundStyle(DSColor.primaryText)
+            Text(detail).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        let icon = Image(systemName: glyph).font(DSTypography.body).foregroundStyle(tone).accessibilityHidden(true)
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: DSSpacing.md) {
+                icon
+                words
+                Spacer(minLength: DSSpacing.sm)
+                HStack(spacing: DSSpacing.sm) { actions() }
+            }
+            VStack(alignment: .leading, spacing: DSSpacing.sm) {
+                HStack(alignment: .top, spacing: DSSpacing.sm) {
+                    icon
+                    words
+                }
+                VStack(alignment: .leading, spacing: DSSpacing.sm) { actions() }
+            }
+        }
+        .padding(DSSpacing.md)
+        .background(tone.opacity(0.12), in: RoundedRectangle(cornerRadius: DSRadius.medium))
+        .overlay(RoundedRectangle(cornerRadius: DSRadius.medium).strokeBorder(tone.opacity(0.5), lineWidth: 1))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+/// "Waiting up to 10:00  7:46" with a thin bar that runs down.
+private struct TimeLeft: View {
+    let waiting: ConnectionWaiting
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let left = waiting.remaining(at: context.date)
+            VStack(alignment: .trailing, spacing: DSSpacing.xs) {
+                HStack(spacing: DSSpacing.xs) {
+                    Text("Waiting up to \(ConnectionResumeText.timeLeft(waiting.window))")
+                        .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                    Text(ConnectionResumeText.timeLeft(left)).font(DSTypography.caption.weight(.semibold)).monospacedDigit()
+                        .foregroundStyle(DSColor.warning)
+                }
+                ProgressView(value: waiting.window > 0 ? left / waiting.window : 0).progressViewStyle(.linear)
+                    .tint(DSColor.warning).frame(width: 150)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("\(ConnectionResumeText.timeLeft(left)) left to wait")
+        }
+        .accessibilityIdentifier("meetings.connection.timeLeft")
+    }
+}

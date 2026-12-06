@@ -102,14 +102,17 @@ struct ChatEngine: Sendable {
         }
     }
 
-    func answer(request: ChatRequest, material: Material) -> AsyncThrowingStream<ChatEvent, any Error> {
+    func answer(
+        request: ChatRequest, material: Material, pictures: ChatPictures = ChatPictures()
+    ) -> AsyncThrowingStream<ChatEvent, any Error> {
         let model = model
         return AsyncThrowingStream { continuation in
             let task = Task {
                 do {
                     let all = chunks(material, scope: request.scope)
                     let upTo = material.lines.last?.end
-                    guard !all.isEmpty else {
+                    // A picture is something to answer from even when nothing has been said yet.
+                    guard !all.isEmpty || !pictures.isEmpty else {
                         let text = request.scope == .summaryAndNotes
                             ? "There is no summary or notes yet. Write notes or summarise the recording first."
                             : "Nothing has been transcribed yet."
@@ -121,7 +124,8 @@ struct ChatEngine: Sendable {
                     // "Catch me up" is about the transcript alone: earlier turns would only be repeated.
                     let history = route.isQuickAction ? [] : Array(request.history.suffix(4))
                     let historyTokens = history.reduce(0) { $0 + TokenEstimate.tokens($1.text) }
-                    let reserve = 700 + 900 + historyTokens + TokenEstimate.tokens(request.question)
+                    let readTokens = pictures.readTexts.reduce(0) { $0 + TokenEstimate.tokens($1.text) }
+                    let reserve = 700 + 900 + historyTokens + readTokens + TokenEstimate.tokens(request.question)
                     var budget = max(400, model.contextTokens - reserve)
                     if let limit = model.chatInputLimit { budget = min(budget, limit) }
                     var pool = routed(route, material: material, budget: budget)
@@ -137,14 +141,15 @@ struct ChatEngine: Sendable {
                         used.append(chunk)
                         budget -= chunk.tokens
                     }
-                    guard !used.isEmpty else {
+                    guard !used.isEmpty || !pictures.isEmpty else {
                         continuation.yield(.finished(text: "Not stated in the transcript.", sources: [], upTo: upTo))
                         continuation.finish()
                         return
                     }
                     let excerpts = used.sorted { $0.order < $1.order }.map { "[\($0.source.label)] \($0.text)" }.joined(separator: "\n\n")
                     var final = ""
-                    for try await partial in model.answer(question: route.prompt(for: request.question), excerpts: excerpts, history: history) {
+                    for try await partial in model.answer(
+                        question: route.prompt(for: request.question), excerpts: excerpts, history: history, pictures: pictures) {
                         try Task.checkCancellation()
                         final = partial
                         continuation.yield(.partial(partial))

@@ -17,6 +17,7 @@ public struct WorkspaceLiveSlidesPage: View {
     private let add: ([URL]) -> Bool
     private let capture: (() async -> Int?)?
     private let captureMessage: String?
+    private let videoIsOn: Bool
     @State private var isCapturing = false
     @State private var isImporting = false
     @State private var isTargeted = false
@@ -28,9 +29,12 @@ public struct WorkspaceLiveSlidesPage: View {
     ///   - add: takes the files in; `false` refuses them.
     ///   - capture: takes a picture of the video being recorded and returns its slide number; nil hides the button.
     ///   - captureMessage: why the last capture gave nothing.
+    ///   - videoIsOn: the video is recording, so slides can be captured automatically.
     public init(
-        workspace: WorkspaceModel, add: @escaping ([URL]) -> Bool, capture: (() async -> Int?)? = nil, captureMessage: String? = nil
+        workspace: WorkspaceModel, add: @escaping ([URL]) -> Bool, capture: (() async -> Int?)? = nil, captureMessage: String? = nil,
+        videoIsOn: Bool = false
     ) {
+        self.videoIsOn = videoIsOn
         self.workspace = workspace
         self.add = add
         self.capture = capture
@@ -39,6 +43,7 @@ public struct WorkspaceLiveSlidesPage: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: DSSpacing.sm) {
+            AutoSlidesPanel(workspace: workspace, auto: workspace.autoSlides, videoIsOn: videoIsOn)
             if let message = workspace.files.errorMessage {
                 Label(message, systemImage: "exclamationmark.triangle")  // stock-chrome: error glyph
                     .font(DSTypography.caption).foregroundStyle(DSColor.danger)

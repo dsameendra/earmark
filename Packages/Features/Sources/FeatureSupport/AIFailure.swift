@@ -82,14 +82,19 @@ public struct AIFailure: Equatable, Sendable {
             return make(
                 .key, "\(name) has not been allowed yet", "Review what is sent in Settings, then retry.", [.openSettings, .useApple])
         case .signedOut:
-            return make(.signedOut, "\(name) is signed out", "Sign in from Terminal, then retry.", [.openSettings, .useApple])
-        case .notInstalled, .unsupportedVersion, .disabledInBuild, .unsafe:
+            let place = provider.usesSignIn ? "Settings" : "Terminal"
+            return make(.signedOut, "\(name) is signed out", "Sign in from \(place), then retry.", [.openSettings, .useApple])
+        case .notInstalled, .unsupportedVersion, .disabledInBuild, .unsafe, .needsApproval:
             return make(.signedOut, IntelligenceCopy.explain(issue, of: provider), "", [.openSettings, .useApple])
         case .modelUnavailable:
             return make(
                 .key, "The chosen \(name) model is not available", "Choose another model in Settings.", [.openSettings, .useApple])
         case .imagesNotSupported:
             return make(.service, "\(name) cannot read images", "Nothing was sent. Ask without the image.", [.useApple])
+        case .imageConsentNeeded:
+            return make(
+                .key, "Pictures have not been allowed for \(name) yet", "Nothing was sent. Attach the picture again and choose Allow Pictures and Send, or ask without it.",
+                [.openSettings, .useApple])
         case .serviceError:
             return make(.service, "\(name) could not complete the request", "Your notes were not changed.", [.retry, .useApple])
         }
@@ -164,7 +169,7 @@ public struct AIFailureBar: View {
         switch provider {
         case .claudeAPI, .claudeCode: URL(string: "https://console.anthropic.com/settings/billing")
         case .openAIAPI, .codex: URL(string: "https://platform.openai.com/settings/organization/billing/overview")
-        case .apple: nil
+        case .apple, .chatGPTPlan: nil
         }
     }
 

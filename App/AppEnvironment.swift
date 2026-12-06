@@ -317,7 +317,10 @@ final class AppEnvironment {
         services.captureFeatures = captureFeatures
         services.audioApps = AudioAppDirectory()
         services.videoPicker = meetings.videoPicker
+        services.connectionSignals = meetings.signals
         services.workspace = makeWorkspace(database: database, settings: settings)
+        // Library thumbnails: made on this Mac when a card asks, kept in the caches folder.
+        services.thumbnails = ThumbnailService(resolver: ServicesThumbnailResolver(services: services))
         // Live transcription has priority over chat.
         services.workspace.transcriptionBehind = { [session = live.session] in session.transcriptionBehind() }
         var settingsDependencies = SettingsDependencies(
@@ -327,9 +330,12 @@ final class AppEnvironment {
             retryHotkeys: { [controller = dictation.controller] in await controller.retryHotkeyRegistration() },
             overlayPlacement: live.overlay, voiceProfiles: database.voiceProfiles,
             microphonePreview: { uid in MicrophoneSource(deviceUID: uid, permissions: permissions, deviceProvider: audioDevices) })
+        var removeThumbnails: (@Sendable ([TranscriptID]) async -> Void)?
+        if let service = services.thumbnails { removeThumbnails = { ids in await service.remove(ids) } }
         settingsDependencies.mediaPurger = MediaPurger(
             transcripts: database.transcripts, media: database.media, meetings: database.meetings, roots: services.mediaRoots,
-            attachments: services.workspace.attachmentPurge)
+            attachments: services.workspace.attachmentPurge, thumbnails: removeThumbnails)
+        settingsDependencies.thumbnails = services.thumbnails
         settingsDependencies.reviewedHuggingFaceModels = { try ReviewedHuggingFaceModels.resolve($0) }
         settingsDependencies.intelligence = services.workspace.intelligence
         settingsDependencies.audioApps = services.audioApps
@@ -338,8 +344,11 @@ final class AppEnvironment {
         let providerManager = ProviderManager(environment: AIComposition.environment(settings: settings))
         settingsDependencies.aiProviders = providerManager
         services.workspace.aiProviders = providerManager
+        let chatPictures = services.workspace.chatPictures
         settingsDependencies.clearAllChats = {
             try? await database.chat.clearAll()
+            // So do the pictures attached to chat questions (SCR-028).
+            await chatPictures?.clearAll()
             // Which provider wrote each answer goes with the answers.
             let provenance = AIProvenance(store: settings)
             for transcript in (try? await database.transcripts.list(LibraryQuery())) ?? [] { await provenance.clearChat(of: transcript.id) }
@@ -361,6 +370,7 @@ final class AppEnvironment {
             folders: database.folders, notes: database.notes, attachments: attachments, chat: database.chat,
             intelligence: AIComposition.service(database: database, settings: settings),
             files: AttachmentFiles(root: root, repository: attachments))
+        workspace.chatPictures = ChatPictureStore(root: root)
         workspace.attachmentPurge = AttachmentPurge(root: root, paths: { (try? await attachments.relativePaths(purging: $0)) ?? [] })
         return workspace
     }

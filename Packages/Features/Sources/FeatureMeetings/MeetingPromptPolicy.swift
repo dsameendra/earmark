@@ -56,7 +56,7 @@ public enum MeetingPromptPolicy {
         switch action {
         case .alwaysForApp: .autoTranscribe
         case .neverForApp: .doNothing
-        case .record, .transcribeOnly, .ignoreThisMeeting, .keepRecording: nil
+        case .record, .transcribeOnly, .ignoreThisMeeting, .keepRecording, .keepWaiting: nil
         }
     }
 }

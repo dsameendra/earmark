@@ -31,6 +31,8 @@ public final class ShellModel {
     public let quickOpen: QuickOpenModel
     public let sidebar: SidebarModel
     /// Opens or raises the main window (set by the app; a global shortcut can fire with it closed or behind others).
+    /// The Export sheet for the transcripts chosen in the Library or on the Meetings page (N6).
+    public var exportPack: ExportPackModel?
     @ObservationIgnored public var showMainWindow: (@MainActor () -> Void)?
     /// The one app-wide playback session (editor player and mini-player).
     public let playback = PlaybackCenter()
@@ -39,6 +41,14 @@ public final class ShellModel {
     public private(set) var windowWidth: CGFloat = 1440
 
     @ObservationIgnored public let services: AppServices
+
+    /// Opens the Export sheet for these transcripts.
+    public func requestExport(_ ids: [TranscriptID]) {
+        guard !ids.isEmpty else { return }
+        let services = services
+        exportPack = ExportPackModel(
+            transcriptIDs: ids, settings: services.settings, load: { await ExportPackSource.load(ids, services: services) })
+    }
     @ObservationIgnored private let persistence: SectionPersistence
     @ObservationIgnored private var hasSelected = false
     @ObservationIgnored private var liveFollower: Task<Void, Never>?

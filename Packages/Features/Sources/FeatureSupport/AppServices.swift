@@ -37,6 +37,8 @@ public struct AppServices: Sendable {
     public var segmentRetranscriber: (any SegmentRetranscriptionService)?
     /// Translation readiness and language-pack preparation; `nil` hides the Translate controls.
     public var translation: (any TranslationPreparing)?
+    /// The apps a source picker offers (SCR-022); `nil` leaves only recent apps.
+    public var audioApps: (any AudioAppListing)?
     /// The hardware-unverified capture behaviour this run uses (SCR-025).
     public var captureFeatures: CaptureFeatures = .off
     /// Folders, pins, notes, attachments, summaries and chat (SCR-018 to SCR-021).

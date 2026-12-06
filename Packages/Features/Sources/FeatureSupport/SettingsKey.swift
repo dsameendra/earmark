@@ -50,6 +50,8 @@ public enum SettingsKey {
     public static let filesLastModel = "files.lastModel"
     /// `[String]`; recently used languages for files, most recent first (at most 5).
     public static let filesRecentLanguages = "files.recentLanguages"
+    /// `[CapturedApp]`; apps chosen before, most recent first (plan section 7).
+    public static let captureRecentApps = "capture.recentApps"
     /// `String`; chosen input device UID (absent means system default).
     public static let inputDeviceUID = "audio.inputDeviceUID"
     /// `String`; per-feature input device overrides (empty means "use global").

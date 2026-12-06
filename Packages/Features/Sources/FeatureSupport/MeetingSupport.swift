@@ -255,6 +255,13 @@ public protocol MeetingCapturing: Sendable {
     func bookmarkMoment() async
     /// Free space on the disk recordings are written to; `nil` when it cannot be read.
     func recordingFreeBytes() async -> Int64?
+    /// Changes what the running meeting hears from the computer, for this meeting only: recording and live transcript
+    /// switch together. Turning computer audio on or off needs a stop and start.
+    func changeComputerAudio(to audio: ComputerAudio) async throws
+    /// Builds the running meeting's computer-audio capture again now.
+    func retryComputerAudio() async
+    /// What the running meeting listens to and what is happening with it; the current value, then every change.
+    func captureStatus() -> AsyncStream<LiveCaptureStatus>
 }
 
 extension MeetingCapturing {
@@ -269,6 +276,11 @@ extension MeetingCapturing {
     public func bookmarkMoment() async {}
     public func videoFrame() async -> Data? { nil }
     public func recordingFreeBytes() async -> Int64? { nil }
+    public func changeComputerAudio(to audio: ComputerAudio) async throws {
+        throw AppError.other("The audio source cannot be changed in this session.")
+    }
+    public func retryComputerAudio() async {}
+    public func captureStatus() -> AsyncStream<LiveCaptureStatus> { AsyncStream { $0.finish() } }
 
     public func start(app: MeetingApp, mode: MeetingCaptureMode, targetBundleID: String?) async throws {
         try await start(app: app, mode: mode)

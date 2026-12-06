@@ -56,6 +56,7 @@ public struct MenuBarContentView: View {
     private let actions: MenuBarActions
     @State private var showsInputOptions = false
     @State private var measuredContentHeight: CGFloat = 370
+    @Environment(\.openURL) private var openURL
 
     public init(model: MenuBarModel, actions: MenuBarActions = MenuBarActions()) {
         self.model = model
@@ -66,7 +67,7 @@ public struct MenuBarContentView: View {
         VStack(alignment: .leading, spacing: DSSpacing.md) {
             header
             ScrollView {
-                controls
+                content
                     .frame(maxWidth: .infinity)
                     .onGeometryChange(for: CGFloat.self) {
                         $0.size.height
@@ -76,8 +77,10 @@ public struct MenuBarContentView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .frame(height: min(measuredContentHeight, maximumContentHeight))
-            Divider()
-            footer
+            if model.picker == nil {
+                Divider()
+                footer
+            }
         }
         .padding(DSSpacing.lg)
         .frame(width: 360)
@@ -96,9 +99,67 @@ public struct MenuBarContentView: View {
         return max(180, (screen?.visibleFrame.height ?? 760) - 160)
     }
 
+    @ViewBuilder private var content: some View {
+        if let picker = model.picker { sourcePage(picker) } else { controls }
+    }
+
+    /// The picker takes the panel's place: a popover over a menu bar panel would close it.
+    private func sourcePage(_ picker: SourcePickerModel) -> some View {
+        VStack(alignment: .leading, spacing: DSSpacing.md) {
+            HStack {
+                Button("Back", systemImage: "chevron.left") { model.picker = nil }
+                    .labelStyle(.titleAndIcon).buttonStyle(.dsHover(shape: .rounded(DSRadius.small)))
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("menuBar.source.back")
+                Spacer()
+                Text("Audio source").font(DSTypography.headline).accessibilityAddTraits(.isHeader)
+                Spacer()
+            }
+            SourcePickerView(model: picker, listHeight: 220) { Task { await model.finishSourcePicker() } }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("menuBar.source.page")
+    }
+
+    /// "Source  Mic + Zoom >": the stored choice, which also opens the picker.
+    private var sourceRow: some View {
+        Button(action: model.openSourcePicker) {
+            HStack(spacing: DSSpacing.sm) {
+                DSIcon(.waveform).frame(width: 20)
+                Text("Source")
+                Spacer()
+                Text(AudioSourceText.summary(model.shownSelection)).font(DSTypography.caption)
+                    .foregroundStyle(DSColor.secondaryText).lineLimit(1)
+                Image(systemName: "chevron.right").font(DSTypography.caption).foregroundStyle(DSColor.tertiaryText)  // stock-chrome: disclosure
+            }
+            .frame(minHeight: DSLayout.minControlHeight)
+        }
+        .buttonStyle(.dsHover(shape: .rounded(DSRadius.small)))
+        .accessibilityValue(AudioSourceText.summary(model.shownSelection))
+        .accessibilityIdentifier("menuBar.source")
+    }
+
+    @ViewBuilder private var runningSources: some View {
+        let selection = model.shownSelection
+        LabeledContent("Microphone", value: selection.microphone ? "On" : "Off")
+            .font(DSTypography.caption).accessibilityIdentifier("menuBar.status.microphone")
+        LabeledContent("Computer audio", value: AudioSourceText.computerName(selection.computerAudio))
+            .font(DSTypography.caption).accessibilityIdentifier("menuBar.status.computer")
+        if let health = model.captureHealth {
+            CaptureStateBanner(
+                health: health, name: model.captureName, microphone: selection.microphone, identifier: "menuBar.state",
+                offered: [.openSettings, .retry]
+            ) { action in
+                if action == .openSettings { openURL(model.permissionURL) }
+                if action == .retry { Task { await model.retryComputerAudio() } }
+            }
+        }
+    }
+
     private var controls: some View {
         VStack(alignment: .leading, spacing: DSSpacing.md) {
             statusCard.dsEntrance()
+            if !model.isLiveRunning && !model.isMeetingActive { sourceRow }
             captureActions
             if let hint = model.headphoneHint {
                 Text(hint).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
@@ -152,6 +213,7 @@ public struct MenuBarContentView: View {
                     Text("\(model.inputs.runningJobs) active").font(DSTypography.timestamp).foregroundStyle(DSColor.secondaryText)
                 }
             }
+            if model.isLiveRunning || model.isMeetingActive { runningSources }
             if model.isLiveRunning {
                 if model.captionPreview.isEmpty {
                     Text("Captions will appear here as people speak.")
@@ -190,11 +252,22 @@ public struct MenuBarContentView: View {
                         .tint(DSColor.recordingText).accessibilityIdentifier("menuBar.live.stop")
                 } else if !model.isMeetingActive && !model.isLiveRunning {
                     Menu {
-                        ForEach(LiveSourceChoice.allCases) { choice in
-                            Button(choice.title) { Task { await model.startLive(choice) } }
-                                .disabled(model.startDisabledReason(for: choice) != nil)
-                                .help(model.startDisabledReason(for: choice) ?? "Start captions from \(choice.title)")
+                        startItem(
+                            "Start with \(AudioSourceText.summary(model.selection))", model.selection, identifier: "menuBar.live.last"
+                        ) { await model.startLastChoice() }
+                        Divider()
+                        startItem("Microphone", LiveSourceChoice.mic.selection, identifier: "menuBar.live.mic") {
+                            await model.startLive(.mic)
                         }
+                        startItem("All apps", LiveSourceChoice.system.selection, identifier: "menuBar.live.system") {
+                            await model.startLive(.system)
+                        }
+                        startItem("Mic + all apps", LiveSourceChoice.micAndSystem.selection, identifier: "menuBar.live.both") {
+                            await model.startLive(.micAndSystem)
+                        }
+                        Divider()
+                        Button("Choose apps…", action: model.openSourcePicker)
+                            .accessibilityIdentifier("menuBar.live.choose")
                     } label: {
                         Label("Live captions", symbol: .liveCaptions)
                     }
@@ -209,8 +282,22 @@ public struct MenuBarContentView: View {
                 }
             }
             .buttonStyle(.bordered).labelStyle(.titleAndIcon).controlSize(.regular)
+            if (model.isLiveRunning || model.isMeetingActive) && model.shownSelection.computerAudio != nil {
+                Button("Switch source", action: model.openSourcePicker)
+                    .buttonStyle(.bordered).accessibilityIdentifier("menuBar.source.switch")
+            }
             if model.isMeetingActive { meetingCaptions }
         }
+    }
+
+    private func startItem(
+        _ title: String, _ selection: LiveSourceSelection, identifier: String, start: @escaping @MainActor () async -> Void
+    ) -> some View {
+        let reason = model.startDisabledReason(for: selection)
+        return Button(title) { Task { await start() } }
+            .disabled(reason != nil)
+            .help(reason ?? "Start captions")
+            .accessibilityIdentifier(identifier)
     }
 
     /// Showing or hiding captions never stops the transcript or the recording.

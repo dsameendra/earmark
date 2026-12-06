@@ -36,3 +36,18 @@ public enum CaptureErrorText {
         return "The microphone or computer audio could not be captured. Check the input, then try again."
     }
 }
+
+extension CaptureErrorText {
+    /// The reason a start failed. Computer audio alone that could not be captured names what was asked for (plan 3.4);
+    /// it is never replaced by all apps.
+    public static func startMessage(for error: any Error, selection: LiveSourceSelection) -> String? {
+        let usesComputer = selection.computerAudio != nil
+        let general = message(for: error, microphone: selection.microphone, computerAudio: usesComputer)
+        guard general != nil, !selection.microphone, let audio = selection.computerAudio, audio.mode == .chosenApps else {
+            return general
+        }
+        if case .permissionDenied = error as? AppError { return general }
+        let names = audio.apps.map(AudioSourceText.name(of:)).joined(separator: " and ")
+        return "Earmark could not capture the audio of \(names)."
+    }
+}

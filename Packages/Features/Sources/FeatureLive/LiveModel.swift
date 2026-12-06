@@ -107,6 +107,18 @@ public final class LiveModel {
     public private(set) var presets: [CaptionPreset] = []
     public private(set) var preset: CaptionPreset = CaptionPreset(name: "Subtle")
 
+    /// What the running session listens to and what is happening with its computer audio.
+    public private(set) var status = LiveCaptureStatus()
+    public private(set) var trackLevels = LiveTrackLevels()
+    /// The apps the Sources card describes.
+    public private(set) var audioApps: [AudioApp] = []
+    /// The source picker, while it is open.
+    public var picker: SourcePickerModel?
+    /// A meeting's captions can be hidden here without stopping anything.
+    public private(set) var captionsHidden = false
+    @ObservationIgnored private var overlayHiddenWithCaptions = false
+    @ObservationIgnored private var meetingStatus = LiveCaptureStatus()
+
     /// Microphone and System Audio Recording; the banner shows only what the chosen source needs.
     @ObservationIgnored public let permissionGate: PermissionGateModel
     @ObservationIgnored private let live: any LiveSessionControlling
@@ -117,6 +129,8 @@ public final class LiveModel {
     @ObservationIgnored private let models: any ModelManaging
     @ObservationIgnored private let settings: any SettingsStore
     @ObservationIgnored private let audioDevices: any AudioDeviceProviding
+    @ObservationIgnored private let listing: (any AudioAppListing)?
+    @ObservationIgnored private let features: CaptureFeatures
     @ObservationIgnored private var isLoadingPreferences = false
     @ObservationIgnored private var languageSaveTask: Task<Void, Never>?
     @ObservationIgnored private var sourceSaveTask: Task<Void, Never>?
@@ -130,6 +144,8 @@ public final class LiveModel {
         transcripts = services.transcripts
         models = services.models
         audioDevices = services.audioDevices
+        listing = services.audioApps
+        features = services.captureFeatures
         permissionGate = PermissionGateModel(kinds: [.microphone, .systemAudioRecording], service: services.permissions)
     }
 
@@ -161,6 +177,8 @@ public final class LiveModel {
             if !isRunning {
                 level = 0
                 isPaused = false
+                trackLevels = LiveTrackLevels()
+                if captionsHidden { await setCaptionsHidden(false) }
             }
             // Also covers a session started or stopped from the menu bar.
             switch next {
@@ -168,6 +186,119 @@ public final class LiveModel {
             case .idle, .failed: await closeSession()
             case .starting, .stopping: break
             }
+        }
+    }
+
+    // MARK: Sources
+
+    /// What the control shows: the running session's choice, else the stored one.
+    public var shownSelection: LiveSourceSelection {
+        guard isRunning else { return selection }
+        if meetingOwnsSession, let heard = meetingStatus.selection { return heard }
+        return status.selection ?? selection
+    }
+
+    /// The running computer lane's state, whoever owns the session.
+    public var captureHealth: AudioSourceHealth? {
+        guard isRunning else { return nil }
+        return meetingOwnsSession ? meetingStatus.health : status.health
+    }
+
+    public var permissionDenied: Bool { meetingOwnsSession ? meetingStatus.permissionDenied : status.permissionDenied }
+    /// `<app>` in the words of plan 3.3.
+    public var captureName: String { CaptureStateText.name(of: shownSelection.computerAudio) }
+    public var sourceSummary: String { AudioSourceText.summary(shownSelection) }
+
+    public func openSourcePicker() {
+        picker = SourcePickerModel(
+            selection: shownSelection, deviceUID: deviceUID, listing: listing, settings: settings, audioDevices: audioDevices,
+            features: features, isRunning: isRunning)
+    }
+
+    /// Done in the picker: stores the choice, or changes what the running session hears.
+    public func finishSourcePicker() async {
+        guard let picker, picker.canFinish else { return }
+        self.picker = nil
+        await picker.remember()
+        guard isRunning else {
+            deviceUID = picker.deviceUID
+            selection = picker.selection
+            return
+        }
+        guard let audio = picker.computerAudio, audio != shownSelection.computerAudio, shownSelection.computerAudio != nil else {
+            return
+        }
+        do {
+            if meetingOwnsSession {
+                // For this meeting only: the stored Live choice stays.
+                try await meetingCapture?.changeComputerAudio(to: audio)
+            } else {
+                try await live.changeComputerAudio(to: audio)
+                var next = selection
+                next.computerAudio = audio
+                selection = next
+            }
+        } catch {
+            notice = LiveNotice(kind: .warning, message: CaptureErrorText.message(for: error, microphone: false, computerAudio: true) ?? "The source could not be changed.")
+        }
+    }
+
+    public func retryComputerAudio() async {
+        if meetingOwnsSession {
+            await meetingCapture?.retryComputerAudio()
+        } else {
+            await extras?.retryComputerAudio()
+        }
+    }
+
+    public func watchStatus() async {
+        guard let extras else { return }
+        for await next in extras.captureStatus() { status = next }
+    }
+
+    public func watchMeetingStatus() async {
+        guard let meetingCapture else { return }
+        for await next in meetingCapture.captureStatus() { meetingStatus = next }
+    }
+
+    public func watchTrackLevels() async {
+        guard let extras else { return }
+        for await next in extras.trackLevels() { trackLevels = isRunning ? next : LiveTrackLevels() }
+    }
+
+    public func watchApps() async {
+        guard let listing else { return }
+        for await next in listing.updates() { audioApps = next }
+    }
+
+    /// One stored choice: a source picked in the menu bar shows here too (B-26).
+    public func watchStoredSource() async {
+        for await _ in settings.changes(for: SettingsKey.liveSource) { await reloadStoredSource() }
+    }
+
+    func reloadStoredSource() async {
+        await sourceSaveTask?.value
+        let override = await settings.value(for: SettingsKey.liveInputDeviceUID, as: String.self)
+        if !isRunning, let override, !override.isEmpty, override != deviceUID {
+            isLoadingPreferences = true
+            deviceUID = override
+            isLoadingPreferences = false
+        }
+        guard let stored = await LiveSourceSelection.stored(in: settings), stored != selection else { return }
+        isLoadingPreferences = true
+        selection = stored
+        isLoadingPreferences = false
+    }
+
+    /// Hides or shows the captions of a running meeting; transcription and recording carry on.
+    public func setCaptionsHidden(_ hidden: Bool) async {
+        captionsHidden = hidden
+        if hidden {
+            overlayHiddenWithCaptions = overlayEnabled && extras != nil
+            if overlayHiddenWithCaptions { await setOverlayEnabled(false) }
+        } else if overlayHiddenWithCaptions {
+            overlayHiddenWithCaptions = false
+            await setOverlayEnabled(true)
         }
     }
 
@@ -373,6 +504,7 @@ public final class LiveModel {
         }
         let target = preferences.isEnabled ? preferences.target : nil
         let chosen = selection
+        await RecentCaptureApps.record(chosen.computerAudio, in: settings)
         guard let captureSource = chosen.captureSource(deviceUID: effectiveDeviceUID) else { return }
         let usesComputer = chosen.computerAudio != nil
         let config = LiveSessionConfig(
@@ -383,7 +515,7 @@ public final class LiveModel {
         do {
             try await live.start(config)
         } catch {
-            let message = CaptureErrorText.message(for: error, microphone: chosen.microphone, computerAudio: usesComputer)
+            let message = CaptureErrorText.startMessage(for: error, selection: chosen)
             guard let message else { return }
             startFailure = message
             state = .failed(message)

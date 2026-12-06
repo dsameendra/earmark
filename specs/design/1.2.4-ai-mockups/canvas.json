@@ -1,0 +1,179 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-05T15:53:21Z"
+ },
+ "title": "Earmark: choose the AI for summaries and chat",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": 260,
+   "w": 900,
+   "h": 900,
+   "title": "A \u00b7 Role pickers over a provider list (recommended)"
+  },
+  "OptionB.dc.html": {
+   "x": 980,
+   "y": 260,
+   "w": 900,
+   "h": 900,
+   "title": "B \u00b7 Provider table with two columns"
+  },
+  "OptionC.dc.html": {
+   "x": 1960,
+   "y": 260,
+   "w": 900,
+   "h": 900,
+   "title": "C \u00b7 Summaries and Chat tabs"
+  },
+  "KeyStates.dc.html": {
+   "x": 0,
+   "y": 1520,
+   "w": 1048,
+   "h": 700,
+   "title": "API key: empty, testing, success, rejected"
+  },
+  "CliStates.dc.html": {
+   "x": 1120,
+   "y": 1520,
+   "w": 1048,
+   "h": 690,
+   "title": "Claude Code and Codex: detection states"
+  },
+  "ModelChoice.dc.html": {
+   "x": 2240,
+   "y": 1520,
+   "w": 1000,
+   "h": 500,
+   "title": "Model choice"
+  },
+  "Consent.dc.html": {
+   "x": 0,
+   "y": 2520,
+   "w": 1140,
+   "h": 640,
+   "title": "First use: what leaves the Mac"
+  },
+  "AutoSummary.dc.html": {
+   "x": 1220,
+   "y": 2520,
+   "w": 928,
+   "h": 545,
+   "title": "Automatic summaries: permission and record"
+  },
+  "SummaryIndicators.dc.html": {
+   "x": 0,
+   "y": 3600,
+   "w": 960,
+   "h": 675,
+   "title": "Summaries: which AI, and did it leave"
+  },
+  "ChatIndicators.dc.html": {
+   "x": 1040,
+   "y": 3600,
+   "w": 948,
+   "h": 720,
+   "title": "Chat: which AI answered"
+  },
+  "Errors.dc.html": {
+   "x": 2064,
+   "y": 3600,
+   "w": 1048,
+   "h": 766,
+   "title": "Errors with no silent fallback"
+  },
+  "DarkMain.dc.html": {
+   "x": 0,
+   "y": 4680,
+   "w": 900,
+   "h": 900,
+   "title": "Dark \u00b7 A (recommended)"
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "OptionB.dc.html",
+  "OptionC.dc.html",
+  "KeyStates.dc.html",
+  "CliStates.dc.html",
+  "ModelChoice.dc.html",
+  "Consent.dc.html",
+  "AutoSummary.dc.html",
+  "SummaryIndicators.dc.html",
+  "ChatIndicators.dc.html",
+  "Errors.dc.html",
+  "DarkMain.dc.html"
+ ],
+ "notes": {
+  "t1": {
+   "x": 0,
+   "y": 20,
+   "text": "Pick one: how to choose the AI for each job",
+   "kind": "title1",
+   "w": 240,
+   "maxW": 2860
+  },
+  "t2": {
+   "x": 0,
+   "y": 1280,
+   "text": "Setting up a provider",
+   "kind": "title1",
+   "w": 240,
+   "maxW": 3240
+  },
+  "t3": {
+   "x": 0,
+   "y": 2280,
+   "text": "Permission",
+   "kind": "title1",
+   "w": 240,
+   "maxW": 2120
+  },
+  "t4": {
+   "x": 0,
+   "y": 3360,
+   "text": "Knowing which AI answered, and when it fails",
+   "kind": "title1",
+   "w": 240,
+   "maxW": 3112
+  },
+  "t5": {
+   "x": 0,
+   "y": 4440,
+   "text": "Dark appearance",
+   "kind": "title1",
+   "w": 240,
+   "maxW": 900
+  },
+  "s1": {
+   "x": 2940,
+   "y": 260,
+   "w": 360,
+   "text": "Recommended: A. Both jobs and where each one goes are visible in two rows, setup is out of the way in a sheet, and it grows to more providers. B compares well but is a custom table that crowds with long names and a not-set-up state. C hides one job behind a tab, so you cannot see at a glance what leaves the Mac. In A the existing \"What summaries and chat read\" and \"Chat\" sections follow below by scrolling."
+  },
+  "s2": {
+   "x": 3320,
+   "y": 1520,
+   "w": 360,
+   "text": "Blocker before code: the product promises 100% local. This needs a numbered change request, a frozen AppCore change (provider and model stored on notes and messages, richer unavailable reasons), and new privacy copy in the app, README and website. Copy that becomes false: \"Nothing is sent anywhere\", \"processed on this Mac\", \"Summarising on this Mac\", \"Answered on this Mac\"."
+  },
+  "s3": {
+   "x": 2200,
+   "y": 2520,
+   "w": 360,
+   "text": "Suggested order: Claude API and OpenAI API first. Claude Code after Anthropic confirms the subscription case in writing and an injection test passes. Codex last or never: it has no documented no-tools mode. For ChatGPT plan users, Sign in with ChatGPT is the documented route and could replace Codex. Prices, versions and retention wording must be re-checked before shipping."
+  },
+  "s4": {
+   "x": 980,
+   "y": 4680,
+   "w": 360,
+   "text": "Native grouped Form, system menus and sheets; DesignSystem colours only. Destination is always a symbol plus words, never colour alone. No glass is added on content: sidebar, plus one menu or sheet. No new motion or haptics; progress uses the existing glide with a Reduce Motion fade."
+  }
+ },
+ "designSystems": []
+}

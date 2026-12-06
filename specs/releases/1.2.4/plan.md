@@ -393,6 +393,10 @@ One switch point, `CaptureFeatures` ([SCR-025](../../changes/SCR-025-capture-fea
 | `b10NoAutoStart` | Aggregate auto-start off | E11 | on | off: wait for the first sound |
 | `b11StartIOForPermission` | The permission request starts IO | E8 | on | off: create and destroy a tap |
 
+## Choice of AI
+
+Approved 2026-12-06 and part of 1.2.4: see [ai-providers.md](ai-providers.md) and [SCR-026](../../changes/SCR-026-ai-providers.md). It replaces the "cloud anything" exclusion in this plan for summaries and chat only.
+
 ## Progress
 
 Status on `feature/1.2.4`, 2026-12-05. "Done" means code and unit tests; nothing here has been checked on a real meeting or on screen yet.

@@ -147,3 +147,19 @@ private enum DSGlassMarkers {
     /// Mirrors `DSGlass.allowedLayerMarkers` in DesignSystem (kept literal so a rename there is noticed here).
     static let allowed = ["sidebar", "toolbar", "floater"]
 }
+
+@Suite("Accessibility identifiers") struct IdentifierGuardTests {
+    /// Two screens that can be open together must not share a literal identifier: UI tests and assistive tools would find
+    /// either one. These are shared on purpose only where one screen shows one of them at a time (the Library's grid card
+    /// and list row; the three exclusive branches of the export preview).
+    @Test func literalIdentifiersAreNotSharedAcrossFiles() {
+        var files: [String: Set<String>] = [:]
+        let pattern = /accessibilityIdentifier\("([^"\\]+)"\)/
+        for file in DesignGuardTests.sourceFiles() {
+            for match in file.code.matches(of: pattern) { files[String(match.output.1), default: []].insert(file.path) }
+        }
+        let shared = files.filter { $0.key.hasPrefix("export.") && $0.value.count > 1 }.keys.sorted()
+        #expect(shared.isEmpty, "export identifiers used in more than one file: \(shared)")
+        #expect(files["export.preview"] == ["FeatureEditor/ExportPackSheet.swift"])
+    }
+}

@@ -199,7 +199,8 @@ private struct MenuBarHost: View {
                     NSApplication.shared.activate()
                     openSettings()
                 },
-                quit: { NSApplication.shared.terminate(nil) }))
+                quit: { NSApplication.shared.terminate(nil) }),
+            meetings: environment.shell.meetings)
     }
 
     private func showMainWindow() {

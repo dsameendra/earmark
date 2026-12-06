@@ -132,3 +132,48 @@ struct MeetingVideoTests {
         #expect(MeetingSourceText.videoConsentNote(pick) == "Video of your whole screen is recorded too.")
     }
 }
+
+@MainActor @Suite("Menu bar meeting controls", .timeLimit(.minutes(1)))
+struct MenuMeetingTests {
+    private func model(_ capture: VideoCapture, consented: Bool) async -> MeetingsModel {
+        var services = AppServices.preview()
+        services.meetingCapture = capture
+        services.settings = InMemorySettingsStore()
+        let model = MeetingsModel(services: services)
+        await model.consent.load()
+        if consented { await model.consent.acknowledge() }
+        await model.handle(.started(.zoom, at: Date()))
+        return model
+    }
+
+    @Test("a detected call is offered with its choices, and they are the ready card's")
+    func setup() async {
+        let model = await model(VideoCapture(), consented: true)
+        #expect(model.menuSetup?.title == "Zoom meeting detected")
+        #expect(model.menuSetup?.computerAudio == "Zoom")
+        model.menuSetMicrophone(false)
+        await model.menuSetVideo(true)
+        #expect(model.menuSetup?.microphone == false)
+        #expect(model.menuSetup?.video == .meetingWindow)
+        #expect(model.videoChoice(for: .zoom) == .meetingWindow)
+        #expect(model.menuRunning == nil)
+    }
+
+    @Test("Record from the menu bar waits for the consent notice")
+    func consent() async {
+        let capture = VideoCapture()
+        let model = await model(capture, consented: false)
+        #expect(await model.menuStart(record: true))
+        #expect(capture.log.withLock { $0.starts } == 0)
+        #expect(model.pendingRecording?.app == .zoom)
+    }
+
+    @Test("Transcribe from the menu bar starts the capture")
+    func transcribe() async {
+        let capture = VideoCapture()
+        let model = await model(capture, consented: false)
+        #expect(await model.menuStart(record: false) == false)
+        #expect(capture.log.withLock { $0.starts } == 1)
+        #expect(model.menuSetup == nil)
+    }
+}

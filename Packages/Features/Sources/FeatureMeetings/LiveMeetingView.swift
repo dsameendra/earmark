@@ -495,7 +495,18 @@ struct LiveMeetingSources: View {
     private var onlyApp: String? {
         guard model.transcriptFollowsChoice else { return nil }
         if current.app == .meet || current.app == .browser, model.captureTargetBundleID == nil { return nil }
+        if let heard = model.runningAudio, heard.isValid {
+            guard heard.mode == .chosenApps else { return nil }
+            return heard.apps.map(AudioSourceText.name(of:)).joined(separator: ", ")
+        }
         return MeetingSourceText.meetingAppName(current.app, targetBundleID: model.captureTargetBundleID)
+    }
+
+    /// The choice as the meeting hears it now, which a change mid-meeting moves away from how it started.
+    private var heardChoice: MeetingSourceChoice {
+        var now = choice
+        if let heard = model.runningAudio, heard.isValid { now.choose(heard, meetingApps: []) }
+        return now
     }
 
     /// There is a computer track, and (for a transcribe-only meeting) a transcript that follows the choice.
@@ -514,8 +525,9 @@ struct LiveMeetingSources: View {
         let heard =
             records
             ? MeetingSourceText.note(
-                choice, app: current.app, targetBundleID: model.captureTargetBundleID, followsChoice: model.transcriptFollowsChoice)
-            : MeetingSourceText.transcribeOnlyNote(choice, onlyApp: onlyApp)
+                heardChoice, app: current.app, targetBundleID: model.captureTargetBundleID,
+                followsChoice: model.transcriptFollowsChoice)
+            : MeetingSourceText.transcribeOnlyNote(heardChoice, onlyApp: onlyApp)
         guard records else { return heard }
         let sources = heard + " Turning microphone or computer audio on or off needs a stop and start; video can change at any time."
         guard model.videoState.isOn else { return sources }

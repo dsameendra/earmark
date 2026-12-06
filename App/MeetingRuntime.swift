@@ -269,6 +269,8 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
     private let recordingsRoot: @Sendable () async -> URL
     private let models: any ModelManaging
     private let microphoneOff = OSAllocatedUnfairLock(initialState: false)
+    /// This meeting started without knowing the browser, so no window of it can be picked either.
+    private let browserUnknown = OSAllocatedUnfairLock(initialState: false)
     /// What the running meeting's computer audio was asked to hear, for the capture states' words.
     private let remoteAudio = OSAllocatedUnfairLock<ComputerAudio?>(initialState: nil)
     private let status = OSAllocatedUnfairLock(initialState: LiveCaptureStatus())
@@ -337,7 +339,9 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
         publishVideo(.off)
         var video = mode.recordsAudio ? await policies.policy(for: app).recordVideo : false
         // A browser's window is not picked by guessing either.
-        if video, app.isBrowserCall, SystemMeetingSources.meetingApps(for: app, chosen: targetBundleID).isEmpty {
+        let unknown = app.isBrowserCall && SystemMeetingSources.meetingApps(for: app, chosen: targetBundleID).isEmpty
+        browserUnknown.withLock { $0 = unknown }
+        if video, unknown {
             video = false
             notice("video", "Video was not started: Earmark can't tell which browser the call is in.")
         }
@@ -431,7 +435,13 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
 
     func setTitle(_ title: String?) async { await controller.rename(title) }
     func videoStates() -> AsyncStream<MeetingVideoState> { videoBus.stream(initial: video.withLock { $0 }) }
-    func setVideo(_ on: Bool) async { await controller.setVideo(on) }
+    func setVideo(_ on: Bool) async {
+        if on, browserUnknown.withLock({ $0 }) {
+            publishVideo(.failed("Earmark can't tell which browser's window to record."))
+            return
+        }
+        await controller.setVideo(on)
+    }
     func videoFrame() async -> Data? { await controller.latestVideoFrame() }
 
     func levels() async -> MeetingLevels? {
@@ -521,7 +531,8 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
             }
             let heard = remoteAudio.withLock { $0 }
             if heard?.isValid == false, health == .waitingForApp {
-                notice("silent", MeetingNotice.unknownBrowser)
+                let alone = microphoneOff.withLock { $0 }
+                notice("silent", alone ? MeetingNotice.unknownBrowserNoMicrophone : MeetingNotice.unknownBrowser)
             } else if denied {
                 notice("silent", "Earmark does not have permission to record the meeting's audio. Allow it in System Settings.")
             } else {

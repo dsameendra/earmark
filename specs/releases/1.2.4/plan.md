@@ -550,7 +550,7 @@ On `feature/1.2.4-picker`, 2026-12-06. Proven with unit tests, fakes and offscre
 | Meetings | Several or excluded apps per app, in the ready card and Settings; change mid-meeting; a browser call with an unknown browser records the microphone, waits and asks (B-24), and records no video; every running app of a native product is captured (B-25) |
 | Labels | Cards and the transcript's "Captured" row say what was asked; a saved Live session's default title ends with its source (decision 7) |
 
-Open: changing the source was never tried on a real tap; the popovers, menus and toolbar have not been seen on screen; VoiceOver and keyboard passes; the menu bar has no source controls before a meeting starts (item 28); a mid-meeting video of a browser call whose browser is chosen later still picks its window as before.
+Open: changing the source was never tried on a real tap; the popovers, menus and toolbar have not been seen on screen; VoiceOver and keyboard passes; the menu bar has no source controls before a meeting starts (item 28); a browser call that started with an unknown browser cannot record video even after the browser is chosen.
 
 ### Gaps that needed no hardware
 

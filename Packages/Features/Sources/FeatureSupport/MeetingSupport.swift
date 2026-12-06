@@ -348,6 +348,9 @@ public enum MeetingNotice {
     public static let unknownBrowser =
         "Earmark can't tell which browser the call is in, so only your microphone is captured. Choose the browser."
 
+    public static let unknownBrowserNoMicrophone =
+        "Earmark can't tell which browser the call is in, and the microphone is off, so nothing is captured. Choose the browser."
+
     /// A changed microphone, a quiet source and one not open yet are states, not faults.
     public static func isNeutral(_ notice: String) -> Bool {
         if notice == microphoneChanged { return true }

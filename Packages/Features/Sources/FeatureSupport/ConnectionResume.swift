@@ -118,7 +118,8 @@ public struct ConnectionResumeMachine: Sendable, Equatable {
     }
     public private(set) var networkUp = true
     public private(set) var appPresent = true
-    public private(set) var appAudioActive = true
+    /// False until a signal says otherwise: a crash is only believed when sound was known to be flowing.
+    public private(set) var appAudioActive = false
     public private(set) var appInCall = false
     private var asleep = false
     private var deviceChangedAt: Date?
@@ -170,8 +171,12 @@ public struct ConnectionResumeMachine: Sendable, Equatable {
             return callEnded(at: now)
         case .callStarted:
             if isWaiting { return resume(at: now) }
+            // The wait had run out and the stop countdown was running: the call is back after all.
+            guard let kept = expired else { return [] }
             expired = nil
-            return []
+            var gap = kept.gap
+            gap.end = now
+            return [.resumed(gap)]
         case .willSleep:
             return sleeping(at: now)
         case .didWake:

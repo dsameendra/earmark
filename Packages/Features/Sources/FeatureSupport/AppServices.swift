@@ -43,6 +43,8 @@ public struct AppServices: Sendable {
     public var captureFeatures: CaptureFeatures = .off
     /// The system content picker; `nil` where it is not available.
     public var videoPicker: (any MeetingVideoPicking)?
+    /// What tells a lost connection from the end of a call (N5); `nil` treats every end as a real one.
+    public var connectionSignals: (any ConnectionSignaling)?
     /// Folders, pins, notes, attachments, summaries and chat (SCR-018 to SCR-021).
     public var workspace: WorkspaceServices = .inMemory()
 

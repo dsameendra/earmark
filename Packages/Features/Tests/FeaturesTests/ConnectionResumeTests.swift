@@ -41,6 +41,7 @@ struct ConnectionResumeTests {
 
     @Test func crashWhileSoundWasFlowingWaitsAtOnceAndResumesOnRelaunch() {
         var m = ConnectionResumeMachine()
+        _ = m.apply(.appAudio(active: true), at: at(0))
         let lost = m.apply(.appPresent(false), at: at(0))
         guard case .enteredWaiting(let w)? = lost.first else { Issue.record("no wait"); return }
         #expect(w.reason == .appRestarting)
@@ -73,8 +74,15 @@ struct ConnectionResumeTests {
         #expect(gap.end == at(50))
     }
 
+    @Test func appGoneWithoutKnownSoundIsNotACrash() {
+        var m = ConnectionResumeMachine()
+        #expect(m.apply(.appPresent(false), at: at(0)).isEmpty)
+        #expect(!m.isWaiting)
+    }
+
     @Test func audioWhileAppProcessIsGoneDoesNotResume() {
         var m = ConnectionResumeMachine()
+        _ = m.apply(.appAudio(active: true), at: at(0))
         _ = m.apply(.appPresent(false), at: at(0))
         #expect(m.apply(.appAudio(active: true), at: at(5)).isEmpty)
         #expect(m.isWaiting)
@@ -134,6 +142,16 @@ struct ConnectionResumeTests {
         // The user then stops: the whole gap is closed at that time.
         let stop = m.apply(.userStop, at: at(700))
         #expect(stop == [.stopNow(ConnectionGap(start: at(0), end: at(700), reason: .networkDown))])
+    }
+
+    @Test func callReturningDuringTheStopCountdownOfAnExpiredWaitResumes() {
+        var m = ConnectionResumeMachine()
+        _ = m.apply(.network(up: false), at: at(0))
+        _ = m.apply(.callEnded, at: at(0))
+        _ = m.apply(.tick, at: at(600))
+        let effects = m.apply(.callStarted, at: at(605))
+        #expect(effects == [.resumed(ConnectionGap(start: at(0), end: at(605), reason: .networkDown))])
+        #expect(m.apply(.callStarted, at: at(606)).isEmpty)
     }
 
     @Test func stopAfterExpiryStopsWithTheGapEndingAtExpiry() {

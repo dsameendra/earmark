@@ -81,6 +81,8 @@ public enum SettingsKey {
     /// `Int`; most automatic captures in one meeting (default 200).
     public static let autoSlidesMaximum = "meetings.autoSlides.maximum"
     /// `Bool`; floating meeting controls while Earmark is not in front (default `false`).
+    /// Int: minutes Earmark waits for a call to come back after the connection is lost (2 to 60, default 10).
+    public static let meetingResumeMinutes = "meetings.resumeMinutes"
     public static let meetingCompanion = "meetings.companion"
     /// `Bool`; show the one-time recording consent notice (default `true`).
     public static let meetingConsentNotice = "meetings.consentNotice"

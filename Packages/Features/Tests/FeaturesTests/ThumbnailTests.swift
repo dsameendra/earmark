@@ -191,8 +191,9 @@ struct ConcurrencyGateTests {
         let gate = ConcurrencyGate(limit: 2)
         let hold = FakeGenerator.Gate()
         let ran = Counter()
-        let tasks = (0..<6).map { _ in
-            Task { await gate.run { await ran.increment(); await hold.wait() } }
+        // Tasks do not start in array order, so each one reports which it is; the ones that did not get a turn are cancelled.
+        let tasks = (0..<6).map { index in
+            Task { await gate.run { await ran.increment(index); await hold.wait() } }
         }
         // Two run and four wait; yielding is enough, no timing is involved.
         while true {
@@ -201,7 +202,8 @@ struct ConcurrencyGateTests {
             if running == 2 && waiting == 4 { break }
             await Task.yield()
         }
-        for task in tasks.suffix(4) { task.cancel() }
+        let started = await ran.indices
+        for (index, task) in tasks.enumerated() where !started.contains(index) { task.cancel() }
         while await gate.waitingCount > 0 { await Task.yield() }
         await hold.release()
         var finished = 0
@@ -226,7 +228,11 @@ struct ConcurrencyGateTests {
 
 actor Counter {
     private(set) var value = 0
-    func increment() { value += 1 }
+    private(set) var indices: Set<Int> = []
+    func increment(_ index: Int? = nil) {
+        value += 1
+        if let index { indices.insert(index) }
+    }
 }
 
 // MARK: The service

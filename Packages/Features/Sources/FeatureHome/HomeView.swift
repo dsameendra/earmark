@@ -170,7 +170,7 @@ public struct HomeView: View {
     private func workingSheet(minimumHeight: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: DSSpacing.lg) {
             HStack {
-                Text("Working on").font(DSTypography.headline).accessibilityAddTraits(.isHeader)
+                Text("Working on").font(DSTypography.title2).accessibilityAddTraits(.isHeader)
                 Spacer()
                 if model.summary.isActive {
                     Button("Queue", action: actions.openQueue).buttonStyle(.dsLink)

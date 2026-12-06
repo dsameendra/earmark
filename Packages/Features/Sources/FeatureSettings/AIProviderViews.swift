@@ -99,6 +99,11 @@ struct ProviderRow: View {
             VStack(alignment: .leading, spacing: DSSpacing.xxs) {
                 Text(verbatim: title).font(DSTypography.body.weight(.medium))
                 Text(verbatim: subtitle).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                if !ai.isOffered(row) {
+                    Text("This version of Earmark does not include it yet. There is nothing to set up.")
+                        .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                        .accessibilityIdentifier("\(identifier).reason")
+                }
                 if case .provider(.apple) = row, !apple.availability.isAvailable || !apple.hasService {
                     Text(verbatim: apple.statusDetail).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)

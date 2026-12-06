@@ -58,7 +58,7 @@ struct MeetingsHomeContent: View {
             if isWide {
                 HStack(alignment: .top, spacing: DSSpacing.lg) {
                     heroColumn(hero)
-                    DetectionChoices(model: model, columns: 1).frame(width: 260)
+                    DetectionChoices(model: model, columns: 1).frame(minWidth: 220, idealWidth: 260, maxWidth: 260)
                 }
             } else {
                 heroColumn(hero)
@@ -94,7 +94,7 @@ struct MeetingsHomeContent: View {
                 .frame(maxWidth: .infinity, minHeight: 220)
         } else {
             VStack(alignment: .leading, spacing: DSSpacing.md) {
-                Text("Earlier").font(DSTypography.title).accessibilityAddTraits(.isHeader)
+                SectionCaption("Earlier")
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: DSSpacing.md)], spacing: DSSpacing.md) {
                     ForEach(model.rows) { row in
                         MeetingCard(model: model, row: row, progress: model.processingProgress(for: row)) { open(row) }
@@ -494,7 +494,7 @@ struct MeetingCard: View {
     }
 
     private var attachVideo: some View {
-        Button(model.attachingVideo == row.id ? "Adding video…" : "Attach video") { confirmsAttach = true }
+        Button(model.attachingVideo == row.id ? "Adding video…" : "Attach Video") { confirmsAttach = true }
             .buttonStyle(.link).font(DSTypography.caption)
             .disabled(model.attachingVideo != nil)
             .accessibilityLabel("Attach video to \(row.title)")
@@ -538,8 +538,9 @@ struct MeetingCard: View {
                     Text(Duration.seconds(duration), format: .time(pattern: .hourMinuteSecond))
                 }
             }
-            .font(DSTypography.timestamp).foregroundStyle(DSColor.secondaryText)
-            Text(details).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText).lineLimit(2)
+            .font(DSTypography.timestamp).foregroundStyle(DSColor.secondaryText).lineLimit(1)
+            // Two lines are always reserved, so the cards in a row keep one height.
+            Text(details).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText).lineLimit(2, reservesSpace: true)
             if let progress {
                 ProgressView(value: min(max(progress, 0), 1)) {
                     Text("Processing…").font(DSTypography.caption)
@@ -569,7 +570,7 @@ struct MeetingCard: View {
 
     private var details: String {
         var parts = [row.meeting.app.badgeTitle]
-        if let count = row.speakerCount, count > 0 { parts.append("\(count) speakers") }
+        if let count = row.speakerCount, count > 0 { parts.append(count == 1 ? "1 speaker" : "\(count) speakers") }
         parts.append(row.capturesDescription)
         return parts.joined(separator: " · ")
     }

@@ -151,9 +151,7 @@ struct ChatView: View {
                     ForEach(chat.messages) { message in
                         if let notice = chat.switchNotice(before: message) { SwitchNotice(text: notice) }
                         Bubble(message: message, route: chat.route(of: message), workspace: workspace, note: chat.pictureNotes[message.id]).id(message.id)
-                            .transition(.asymmetric(
-                                insertion: .opacity.combined(with: .offset(y: 10)).combined(with: .scale(scale: 0.98, anchor: .bottom)),
-                                removal: .opacity))
+                            .dsTransition(.settle)
                     }
                     if chat.isAnswering { StreamingAnswer(chat: chat, proxy: proxy).id("answering").transition(.opacity) }
                     if let failure = chat.failure {

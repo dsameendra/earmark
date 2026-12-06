@@ -50,7 +50,7 @@ struct AutoSlidesPanel: View {
 
     private var header: some View {
         HStack {
-            Text("Capture slides automatically").font(.body.weight(.semibold)).foregroundStyle(DSColor.primaryText)
+            Text("Capture slides automatically").font(DSTypography.body.weight(.semibold)).foregroundStyle(DSColor.primaryText)
             Spacer()
             Toggle("Capture slides automatically", isOn: Binding(get: { auto.isOn && videoIsOn }, set: { auto.setOn($0) }))
                 .labelsHidden().toggleStyle(.switch)
@@ -98,7 +98,7 @@ struct AutoSlidesPanel: View {
     private var emptyState: some View {
         VStack(spacing: DSSpacing.xs) {
             Image(systemName: "eye").foregroundStyle(DSColor.secondaryText)  // stock-chrome: status glyph
-            Text("Nothing captured yet").font(.body.weight(.semibold)).foregroundStyle(DSColor.primaryText)
+            Text("Nothing captured yet").font(DSTypography.body.weight(.semibold)).foregroundStyle(DSColor.primaryText)
             Text("When the picture changes and holds still for a moment, Earmark saves it here with its time.")
                 .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -112,7 +112,7 @@ struct AutoSlidesPanel: View {
     private var limitNotice: some View {
         VStack(alignment: .leading, spacing: DSSpacing.xs) {
             Label("\(auto.maximum) captures. Automatic capture is paused.", systemImage: "info.circle")  // stock-chrome: notice glyph
-                .font(.body.weight(.semibold)).foregroundStyle(DSColor.primaryText)
+                .font(DSTypography.body.weight(.semibold)).foregroundStyle(DSColor.primaryText)
             Text("Delete some, or raise the limit in Settings, Meetings. What you have is kept.")
                 .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText).fixedSize(horizontal: false, vertical: true)
             Button("Open Settings") { SettingsRequest.shared.section = "meetings" }

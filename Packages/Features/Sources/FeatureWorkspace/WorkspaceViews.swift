@@ -74,7 +74,7 @@ public struct WorkspaceLiveSlidesPage: View {
                     .accessibilityIdentifier("meetings.slides.capture.message")
             }
             HStack {
-                Button(workspace.deck == nil ? "Add slides…" : "Add more…") { isImporting = true }
+                Button(workspace.deck == nil ? "Add Slides…" : "Add More…") { isImporting = true }
                     .disabled(!workspace.files.canAdd || workspace.files.isImporting)
                     .accessibilityIdentifier("meetings.slides.add")
                 if let capture {
@@ -85,6 +85,7 @@ public struct WorkspaceLiveSlidesPage: View {
                 }
                 if workspace.files.isImporting || isCapturing { ProgressView().controlSize(.small) }
             }
+            .padding(.bottom, DSSpacing.sm)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .overlay {

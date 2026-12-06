@@ -86,7 +86,7 @@ struct FilesView: View {
         EmptyState(
             systemImage: "doc.richtext", title: "Add slides or documents",  // stock-chrome: files glyph
             message: "Attach a PDF or pictures to view slides instead of the video, summarise them and ask questions about them. For PowerPoint or Keynote, export to PDF first (File, Export To, PDF).",
-            actionTitle: files.canAdd ? "Add slides…" : nil,
+            actionTitle: files.canAdd ? "Add Slides…" : nil,
             action: files.canAdd ? { importerRole = .slides } : nil)
     }
 

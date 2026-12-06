@@ -40,6 +40,8 @@ enum ModelCatalog {
     }
 
     static let chatInputLimit = 24_000
+    /// A command-line tool has its own overhead and plan limits: keep each request small.
+    static let cliSummaryInputLimit = 100_000
     /// An assumption used only for the cost estimate.
     static let assumedOutputTokens = 4_000
 

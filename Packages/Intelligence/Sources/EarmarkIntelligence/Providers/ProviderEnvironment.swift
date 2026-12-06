@@ -9,15 +9,17 @@ public struct ProviderEnvironment: Sendable {
     let apple: any GenerativeModel
     let transport: @Sendable (String) -> any HTTPTransport
     let sleep: @Sendable (Duration) async throws -> Void
+    let claudeCode: ClaudeCodeRuntime
 
-    /// Providers this version has an implementation for; the command-line tools are not written yet.
-    static let implemented: [AIProviderID] = [.apple, .claudeAPI, .openAIAPI]
+    /// Providers this version has an implementation for; Codex is not written yet.
+    static let implemented: [AIProviderID] = [.apple, .claudeAPI, .openAIAPI, .claudeCode]
 
     public init(
         settings: any SettingsStore, secrets: any SecretStore, features: AIFeatures = .off,
         apple: any GenerativeModel = FoundationModelsGenerator(),
         transport: (@Sendable (String) -> any HTTPTransport)? = nil,
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        claudeCode: ClaudeCodeRuntime = .standard
     ) {
         self.settings = settings
         self.secrets = secrets
@@ -25,6 +27,7 @@ public struct ProviderEnvironment: Sendable {
         self.apple = apple
         self.transport = transport ?? { PinnedHostTransport.shared(host: $0) }
         self.sleep = sleep
+        self.claudeCode = claudeCode
     }
 
     /// Apple Intelligence only: nothing can be chosen and nothing reaches the network.
@@ -35,6 +38,7 @@ public struct ProviderEnvironment: Sendable {
         self.apple = apple
         transport = { PinnedHostTransport.shared(host: $0) }
         sleep = { try await Task.sleep(for: $0) }
+        claudeCode = .standard
     }
 
     func exchange(_ provider: AIProviderID) -> HTTPExchange? {
@@ -84,11 +88,11 @@ public struct ProviderEnvironment: Sendable {
             return Resolved(route: route, model: apple, meter: meter)
         }
         func refuse(_ issue: AIProviderIssue) -> IntelligenceError { .unavailable(.provider(provider, issue)) }
-        guard features.allows(provider), Self.implemented.contains(provider), let name = route.model,
-            let exchange = exchange(provider)
-        else { throw refuse(.disabledInBuild) }
+        guard features.allows(provider), Self.implemented.contains(provider) else { throw refuse(.disabledInBuild) }
         guard let consent = await consent(provider) else { throw refuse(.consentNeeded) }
         if isAutomatic, !consent.allowsAutomaticSummaries { throw refuse(.automaticConsentNeeded) }
+        if provider == .claudeCode { return try await resolveClaudeCode(route: route, meter: meter) }
+        guard let name = route.model, let exchange = exchange(provider) else { throw refuse(.disabledInBuild) }
         let key: Secret?
         do { key = try secrets?.key(for: provider) } catch { throw refuse(.keychainUnreadable) }
         guard let key else { throw refuse(.missingKey) }
@@ -101,5 +105,21 @@ public struct ProviderEnvironment: Sendable {
             backend: backend, contextTokens: context, summaryInputLimit: ModelCatalog.summaryInputLimit(name, of: provider),
             chatInputLimit: ModelCatalog.chatInputLimit)
         return Resolved(route: route, model: model, meter: meter)
+    }
+
+    /// The user's own Claude Code. It must be found, recent enough and signed in; otherwise the request fails and nothing else is
+    /// used instead. Resolved from scratch each time: the installation can change between requests.
+    private func resolveClaudeCode(route: AIRoute, meter: UsageMeter) async throws -> Resolved {
+        let chosen = await settings?.value(for: AISettingsKey.executable(.claudeCode), as: String.self)
+        switch await ClaudeCodeProbe.inspect(chosen: chosen, runtime: claudeCode) {
+        case .failed(let issue): throw IntelligenceError.unavailable(.provider(.claudeCode, issue))
+        case .found(let facts):
+            let backend = ClaudeCodeBackend(executable: facts.url, model: route.model, runtime: claudeCode, meter: meter)
+            // Its own plan decides the real window; stay well inside it.
+            let model = PromptedModel(
+                backend: backend, contextTokens: 200_000, summaryInputLimit: ModelCatalog.cliSummaryInputLimit,
+                chatInputLimit: ModelCatalog.chatInputLimit)
+            return Resolved(route: route, model: model, meter: meter)
+        }
     }
 }

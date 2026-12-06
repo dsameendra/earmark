@@ -259,8 +259,7 @@ struct ProviderDisclosure {
 
     var destination: String {
         switch provider {
-        case .claudeAPI: "Sends text to api.anthropic.com"
-        case .openAIAPI: "Sends text to api.openai.com"
+        case .claudeAPI, .openAIAPI: "Sends text to \(IntelligenceCopy.host(provider) ?? IntelligenceCopy.recipient(provider))"
         case .claudeCode: "Sends text to Anthropic through Claude Code on this Mac"
         case .codex: "Sends text to OpenAI through Codex on this Mac"
         case .apple: IntelligenceCopy.destination(.apple)
@@ -396,7 +395,7 @@ struct KeySheet: View {
     @State private var typed = ""
     @Environment(\.openURL) private var openURL
 
-    private var host: String { provider == .claudeAPI ? "api.anthropic.com" : "api.openai.com" }
+    private var host: String { IntelligenceCopy.host(provider) ?? IntelligenceCopy.recipient(provider) }
     private var who: String { IntelligenceCopy.recipient(provider) }
     private var guideURL: URL? {
         URL(string: provider == .claudeAPI ? "https://console.anthropic.com/settings/keys" : "https://platform.openai.com/api-keys")

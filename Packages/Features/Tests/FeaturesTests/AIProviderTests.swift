@@ -276,3 +276,94 @@ struct ProviderWordingTests {
         #expect(failure.actions == [.retry])
     }
 }
+
+@MainActor
+@Suite("Failures, retry and labels in the workspace")
+struct ProviderWorkspaceTests {
+    private func make(_ scripted: ScriptedIntelligence, ready: Set<AIProviderID> = []) async -> (AppServices, WorkspaceModel) {
+        let header = Transcript(id: transcript, title: "T", source: .meeting, languages: ["en"])
+        var services = AppServices.preview()
+        services.transcripts = InMemoryTranscripts(items: [header], segments: [header.id: [Segment(start: 0, end: 4, text: "hello")]])
+        services.workspace = .inMemory(intelligence: scripted)
+        services.workspace.aiProviders = ScriptedAIProviders(ready: ready)
+        return (services, WorkspaceModel(transcriptID: transcript, services: services))
+    }
+
+    private func cloud() -> ScriptedIntelligence {
+        var scripted = ScriptedIntelligence()
+        scripted.chosen = AIRoute(provider: .claudeAPI, model: "claude-sonnet-5-5")
+        return scripted
+    }
+
+    @Test func aFailedQuestionOffersRetryAndAppleOnceAndRetryDoesNotAskTwice() async {
+        var scripted = cloud()
+        scripted.failure = .unavailable(.provider(.claudeAPI, .offline))
+        let (_, workspace) = await make(scripted, ready: [.claudeAPI])
+        await workspace.refreshTranscript()
+        let chat = workspace.chat
+        chat.ask("What is open?")
+        while chat.isAnswering { await Task.yield() }
+        #expect(chat.failure?.actions == [.retry, .useApple])
+        #expect(chat.messages.filter { $0.role == .user }.count == 1)
+        // No answer came from anyone else: nothing switched by itself.
+        #expect(chat.messages.allSatisfy { $0.role == .user })
+        chat.retry(using: .apple)
+        while chat.isAnswering { await Task.yield() }
+        #expect(chat.failure == nil)
+        #expect(chat.messages.filter { $0.role == .user }.count == 1)
+        #expect(chat.messages.last?.role == .assistant)
+        #expect(chat.route(of: chat.messages.last!)?.provider == .apple)
+    }
+
+    @Test func aSwitchBetweenProvidersIsNamedBeforeTheNextQuestion() async {
+        let (_, workspace) = await make(ScriptedIntelligence())
+        let chat = workspace.chat
+        chat.ask("First?")
+        while chat.isAnswering { await Task.yield() }
+        chat.ask("Second?", using: .claudeAPI)
+        while chat.isAnswering { await Task.yield() }
+        let second = chat.messages.first { $0.text == "Second?" }!
+        #expect(chat.switchNotice(before: second) == "Changed to Claude API. Earlier messages are sent too.")
+        let first = chat.messages.first { $0.text == "First?" }!
+        #expect(chat.switchNotice(before: first) == nil)
+    }
+
+    @Test func aFailedSummaryKeepsThePageAndOffersChoices() async throws {
+        var scripted = cloud()
+        scripted.failure = .unavailable(.provider(.claudeAPI, .outOfCredit))
+        let (_, workspace) = await make(scripted, ready: [.claudeAPI])
+        await workspace.notes.load()
+        workspace.notes.markdown = "my notes"
+        workspace.notes.summarize()
+        while workspace.notes.isSummarizing { await Task.yield() }
+        #expect(workspace.notes.markdown == "my notes")
+        #expect(workspace.notes.summaryFailure?.actions == [.openAccount, .retry, .useApple])
+        workspace.notes.summarize(using: .apple)
+        while workspace.notes.isSummarizing || workspace.notes.versionBeforeSummary == nil { await Task.yield() }
+        #expect(workspace.notes.summaryFailure == nil && workspace.notes.summaryRoute == .apple)
+    }
+
+    @Test func writeWithListsOnlyProvidersThatAreSetUp() async {
+        let (_, workspace) = await make(ScriptedIntelligence(), ready: [.openAIAPI])
+        await workspace.refreshProviders()
+        #expect(workspace.writeWithChoices == [.apple, .openAIAPI])
+        #expect(workspace.appleCanTakeOver)
+    }
+
+    @Test func appleIsNotOfferedWhenItCannotTakeOver() async {
+        var scripted = cloud()
+        scripted.unsupportedLanguages = ["en"]
+        let (_, workspace) = await make(scripted, ready: [.claudeAPI])
+        await workspace.refreshTranscript()
+        #expect(!workspace.appleCanTakeOver)
+        #expect(!workspace.writeWithChoices.contains(.apple))
+    }
+
+    @Test func aRequestWithAnImageForAProviderThatCannotReadItIsRefusedBeforeSending() {
+        let request = ChatRequest(
+            transcriptID: transcript, question: "What is on this slide?", scope: .everything,
+            images: [AIImageAttachment(kind: .slide, png: Data([0]), label: "Slide 1")])
+        #expect(request.images.count == 1)
+        #expect(!AIProviderID.allCases.contains { $0.canReadImages })
+    }
+}

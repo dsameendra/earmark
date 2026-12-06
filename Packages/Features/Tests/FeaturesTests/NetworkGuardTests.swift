@@ -83,7 +83,7 @@ import Testing
         let hosts = ["api.anthropic.com", "api.openai.com"]
         let home = "Packages/Intelligence/Sources/EarmarkIntelligence/Providers/"
         // Wording only: the consent text says where text goes. It cannot connect to anything.
-        let wording = "Packages/Features/Sources/FeatureSettings/AIProvidersModel.swift"
+        let wording = "Packages/Features/Sources/FeatureSupport/AIProviderText.swift"
         for file in Self.sourceFiles() where !file.path.hasPrefix(home) && file.path != wording {
             let code = file.text.split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
             for host in hosts { #expect(!code.contains { $0.contains(host) }, "\(file.path) names \(host)") }

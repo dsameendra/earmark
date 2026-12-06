@@ -138,3 +138,15 @@ extension IntelligenceCopy {
         return "US$" + dollars.formatted(.number.precision(.fractionLength(digits)))
     }
 }
+
+extension IntelligenceCopy {
+    /// The host named in the consent and key sheets. Wording only: it cannot connect to anything (the one transport lives in
+    /// `Intelligence`, and `NetworkGuardTests` allows host names in this file only).
+    public static func host(_ provider: AIProviderID) -> String? {
+        switch provider {
+        case .claudeAPI: "api.anthropic.com"
+        case .openAIAPI: "api.openai.com"
+        case .apple, .claudeCode, .codex: nil
+        }
+    }
+}

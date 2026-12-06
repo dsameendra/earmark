@@ -781,7 +781,7 @@ struct MeetingFinalization: Sendable {
         else { return }
         guard (try? await BackgroundGeneration.waitForQuiet(isCapturing: isCapturing)) != nil else { return }
         let service = IntelligenceService(transcripts: database.transcripts, attachments: database.attachments)
-        guard await service.availability().isAvailable else { return }
+        guard await service.availability(for: .summaries).isAvailable else { return }
         let existing = try? await database.notes.notes(for: id)
         let includeNotes = await settings.value(for: SettingsKey.intelligenceIncludeNotes, as: Bool.self) ?? true
         let includeFiles = await settings.value(for: SettingsKey.intelligenceIncludeFiles, as: Bool.self) ?? true

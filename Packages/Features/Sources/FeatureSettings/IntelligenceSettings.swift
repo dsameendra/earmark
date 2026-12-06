@@ -34,7 +34,7 @@ public final class IntelligenceSettingsModel {
     }
 
     public func load() async {
-        if let intelligence { availability = await intelligence.availability() }
+        if let intelligence { availability = await intelligence.availability(for: .summaries) }
         await summaryStyle.load()
         await summaryLanguage.load()
         await autoSummarize.load()
@@ -60,6 +60,7 @@ public final class IntelligenceSettingsModel {
             case .modelNotReady: return "Apple Intelligence is getting ready"
             case .osTooOld: return "Apple Intelligence needs a newer macOS"
             case .other: return "Apple Intelligence is not available right now"
+            case .provider(let provider, _): return "\(IntelligenceCopy.name(provider)) is not ready"
             }
         }
     }

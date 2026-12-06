@@ -175,6 +175,7 @@ public final class NotesModel {
             do {
                 for try await event in intelligence.summarize(request) {
                     switch event {
+                    case .started, .usage: break
                     case .progress(let fraction, let detail): summaryState = .running(fraction: fraction, detail: detail)
                     case .skipped(let part): skippedParts.append(part)
                     case .finished(let result):
@@ -245,6 +246,7 @@ public final class NotesModel {
             case .languageNotSupported(let code): return IntelligenceCopy.languageNotSupported(code)
             case .cancelled: return "Cancelled."
             case .declined: return "The system declined to summarise this text."
+            case .incomplete: return "The answer was incomplete, so it was not saved."
             case .failed(let message): return message
             }
         }

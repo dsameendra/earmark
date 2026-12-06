@@ -87,6 +87,7 @@ public final class ChatModel {
                 for try await event in intelligence.answer(request) {
                     guard current == generation else { return }
                     switch event {
+                    case .started, .usage: break
                     case .partial(let text): partial = text
                     case .finished(let text, let sources, let upTo):
                         let answer = ChatMessage(transcriptID: transcriptID, role: .assistant, text: text, sources: sources, scope: scope)

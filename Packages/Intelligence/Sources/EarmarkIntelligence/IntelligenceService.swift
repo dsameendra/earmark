@@ -18,8 +18,12 @@ public struct IntelligenceService: IntelligenceServicing {
         self.outputLanguage = outputLanguage
     }
 
-    public func availability() async -> IntelligenceAvailability { await model.availability() }
-    public func supports(language: LanguageCode?) async -> Bool { model.supports(languageCode: language?.rawValue) }
+    public func route(for purpose: IntelligencePurpose) async -> AIRoute { .apple }
+    public func availability(for purpose: IntelligencePurpose) async -> IntelligenceAvailability { await model.availability() }
+    public func supports(language: LanguageCode?, for purpose: IntelligencePurpose) async -> Bool {
+        model.supports(languageCode: language?.rawValue)
+    }
+    public func estimate(_ request: SummaryRequest) async -> AIEstimate? { nil }
 
     // MARK: Summaries
 

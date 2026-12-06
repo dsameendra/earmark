@@ -94,7 +94,7 @@ struct FilesView: View {
 
     private func card(_ attachment: Attachment) -> some View {
         let busy = files.summarizing.contains(attachment.id)
-        let reason = workspace.chatUnavailableReason()
+        let reason = workspace.providerUnavailableReason()
         return VStack(alignment: .leading, spacing: DSSpacing.sm) {
             HStack(alignment: .top, spacing: DSSpacing.md) {
                 Image(systemName: attachment.kind == .pdf ? "doc.richtext" : "photo.on.rectangle").font(.system(size: 22))  // stock-chrome: file glyph

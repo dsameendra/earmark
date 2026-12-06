@@ -178,6 +178,8 @@ public struct ScriptedIntelligence: IntelligenceServicing {
     public var answer: String
     public var answerSources: [ChatSource]
     public var unsupportedLanguages: Set<String>
+    /// Who the stand-in says it is.
+    public var chosen = AIRoute.apple
 
     public init(
         state: IntelligenceAvailability = .available,
@@ -192,12 +194,18 @@ public struct ScriptedIntelligence: IntelligenceServicing {
         self.unsupportedLanguages = unsupportedLanguages
     }
 
-    public func availability() async -> IntelligenceAvailability { state }
-    public func supports(language: LanguageCode?) async -> Bool { language.map { !unsupportedLanguages.contains($0.rawValue) } ?? true }
+    public func route(for purpose: IntelligencePurpose) async -> AIRoute { chosen }
+    public func availability(for purpose: IntelligencePurpose) async -> IntelligenceAvailability { state }
+    public func supports(language: LanguageCode?, for purpose: IntelligencePurpose) async -> Bool {
+        language.map { !unsupportedLanguages.contains($0.rawValue) } ?? true
+    }
+    public func estimate(_ request: SummaryRequest) async -> AIEstimate? { nil }
 
     public func summarize(_ request: SummaryRequest) -> AsyncThrowingStream<SummaryEvent, any Error> {
         let markdown = summaryMarkdown + (request.includeNotes && !request.notesMarkdown.isEmpty ? "\n\n## My notes\n" + request.notesMarkdown : "")
+        let route = chosen
         return AsyncThrowingStream { continuation in
+            continuation.yield(.started(route))
             continuation.yield(.progress(fraction: 0.5, detail: "Reading part 1 of 1"))
             continuation.yield(.finished(markdown: markdown))
             continuation.finish()
@@ -205,15 +213,18 @@ public struct ScriptedIntelligence: IntelligenceServicing {
     }
 
     public func summarize(attachment: Attachment) -> AsyncThrowingStream<SummaryEvent, any Error> {
-        AsyncThrowingStream { continuation in
+        let route = chosen
+        return AsyncThrowingStream { continuation in
+            continuation.yield(.started(route))
             continuation.yield(.finished(markdown: "- Key point one\n- Key point two"))
             continuation.finish()
         }
     }
 
     public func answer(_ request: ChatRequest) -> AsyncThrowingStream<ChatEvent, any Error> {
-        let (text, sources) = (answer, answerSources)
+        let (text, sources, route) = (answer, answerSources, chosen)
         return AsyncThrowingStream { continuation in
+            continuation.yield(.started(route))
             continuation.yield(.partial(String(text.prefix(12))))
             continuation.yield(.finished(text: text, sources: sources, upTo: nil))
             continuation.finish()

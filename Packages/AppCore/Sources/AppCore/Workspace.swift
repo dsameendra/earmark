@@ -306,10 +306,14 @@ public struct ChatRequest: Sendable, Hashable {
     public var notesMarkdown: String
     /// For this request only.
     public var providerOverride: AIProviderID?
+    /// Screens or slides sent with the question. Empty today (seam for a later batch); the provider must accept images, and the
+    /// consent sheet says so before any is sent.
+    public var images: [AIImageAttachment]
     public init(
         transcriptID: TranscriptID, question: String, scope: ChatScope, history: [ChatMessage] = [], notesMarkdown: String = "",
-        providerOverride: AIProviderID? = nil
+        providerOverride: AIProviderID? = nil, images: [AIImageAttachment] = []
     ) {
+        self.images = images
         self.transcriptID = transcriptID
         self.question = question
         self.scope = scope
@@ -341,7 +345,22 @@ public protocol IntelligenceServicing: Sendable {
     func summarize(_ request: SummaryRequest) -> AsyncThrowingStream<SummaryEvent, any Error>
     /// Summary of one attached file, by the summaries provider; the result is stored on the attachment by the caller.
     func summarize(attachment: Attachment) -> AsyncThrowingStream<SummaryEvent, any Error>
+    /// The same for one request only ("Use Apple Intelligence for This One"). Defaults to the chosen provider.
+    func summarize(attachment: Attachment, providerOverride: AIProviderID?) -> AsyncThrowingStream<SummaryEvent, any Error>
     func answer(_ request: ChatRequest) -> AsyncThrowingStream<ChatEvent, any Error>
+    /// Whether Apple Intelligence itself can run now, whichever provider is chosen. Settings shows it on the Apple row and the
+    /// error bars offer "Use Apple Intelligence for This One" only when it can. The default describes the chosen provider.
+    func appleAvailability() async -> IntelligenceAvailability
+    /// Whether Apple's model supports the language (it has no Sinhala), whichever provider is chosen.
+    func appleSupports(language: LanguageCode?) async -> Bool
+}
+
+extension IntelligenceServicing {
+    public func summarize(attachment: Attachment, providerOverride: AIProviderID?) -> AsyncThrowingStream<SummaryEvent, any Error> {
+        summarize(attachment: attachment)
+    }
+    public func appleAvailability() async -> IntelligenceAvailability { await availability(for: .summaries) }
+    public func appleSupports(language: LanguageCode?) async -> Bool { await supports(language: language, for: .summaries) }
 }
 
 /// Copying attachments into the library and reading their text (PDFKit, Vision).

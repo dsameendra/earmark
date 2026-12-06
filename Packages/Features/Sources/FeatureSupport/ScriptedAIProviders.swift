@@ -8,13 +8,23 @@ public final class ScriptedAIProviders: AIProviderManaging {
         var consents: [AIProviderID: AIConsent] = [:]
         var keys: [AIProviderID: String] = [:]
     }
-    private let state = OSAllocatedUnfairLock(initialState: State())
+    private let state: OSAllocatedUnfairLock<State>
     private let offered: [AIProviderID]
     private let acceptedKeyPrefix: String
 
-    public init(offered: [AIProviderID] = [.apple, .claudeAPI, .openAIAPI], acceptedKeyPrefix: String = "test-key") {
+    /// `ready` providers start with consent (including automatic summaries) and a key ending in `0000`.
+    public init(
+        offered: [AIProviderID] = [.apple, .claudeAPI, .openAIAPI], acceptedKeyPrefix: String = "test-key",
+        ready: Set<AIProviderID> = []
+    ) {
         self.offered = offered
         self.acceptedKeyPrefix = acceptedKeyPrefix
+        var start = State()
+        for provider in ready where provider != .apple {
+            start.consents[provider] = AIConsent(provider: provider, allowsAutomaticSummaries: true)
+            start.keys[provider] = "test-key-\(provider.rawValue)-0000"
+        }
+        state = OSAllocatedUnfairLock(initialState: start)
     }
 
     public func providers() async -> [AIProviderID] { offered }
@@ -32,11 +42,24 @@ public final class ScriptedAIProviders: AIProviderManaging {
 
     public func verify(_ provider: AIProviderID) async -> AIProviderStatus { await status(of: provider) }
 
-    public func models(for provider: AIProviderID) async throws -> [AIModelInfo] {
+    public func models(for provider: AIProviderID) async throws -> [AIModelInfo] { suggestedModels(for: provider) }
+
+    public func suggestedModels(for provider: AIProviderID) -> [AIModelInfo] {
         switch provider {
         case .claudeAPI:
-            [AIModelInfo(id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", contextTokens: 1_000_000, inputPrice: 2, outputPrice: 10)]
-        case .openAIAPI: [AIModelInfo(id: "gpt-6.2-sol", name: "gpt-6.2-sol", contextTokens: 1_050_000, inputPrice: 2, outputPrice: 10)]
+            [
+                AIModelInfo(id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", contextTokens: 1_000_000, inputPrice: 2, outputPrice: 10),
+                AIModelInfo(id: "claude-haiku-5-5", name: "Claude Haiku 5.5", contextTokens: 1_000_000, inputPrice: 0.10, outputPrice: 0.50),
+                AIModelInfo(id: "claude-opus-5-5", name: "Claude Opus 5.5", contextTokens: 1_000_000, inputPrice: 4, outputPrice: 20),
+                AIModelInfo(id: "claude-fable-5-2", name: "Claude Fable 5.2", contextTokens: 1_000_000, inputPrice: 8, outputPrice: 40),
+            ]
+        case .openAIAPI:
+            [
+                AIModelInfo(id: "gpt-6.2-sol", name: "gpt-6.2-sol", contextTokens: 1_050_000, inputPrice: 2, outputPrice: 10),
+                AIModelInfo(id: "gpt-6-luna", name: "gpt-6-luna", contextTokens: 1_050_000, inputPrice: 0.10, outputPrice: 0.50),
+                AIModelInfo(id: "gpt-6.1-terra", name: "gpt-6.1-terra", contextTokens: 1_050_000, inputPrice: 1, outputPrice: 5),
+                AIModelInfo(id: "gpt-6.2-astra", name: "gpt-6.2-astra", contextTokens: 1_050_000, inputPrice: 8, outputPrice: 40),
+            ]
         default: []
         }
     }

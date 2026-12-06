@@ -152,24 +152,44 @@ struct AIProvidersModelTests {
         #expect(!model.canChoose(.claudeAPI))
     }
 
+    @Test func providersThatAreNotBuiltAreListedAsNotAvailableYet() async {
+        let (model, _, _) = await make()
+        #expect(model.rows.count == 6)
+        #expect(model.rowStatus(.provider(.claudeCode)).text == "Not available yet")
+        #expect(model.rowStatus(.chatGPTPlan).text == "Not available yet")
+        #expect(model.actionTitle(.provider(.codex)) == nil)
+        #expect(model.actionTitle(.provider(.claudeAPI)) == "Set Up…")
+    }
+
     @Test func choosingAProviderDoesNothingUntilConsentThenAKeyIsNeeded() async {
         let (model, store, manager) = await make()
-        await model.choose(.claudeAPI, for: .chat)
+        model.choose(.claudeAPI, for: .chat)
         #expect(model.pendingConsent == AIProvidersModel.PendingConsent(provider: .claudeAPI, purpose: .chat))
         #expect(model.route(for: .chat) == .apple)
+        await model.settle()
         #expect(await store.value(for: AISettingsKey.route(.chat), as: AIRoute.self) == nil)
         await model.acceptConsent()
-        // Consent is in, but there is no key: still Apple, and it says what to do.
+        // Consent is in, but there is no key: still Apple, and the key sheet opens.
         #expect(await manager.status(of: .claudeAPI).consent?.allowsAutomaticSummaries == false)
         #expect(model.route(for: .chat) == .apple)
-        #expect(model.notice == IntelligenceCopy.explain(.missingKey, of: .claudeAPI))
+        #expect(model.setup == .claudeAPI)
+        // The route follows once the key is accepted, without choosing again.
         await model.saveKey("test-key-claude-0000", for: .claudeAPI)
         #expect(model.status(of: .claudeAPI).keyHint == "0000")
-        #expect(model.models[.claudeAPI]?.first?.id == "claude-sonnet-5-5")
-        await model.choose(.claudeAPI, for: .chat)
+        #expect(model.keyTests[.claudeAPI] == .accepted(models: 4))
         #expect(model.route(for: .chat).provider == .claudeAPI)
         #expect(model.route(for: .summaries) == .apple)
+        await model.settle()
         #expect(await store.value(for: AISettingsKey.route(.chat), as: AIRoute.self)?.provider == .claudeAPI)
+    }
+
+    @Test func consentFromTheListDoesNotSwitchAnything() async {
+        let (model, _, _) = await make()
+        model.review(.openAIAPI)
+        #expect(model.pendingConsent == AIProvidersModel.PendingConsent(provider: .openAIAPI, purpose: nil))
+        await model.acceptConsent()
+        #expect(model.setup == .openAIAPI)
+        #expect(model.route(for: .summaries) == .apple && model.route(for: .chat) == .apple)
     }
 
     @Test func aRejectedKeyIsNotKeptAndEarlierPickersAreUntouched() async {
@@ -177,30 +197,82 @@ struct AIProvidersModelTests {
         await manager.grant(AIConsent(provider: .claudeAPI))
         await model.refreshStatuses()
         await model.saveKey("wrong", for: .claudeAPI)
-        #expect(model.status(of: .claudeAPI).keyHint == nil || model.notice == IntelligenceCopy.explain(.keyRejected, of: .claudeAPI))
-        #expect(model.notice == IntelligenceCopy.explain(.keyRejected, of: .claudeAPI))
+        #expect(model.keyTests[.claudeAPI] == .rejected(.keyRejected))
         #expect(await manager.status(of: .claudeAPI).keyHint == nil)
+        #expect(model.route(for: .chat) == .apple)
     }
 
     @Test func revokingConsentKeepsTheChoiceButNothingElseTakesOver() async {
-        let (model, store, manager) = await make()
-        await manager.grant(AIConsent(provider: .openAIAPI, allowsAutomaticSummaries: true))
-        await model.saveKey("test-key-openai-1234", for: .openAIAPI)
-        await model.choose(.openAIAPI, for: .summaries)
-        await model.setModel("gpt-6-luna", of: .openAIAPI, for: .summaries)
+        let (model, store, manager) = await make(ScriptedAIProviders(ready: [.openAIAPI]))
+        await model.refreshStatuses()
+        model.choose(.openAIAPI, for: .summaries)
+        model.setModel("gpt-6-luna", of: .openAIAPI, for: .summaries)
         await model.revokeConsent(for: .openAIAPI)
         #expect(model.route(for: .summaries).provider == .openAIAPI)
         #expect(model.status(of: .openAIAPI).issue == .consentNeeded)
+        await model.settle()
         #expect(await store.value(for: AISettingsKey.model(.openAIAPI, .summaries), as: String.self) == "gpt-6-luna")
+        _ = manager
     }
 
-    @Test func automaticSummariesAreASeparateSwitchPerProvider() async {
-        let (model, _, manager) = await make()
-        await manager.grant(AIConsent(provider: .claudeAPI))
+    @Test func theSwitchShowsWhatWillHappenForAutomaticSummaries() async {
+        let (model, _, _) = await make(ScriptedAIProviders(ready: [.claudeAPI]))
         await model.refreshStatuses()
-        await model.setAutomaticSummaries(true, for: .claudeAPI)
-        #expect(await manager.status(of: .claudeAPI).consent?.allowsAutomaticSummaries == true)
-        await model.setAutomaticSummaries(false, for: .claudeAPI)
-        #expect(await manager.status(of: .claudeAPI).consent?.allowsAutomaticSummaries == false)
+        model.setAutomatic(true)
+        #expect(model.autoSummarize.value)
+        // Another provider that was not allowed to start summaries turns it off, with a reason.
+        await model.revokeAutomatic(for: .claudeAPI)
+        model.choose(.claudeAPI, for: .summaries)
+        model.setAutomatic(true)
+        #expect(model.pendingAutomatic == .claudeAPI && !model.autoSummarize.value)
+        await model.acceptAutomatic()
+        #expect(model.autoSummarize.value && model.automaticAllowed(for: .claudeAPI))
+    }
+
+    @Test func switchingSummariesToAProviderWithoutPermissionTurnsTheSwitchOff() async {
+        let manager = ScriptedAIProviders(ready: [.claudeAPI])
+        await manager.grant(AIConsent(provider: .claudeAPI, allowsAutomaticSummaries: false))
+        let (model, _, _) = await make(manager)
+        model.setAutomatic(true)
+        #expect(model.autoSummarize.value)
+        model.choose(.claudeAPI, for: .summaries)
+        #expect(!model.autoSummarize.value && model.notice?.contains("Automatic summaries are off") == true)
+    }
+}
+
+@Suite("Provider wording and the image seam")
+struct ProviderWordingTests {
+    @Test func modelNamesAreReadable() {
+        #expect(IntelligenceCopy.modelName("claude-sonnet-5-5") == "Sonnet 5.5")
+        #expect(IntelligenceCopy.modelName("claude-haiku-4-5-20251001") == "Haiku 4.5")
+        #expect(IntelligenceCopy.modelName("gpt-6.2-sol") == "gpt-6.2-sol")
+    }
+
+    @Test func onlyAppleIsSaidToStayOnTheMac() {
+        for provider in AIProviderID.allCases {
+            let says = IntelligenceCopy.chatDestination(provider).contains("on this Mac")
+            #expect(says == provider.isOnDevice)
+            #expect(IntelligenceCopy.destination(provider).contains("Stays on this Mac") == provider.isOnDevice)
+        }
+    }
+
+    @Test func noProviderReadsImagesYetSoTheConsentListNamesNone() {
+        for provider in AIProviderID.allCases {
+            #expect(!provider.canReadImages)
+            #expect(!IntelligenceCopy.leavesMacLines(for: provider).contains { $0.contains("images") })
+            #expect(IntelligenceCopy.neverLeavesLine(for: provider).contains("slide images"))
+        }
+    }
+
+    @Test func aRequestWithAnImageForAProviderThatCannotReadOneSaysSoAndOffersApple() {
+        let error = IntelligenceError.unavailable(.provider(.claudeAPI, .imagesNotSupported))
+        let failure = AIFailure.describing(error, route: nil, appleCanTakeOver: true, purpose: .chat)
+        #expect(failure.title == "Claude API cannot read images" && failure.actions == [.useApple])
+    }
+
+    @Test func noAutomaticFallbackIsEverOffered() {
+        let error = IntelligenceError.unavailable(.provider(.openAIAPI, .offline))
+        let failure = AIFailure.describing(error, route: nil, appleCanTakeOver: false, purpose: .summaries)
+        #expect(failure.actions == [.retry])
     }
 }

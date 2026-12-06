@@ -354,6 +354,13 @@ WHEN the app runs THE SYSTEM SHALL make no network request except model download
 - `WorkspaceModel` keeps `availability`/`languageSupported` for summaries and adds `chatAvailability`/`chatLanguageSupported`, because the two purposes can use different providers.
 - Provider failures are always `IntelligenceError.unavailable(.provider(…))`, never `.failed`, so the files path in `Summarizer` (which tolerates `.failed`) cannot drop attached files because of one.
 
+## Added in phase A3 (interface)
+
+- `IntelligenceServicing.appleAvailability()` and `appleSupports(language:)`: whether Apple Intelligence itself can run, whichever provider is chosen. The Apple row in Settings and "Use Apple Intelligence for This One" need it (`availability(for:)` describes the chosen provider). Defaults describe the chosen provider.
+- `IntelligenceServicing.summarize(attachment:providerOverride:)` (default forwards), so a failed file summary can be retried with Apple once.
+- `AIProviderManaging.suggestedModels(for:)`: Earmark's own model table, no network, shown until the account's list has been fetched (the list is fetched only after Test Key or Test Again, never when a page opens).
+- **Image seam (for a later batch that attaches a screen or slide to a chat message):** `AIImageAttachment`, `ChatRequest.images` (always empty today), `AIProviderID.canReadImages` (false for every provider until a backend sends images) and `AIProviderIssue.imagesNotSupported`. `IntelligenceService.answer` refuses a request with images for a provider that cannot read them, before anything is sent. The consent sheet lists images under "Leaves this Mac" only for a provider with `canReadImages`; raise `AIConsent.currentVersion` when the first backend turns it on, so users are asked again.
+
 ## Not included
 
 A `chatGPTPlan` provider (Sign in with ChatGPT). If the owner approves it (D4), it is one more `AIProviderID` case plus sign-in methods on `AIProviderManaging`, as an amendment here.

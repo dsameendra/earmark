@@ -53,6 +53,8 @@ public struct ProviderManager: AIProviderManaging {
         return try await ModelCatalog.fetch(provider, key: key, exchange: exchange)
     }
 
+    public func suggestedModels(for provider: AIProviderID) -> [AIModelInfo] { ModelCatalog.known(provider) }
+
     public func setKey(_ key: String, for provider: AIProviderID) async throws -> AIProviderStatus {
         var status = await status(of: provider)
         guard provider.usesAPIKey, status.issue != .disabledInBuild, status.issue != .consentNeeded else { return status }

@@ -85,9 +85,17 @@ public struct IntelligenceService: IntelligenceServicing {
         }
     }
 
+    public func appleAvailability() async -> IntelligenceAvailability { await providers.apple.availability() }
+
+    public func appleSupports(language: LanguageCode?) async -> Bool { providers.apple.supports(languageCode: language?.rawValue) }
+
     public func summarize(attachment: Attachment) -> AsyncThrowingStream<SummaryEvent, any Error> {
+        summarize(attachment: attachment, providerOverride: nil)
+    }
+
+    public func summarize(attachment: Attachment, providerOverride: AIProviderID?) -> AsyncThrowingStream<SummaryEvent, any Error> {
         stream { continuation in
-            let resolved = try await providers.resolve(.summaries)
+            let resolved = try await providers.resolve(.summaries, override: providerOverride)
             let model = resolved.model
             continuation.yield(.started(resolved.route))
             let pages = try await attachments.pages(for: attachment.id)
@@ -119,6 +127,10 @@ public struct IntelligenceService: IntelligenceServicing {
     public func answer(_ request: ChatRequest) -> AsyncThrowingStream<ChatEvent, any Error> {
         stream { continuation in
             let resolved = try await providers.resolve(.chat, override: request.providerOverride)
+            // An image leaves the Mac like text does, and only a backend written for it may send one.
+            if !request.images.isEmpty, !resolved.route.provider.canReadImages {
+                throw IntelligenceError.unavailable(.provider(resolved.route.provider, .imagesNotSupported))
+            }
             let model = resolved.model
             continuation.yield(.started(resolved.route))
             let (lines, language) = try await loadTranscript(request.transcriptID)

@@ -1,0 +1,118 @@
+import AppCore
+import Foundation
+
+/// Wording for where text goes and who wrote what. Fixed sentences only: nothing here carries text from a provider, and nothing
+/// says "on this Mac" unless the provider is Apple Intelligence.
+extension IntelligenceCopy {
+    /// "Sonnet 5.5" for `claude-sonnet-5-5`; other names are shown as they are.
+    public static func modelName(_ id: String) -> String {
+        guard id.hasPrefix("claude-") else { return id }
+        var words = id.dropFirst("claude-".count).split(separator: "-").map(String.init)
+        // A dated snapshot ends in eight digits ("20251001"); the number before it is the version.
+        if let last = words.last, last.count >= 6, last.allSatisfy(\.isNumber) { words.removeLast() }
+        guard let family = words.first, !family.isEmpty else { return id }
+        let version = words.dropFirst().joined(separator: ".")
+        let name = family.prefix(1).uppercased() + family.dropFirst()
+        return version.isEmpty ? name : "\(name) \(version)"
+    }
+
+    /// "Claude API · Sonnet 5.5", or just the provider's name when there is no model.
+    public static func routeName(_ route: AIRoute) -> String {
+        guard let model = route.model else { return name(route.provider) }
+        return "\(name(route.provider)) · \(modelName(model))"
+    }
+
+    /// The company that receives the text.
+    public static func recipient(_ provider: AIProviderID) -> String {
+        switch provider {
+        case .apple: "Apple"
+        case .claudeAPI, .claudeCode: "Anthropic"
+        case .openAIAPI, .codex: "OpenAI"
+        }
+    }
+
+    /// A short name for a label beside one answer.
+    public static func shortName(_ provider: AIProviderID) -> String {
+        switch provider {
+        case .apple: "Apple"
+        case .claudeAPI: "Claude"
+        case .openAIAPI: "OpenAI"
+        case .claudeCode: "Claude Code"
+        case .codex: "Codex"
+        }
+    }
+
+    /// Where text goes when this provider is used (the picker's line).
+    public static func destination(_ provider: AIProviderID) -> String {
+        switch provider {
+        case .apple: "Stays on this Mac"
+        case .claudeAPI: "Sends text to Anthropic"
+        case .openAIAPI: "Sends text to OpenAI"
+        case .claudeCode: "Sends text to Anthropic through Claude Code"
+        case .codex: "Sends text to OpenAI through Codex"
+        }
+    }
+
+    /// The same for the chat box: questions as well as transcript text.
+    public static func chatDestination(_ provider: AIProviderID) -> String {
+        provider.isOnDevice ? "Answers on this Mac" : "Questions and transcript text go to \(recipient(provider))"
+    }
+
+    /// Beside one answer: "Apple · on this Mac" or "Claude · Sonnet 5.5 · sent".
+    public static func answerLabel(_ route: AIRoute) -> String {
+        if route.provider.isOnDevice { return "Apple · on this Mac" }
+        guard let model = route.model else { return "\(shortName(route.provider)) · sent" }
+        return "\(shortName(route.provider)) · \(modelName(model)) · sent"
+    }
+
+    /// On the notes page and in History: "Claude API · Sonnet 5.5 · sent to Anthropic".
+    public static func summaryLabel(_ route: AIRoute) -> String {
+        if route.provider.isOnDevice { return "Apple Intelligence · on this Mac" }
+        return "\(routeName(route)) · sent to \(recipient(route.provider))"
+    }
+
+    /// Beside Summarise while it runs.
+    public static func progressLabel(_ route: AIRoute?) -> String {
+        guard let route else { return "Preparing" }
+        if route.provider.isOnDevice { return "On this Mac with Apple Intelligence" }
+        return "With \(name(route.provider)) · text sent to \(recipient(route.provider))"
+    }
+
+    /// "about US$0.08 (estimate)", or the plan wording for a command-line tool.
+    public static func estimateLine(_ estimate: AIEstimate) -> String? {
+        if estimate.route.provider.usesCommandLine { return "Counts against your plan limits" }
+        guard let dollars = estimate.dollars else { return "about \(estimate.inputTokens.formatted()) tokens (no price known)" }
+        return "about \(price(dollars)) (estimate)"
+    }
+
+    /// US dollars to the cent, or to the tenth of a cent below one cent.
+    public static func price(_ dollars: Double) -> String {
+        if dollars < 0.01 { return "under US$0.01" }
+        return "US$" + dollars.formatted(.number.precision(.fractionLength(2)))
+    }
+
+    /// A cost above this is confirmed first (plan section 4, D10).
+    public static let confirmDollars = 0.50
+}
+
+extension IntelligenceCopy {
+    /// What the consent sheet lists under "Leaves this Mac". Images are listed only for a provider that could be sent one, so the
+    /// list is true today (no backend reads images) and stays true when a later batch adds them.
+    public static func leavesMacLines(for provider: AIProviderID) -> [String] {
+        var lines = [
+            "Transcript text and speaker names",
+            "Your notes and text from slides and files, when included",
+            "Chat questions, earlier answers and the summary",
+            "Earmark\u{2019}s instructions to the model",
+        ]
+        if provider.canReadImages { lines.append("Screens or slides you attach to a chat question, as images") }
+        return lines
+    }
+
+    /// What never leaves: images are named here only while no backend can send one.
+    public static func neverLeavesLine(for provider: AIProviderID) -> String {
+        provider.canReadImages
+            ? "Audio, video and your other recordings. Attached files stay on this Mac except the text read from them."
+            : "Audio, video, slide images and attached files themselves. Your other recordings."
+    }
+}

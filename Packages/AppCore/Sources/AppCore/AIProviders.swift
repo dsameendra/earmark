@@ -12,6 +12,9 @@ public enum AIProviderID: String, Codable, Sendable, CaseIterable, Hashable {
     public var isOnDevice: Bool { self == .apple }
     public var usesAPIKey: Bool { self == .claudeAPI || self == .openAIAPI }
     public var usesCommandLine: Bool { self == .claudeCode || self == .codex }
+    /// Whether the backend can be given an image with a chat question. False until a backend is written to send one: a request
+    /// that carries images for a provider where this is false fails with `imagesNotSupported` and sends nothing.
+    public var canReadImages: Bool { false }
 }
 
 /// What the AI is used for. The user chooses a provider for each.
@@ -46,6 +49,8 @@ public enum AIProviderIssue: Sendable, Equatable {
     case outOfCredit
     case rateLimited(retryAfter: TimeInterval?)
     case modelUnavailable(String)
+    /// The request carries an image (a screen or a slide) and this provider cannot take one. Nothing was sent.
+    case imagesNotSupported
     /// The service failed. Carries a status code or request ID only, never response text.
     case serviceError(code: String)
 }
@@ -143,6 +148,9 @@ public protocol AIProviderManaging: Sendable {
     /// Checks the key or the CLI sign-in. May use the network; runs no model.
     func verify(_ provider: AIProviderID) async -> AIProviderStatus
     func models(for provider: AIProviderID) async throws -> [AIModelInfo]
+    /// The models Earmark suggests, with the prices it knows, from its own table: no network request. Shown until the list from
+    /// the account has been fetched. Defaults to none.
+    func suggestedModels(for provider: AIProviderID) -> [AIModelInfo]
     /// Tests the key with the provider and stores it in the Keychain only if accepted. Sends no text.
     /// The returned status says why a key was not stored. Throws if the Keychain write fails.
     func setKey(_ key: String, for provider: AIProviderID) async throws -> AIProviderStatus
@@ -152,6 +160,10 @@ public protocol AIProviderManaging: Sendable {
     func grant(_ consent: AIConsent) async
     /// Also withdraws consent for automatic summaries.
     func revokeConsent(for provider: AIProviderID) async
+}
+
+extension AIProviderManaging {
+    public func suggestedModels(for provider: AIProviderID) -> [AIModelInfo] { [] }
 }
 
 /// Setting keys for the AI choice. They live here because `Intelligence` reads and writes them and may depend only on
@@ -187,5 +199,21 @@ public struct AIFeatures: Sendable, Equatable {
         case .claudeCode: enabled.contains(.claudeCode)
         case .codex: enabled.contains(.codex)
         }
+    }
+}
+
+/// An image a chat question may carry (a screen capture or a slide), so the question can be about what is shown. Not used yet:
+/// `ChatRequest.images` is always empty until a later batch adds the controls. The seam is here so that backends and the consent
+/// text already treat an image as something that leaves the Mac (SCR-026).
+public struct AIImageAttachment: Sendable, Hashable {
+    public enum Kind: String, Codable, Sendable { case screen, slide }
+    public var kind: Kind
+    public var png: Data
+    /// Words for the user ("Slide 3"), never sent to the provider as instructions.
+    public var label: String
+    public init(kind: Kind, png: Data, label: String) {
+        self.kind = kind
+        self.png = png
+        self.label = label
     }
 }

@@ -22,6 +22,9 @@ public struct AIFailure: Equatable, Sendable {
     public var detail: String
     public var actions: [Action]
 
+    /// The one action drawn prominently: the first that fixes the problem. Use Apple and Dismiss never are.
+    public var primary: Action? { actions.first { $0 != .useApple && $0 != .dismiss } }
+
     /// What the failure of one request says and offers. `route` is who was running it. `appleCanTakeOver` is false when Apple
     /// Intelligence is unavailable or does not support the language (Sinhala): then only Retry is offered.
     public static func describing(_ error: any Error, route: AIRoute?, appleCanTakeOver: Bool, purpose: IntelligencePurpose) -> AIFailure {
@@ -42,8 +45,8 @@ public struct AIFailure: Equatable, Sendable {
             failure = Self.issue(issue, provider: provider, name: name, who: who)
         case .incomplete:
             failure = AIFailure(
-                kind: .incomplete, provider: provider, title: "The answer was cut off",
-                detail: "The connection dropped. \(saved)", actions: [.retry, .useApple])
+                kind: .incomplete, provider: provider, title: "The answer stopped early",
+                detail: saved, actions: [.retry, .useApple])
         case .declined:
             failure = AIFailure(
                 kind: .declined, provider: provider, title: "\(IntelligenceCopy.shortName(provider)) declined this request",
@@ -64,31 +67,34 @@ public struct AIFailure: Equatable, Sendable {
         func make(_ kind: Kind, _ title: String, _ detail: String, _ actions: [Action]) -> AIFailure {
             AIFailure(kind: kind, provider: provider, title: title, detail: detail, actions: actions)
         }
+        let said = IntelligenceCopy.explain(issue, of: provider)
         switch issue {
         case .offline:
-            return make(.offline, "You are offline", "\(name) needs the internet. Your notes were not changed.", [.retry, .useApple])
+            return make(.offline, said, "\(name) needs the internet. Your notes were not changed.", [.retry, .useApple])
         case .rateLimited(let retryAfter):
-            let wait = retryAfter.map { "Try again in \(Int($0.rounded(.up))) seconds. " } ?? "Try again later. "
-            return make(.rateLimited, "\(who) is limiting requests", wait + "Earmark already retried twice.", [.retry, .useApple])
+            var wait = retryAfter.map { "Try again in \(Int($0.rounded(.up))) seconds." } ?? "Try again later."
+            // Only the API providers wait and retry on their own, and only when the service says how long to wait.
+            if provider.usesAPIKey, retryAfter != nil { wait += " Earmark already retried." }
+            return make(.rateLimited, "\(who) is limiting requests", wait, [.retry, .useApple])
         case .outOfCredit:
             return make(
-                .credit, "Your \(who) account has no credit left", "Add credit or raise the spend limit in your \(who) account.",
-                [.openAccount, .retry, .useApple])
+                .credit, said, "Add credit or raise the spend limit in your \(who) account.", [.openAccount, .retry, .useApple])
         case .keyRejected, .missingKey, .keychainUnreadable:
-            let title = issue == .keychainUnreadable ? "Earmark could not read the \(name) key" : "\(who) rejected your API key"
-            let detail = issue == .missingKey ? "Add your key, then retry. Your notes were not changed." : "Replace the key, then retry. Your notes were not changed."
-            return make(.key, title, detail, [.openSettings, .useApple])
+            let detail = issue == .missingKey ? "Add it in Settings, then retry. Your notes were not changed." : "Replace it in Settings, then retry. Your notes were not changed."
+            return make(.key, said, detail, [.openSettings, .useApple])
         case .consentNeeded, .automaticConsentNeeded:
-            return make(
-                .key, "\(name) has not been allowed yet", "Review what is sent in Settings, then retry.", [.openSettings, .useApple])
+            return make(.key, said, "Review it in Settings, then retry.", [.openSettings, .useApple])
         case .signedOut:
-            let place = provider.usesSignIn ? "Settings" : "Terminal"
-            return make(.signedOut, "\(name) is signed out", "Sign in from \(place), then retry.", [.openSettings, .useApple])
-        case .notInstalled, .unsupportedVersion, .disabledInBuild, .unsafe, .needsApproval:
-            return make(.signedOut, IntelligenceCopy.explain(issue, of: provider), "", [.openSettings, .useApple])
+            let step = IntelligenceCopy.nextStep(issue, of: provider) ?? "Sign in from Settings, then retry."
+            return make(.signedOut, said, step, [.openSettings, .useApple])
+        case .notInstalled, .unsupportedVersion, .unsafe:
+            // The fix and "Check Again" are in Settings, so the bar says what to do and goes there.
+            return make(.signedOut, said, IntelligenceCopy.nextStep(issue, of: provider) ?? "", [.openSettings, .useApple])
+        case .disabledInBuild, .needsApproval:
+            // Nothing in Settings can change this, so there is no button that leads there.
+            return make(.signedOut, said, "", [.useApple])
         case .modelUnavailable:
-            return make(
-                .key, "The chosen \(name) model is not available", "Choose another model in Settings.", [.openSettings, .useApple])
+            return make(.key, said, "", [.openSettings, .useApple])
         case .imagesNotSupported:
             return make(.service, "\(name) cannot read images", "Nothing was sent. Ask without the image.", [.useApple])
         case .imageConsentNeeded:
@@ -101,7 +107,7 @@ public struct AIFailure: Equatable, Sendable {
     }
 }
 
-/// The bar shown where a request failed: what happened, and Retry, "Use Apple Intelligence for This One", Open Intelligence
+/// The bar shown where a request failed: what happened, and Retry, "Use Apple instead", Open Intelligence
 /// Settings or Open Account Page as the case allows. It sets no provider on its own.
 public struct AIFailureBar: View {
     private let failure: AIFailure
@@ -173,17 +179,26 @@ public struct AIFailureBar: View {
         }
     }
 
+    /// Only the failure's primary action is prominent; the others are plain bordered buttons.
+    @ViewBuilder private func actionButton(_ title: String, _ action: AIFailure.Action, id: String) -> some View {
+        if failure.primary == action {
+            Button(title) { handle(action) }.dsProminentButton().controlSize(.small).accessibilityIdentifier(id)
+        } else {
+            Button(title) { handle(action) }.buttonStyle(.bordered).controlSize(.small).accessibilityIdentifier(id)
+        }
+    }
+
     @ViewBuilder private func button(for action: AIFailure.Action) -> some View {
         let id = "\(identifier).\(action.rawValue)"
         switch action {
         case .retry:
-            Button("Retry") { handle(action) }.dsProminentButton().controlSize(.small).accessibilityIdentifier(id)
+            actionButton("Retry", action, id: id)
         case .openSettings:
-            Button("Open Intelligence Settings") { handle(action) }.dsProminentButton().controlSize(.small).accessibilityIdentifier(id)
+            actionButton("Open Intelligence Settings", action, id: id)
         case .openAccount:
-            Button("Open Account Page") { handle(action) }.dsProminentButton().controlSize(.small).accessibilityIdentifier(id)
+            actionButton("Open Account Page", action, id: id)
         case .useApple:
-            Button("Use Apple Intelligence for This One") { handle(action) }.buttonStyle(.bordered).controlSize(.small)
+            Button("Use Apple instead") { handle(action) }.buttonStyle(.bordered).controlSize(.small)
                 .accessibilityIdentifier(id)
         case .dismiss:
             EmptyView()

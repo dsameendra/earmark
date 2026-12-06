@@ -221,7 +221,7 @@ public struct MenuBarContentView: View {
             if model.status.isRecording {
                 RecordingIndicator(label: nil)
             } else {
-                StatusPill("On this Mac", tone: .neutral)
+                StatusPill("Audio stays on this Mac", tone: .neutral)
             }
         }
     }

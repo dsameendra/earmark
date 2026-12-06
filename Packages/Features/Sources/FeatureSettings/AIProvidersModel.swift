@@ -228,14 +228,14 @@ public final class AIProvidersModel {
             if provider.usesSignIn { ready = "Signed in" }
             return RowStatus(text: status.keyHint.map { "Key ends \($0)" } ?? ready, tone: .good)
         case .consentNeeded?: return RowStatus(text: "Review what is sent", tone: .caution)
-        case .missingKey?: return RowStatus(text: "No key", tone: .neutral)
+        case .missingKey?: return RowStatus(text: "Add your key", tone: .neutral)
         case .keyRejected?: return RowStatus(text: "Key not accepted", tone: .caution)
         case .keychainUnreadable?: return RowStatus(text: "Key unreadable", tone: .caution)
         case .signedOut?: return RowStatus(text: "Signed out", tone: .caution)
         case .notInstalled?: return RowStatus(text: "Not installed", tone: .neutral)
         case .unsupportedVersion?: return RowStatus(text: "Update needed", tone: .caution)
         case .unsafe?: return RowStatus(text: "Stopped for safety", tone: .caution)
-        case .needsApproval?: return RowStatus(text: "Needs OpenAI approval", tone: .neutral)
+        case .needsApproval?: return RowStatus(text: "Not available in this version", tone: .neutral)
         default: return RowStatus(text: "Needs attention", tone: .caution)
         }
     }

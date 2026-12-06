@@ -207,7 +207,7 @@ struct AIProvidersModelTests {
         let offered: [AIProviderID] = [.apple, .claudeAPI, .openAIAPI, .chatGPTPlan]
         let unapproved = ScriptedAIProviders(offered: offered, commandLineIssue: .needsApproval)
         let (blocked, _, _) = await make(unapproved)
-        #expect(blocked.rowStatus(.provider(.chatGPTPlan)).text == "Needs OpenAI approval")
+        #expect(blocked.rowStatus(.provider(.chatGPTPlan)).text == "Not available in this version")
         #expect(blocked.actionTitle(.provider(.chatGPTPlan)) == nil)
         blocked.choose(.chatGPTPlan, for: .chat)
         #expect(blocked.setup == nil && blocked.pendingConsent == nil)
@@ -357,6 +357,62 @@ struct ProviderWordingTests {
         let error = IntelligenceError.unavailable(.provider(.claudeAPI, .imagesNotSupported))
         let failure = AIFailure.describing(error, route: nil, appleCanTakeOver: true, purpose: .chat)
         #expect(failure.title == "Claude API cannot read images" && failure.actions == [.useApple])
+    }
+
+    private func failure(_ issue: AIProviderIssue, _ provider: AIProviderID, apple: Bool = true) -> AIFailure {
+        AIFailure.describing(IntelligenceError.unavailable(.provider(provider, issue)), route: nil, appleCanTakeOver: apple, purpose: .summaries)
+    }
+
+    @Test func theFailureBarAndTheRowsUseTheSameWordsFromIntelligenceCopy() {
+        for provider in [AIProviderID.claudeAPI, .openAIAPI, .claudeCode, .codex] {
+            for issue in [AIProviderIssue.offline, .missingKey, .keyRejected, .consentNeeded, .signedOut, .notInstalled, .outOfCredit] {
+                let said = failure(issue, provider)
+                #expect(said.title == IntelligenceCopy.explain(issue, of: provider), "\(provider) \(issue)")
+            }
+        }
+        #expect(failure(.offline, .claudeAPI).title == "No internet connection.")
+    }
+
+    @Test func noFailureLeadsToADeadEndAndTheCommandLineOnesSayWhatToDo() {
+        for issue in [AIProviderIssue.needsApproval, .disabledInBuild] {
+            let said = failure(issue, .chatGPTPlan)
+            #expect(!said.actions.contains(.openSettings))
+            #expect(said.actions == [.useApple])
+        }
+        let missing = failure(.notInstalled, .claudeCode)
+        #expect(missing.detail == IntelligenceCopy.nextStep(.notInstalled, of: .claudeCode))
+        #expect(missing.detail.contains("Check Again"))
+        #expect(failure(.signedOut, .codex).detail.contains("codex login"))
+        // With Apple unable to help, a state nothing can fix is a plain message with Dismiss.
+        #expect(failure(.needsApproval, .chatGPTPlan, apple: false).actions == [.dismiss])
+    }
+
+    @Test func onlyTheFirstFixingButtonIsProminentAndIncompleteIsNotBlamedOnTheConnection() {
+        let credit = failure(.outOfCredit, .claudeAPI)
+        #expect(credit.actions == [.openAccount, .retry, .useApple])
+        #expect(credit.primary == .openAccount)
+        #expect(failure(.offline, .claudeAPI).primary == .retry)
+        #expect(failure(.needsApproval, .chatGPTPlan).primary == nil)
+        let early = AIFailure.describing(IntelligenceError.incomplete, route: AIRoute(provider: .claudeCode, model: nil), appleCanTakeOver: true, purpose: .chat)
+        #expect(early.title == "The answer stopped early")
+        #expect(!early.detail.contains("connection"))
+    }
+
+    @Test func theRetryClaimIsMadeOnlyWhereARetryHappened() {
+        let limited = AIProviderIssue.rateLimited(retryAfter: 5)
+        #expect(failure(limited, .claudeAPI).detail.contains("already retried"))
+        #expect(!failure(limited, .claudeCode).detail.contains("retried"))
+        #expect(!failure(.rateLimited(retryAfter: nil), .openAIAPI).detail.contains("retried"))
+    }
+
+    @Test func theConsentSheetLeadsWithShortLinesAndNeverFoldsTheInstructionFileAway() {
+        for provider in AIProviderID.allCases where provider != .apple {
+            let lines = ProviderDisclosure(provider: provider).summary
+            #expect(lines.map(\.label).starts(with: ["Sends", "Not sent", "Cost"]))
+            #expect(lines.allSatisfy { $0.text.count < 120 })
+            #expect(lines.contains { $0.text.contains("instruction file") } == provider.usesCommandLine)
+        }
+        #expect((ProviderDisclosure(provider: .claudeCode).terms ?? "").contains("CLAUDE.md"))
     }
 
     @Test func noAutomaticFallbackIsEverOffered() {

@@ -33,6 +33,8 @@ public final class MenuBarModel {
     @ObservationIgnored private var catalog: [ModelDescriptor] = []
     @ObservationIgnored private var modelSummaryGeneration = 0
     @ObservationIgnored private var devicesLoaded = false
+    /// The Live microphone override, which the picker edits.
+    @ObservationIgnored private var liveDeviceUID: String?
 
     public init(services: AppServices) {
         self.services = services
@@ -52,6 +54,12 @@ public final class MenuBarModel {
     public private(set) var hasLiveTranscript = false
     /// The one-time headphone suggestion for captions started here.
     public private(set) var headphoneHint: String?
+    /// The one stored choice, shared with the Live screen (B-26).
+    public private(set) var selection = LiveSourceSelection.microphoneOnly
+    public private(set) var liveStatus = LiveCaptureStatus()
+    public private(set) var meetingStatus = LiveCaptureStatus()
+    /// The source picker, which replaces the panel's content while open.
+    public var picker: SourcePickerModel?
 
     /// "Notes and chat" is offered only when it opens this session's own transcript.
     public var offersLiveWorkspace: Bool {
@@ -184,6 +192,20 @@ public final class MenuBarModel {
                 })
         }
         if let extras = services.liveExtras {
+            let statuses = extras.captureStatus()
+            tasks.append(
+                Task { [weak self] in
+                    for await next in statuses { self?.liveStatus = next }
+                })
+        }
+        if let capture = services.meetingCapture {
+            let statuses = capture.captureStatus()
+            tasks.append(
+                Task { [weak self] in
+                    for await next in statuses { self?.meetingStatus = next }
+                })
+        }
+        if let extras = services.liveExtras {
             let notices = extras.notices()
             tasks.append(
                 Task { [weak self] in
@@ -199,7 +221,10 @@ public final class MenuBarModel {
                 for await _ in changes { await self?.reloadModelSummary() }
             })
         let keys =
-            [SettingsKey.languageMode, SettingsKey.preferredModelFile, SettingsKey.inputDeviceUID, SettingsKey.autoRecord]
+            [
+                SettingsKey.languageMode, SettingsKey.preferredModelFile, SettingsKey.inputDeviceUID, SettingsKey.autoRecord,
+                SettingsKey.liveSource, SettingsKey.liveSourceSelection, SettingsKey.liveInputDeviceUID,
+            ]
             + MeetingApp.allCases.map { SettingsKey.meetingPolicy($0.rawValue) }
         for key in keys {
             let changes = services.settings.changes(for: key)
@@ -231,6 +256,9 @@ public final class MenuBarModel {
 
     private func loadPreferences() async {
         autoRecord = await Self.loadAutoRecord(from: services.settings)
+        selection = await LiveSourceSelection.stored(in: services.settings) ?? .microphoneOnly
+        let override = await services.settings.value(for: SettingsKey.liveInputDeviceUID, as: String.self)
+        liveDeviceUID = (override?.isEmpty ?? true) ? nil : override
         if let mode = await services.settings.value(for: SettingsKey.languageMode, as: LanguageMode.self) {
             language = MenuLanguageChoice(mode: mode)
         }
@@ -299,6 +327,76 @@ public final class MenuBarModel {
     /// Starts live captions with `choice` (MENU-AC-03).
     public func startLive(_ choice: LiveSourceChoice) async { await startLive(choice.selection) }
 
+    /// "Start with <last choice>".
+    public func startLastChoice() async { await startLive(selection) }
+
+    public func startDisabledReason(for selection: LiveSourceSelection) -> String? {
+        if !selection.isValid { return "Choose a microphone or computer audio" }
+        return selection.microphone && devices.isEmpty ? "No input device available" : nil
+    }
+
+    // MARK: Sources
+
+    /// What the running capture listens to, else the stored choice.
+    public var shownSelection: LiveSourceSelection {
+        if meetingOwnsLive || isMeetingActive { return meetingStatus.selection ?? selection }
+        return isLiveRunning ? (liveStatus.selection ?? selection) : selection
+    }
+    public var captureHealth: AudioSourceHealth? {
+        if isMeetingActive { return meetingStatus.health }
+        return isLiveRunning ? liveStatus.health : nil
+    }
+    public var captureName: String { CaptureStateText.name(of: shownSelection.computerAudio) }
+    public var permissionURL: URL { services.permissions.settingsURL(for: .systemAudioRecording) }
+
+    public func openSourcePicker() {
+        let running = isLiveRunning || isMeetingActive
+        picker = SourcePickerModel(
+            selection: shownSelection, deviceUID: liveDeviceUID, listing: services.audioApps, settings: services.settings,
+            audioDevices: services.audioDevices, features: services.captureFeatures, showsMicrophone: !isMeetingActive,
+            isRunning: running)
+    }
+
+    public func finishSourcePicker() async {
+        guard let picker, picker.canFinish else { return }
+        self.picker = nil
+        await picker.remember()
+        if isLiveRunning || isMeetingActive {
+            guard let audio = picker.computerAudio, shownSelection.computerAudio != nil, audio != shownSelection.computerAudio
+            else { return }
+            do {
+                if isMeetingActive {
+                    try await services.meetingCapture?.changeComputerAudio(to: audio)
+                } else {
+                    try await services.live.changeComputerAudio(to: audio)
+                    var next = selection
+                    next.computerAudio = audio
+                    await store(next)
+                }
+            } catch {
+                errorMessage = CaptureErrorText.message(for: error, microphone: false, computerAudio: true)
+            }
+            return
+        }
+        liveDeviceUID = picker.deviceUID
+        await services.settings.set(picker.deviceUID ?? "", for: SettingsKey.liveInputDeviceUID)
+        await store(picker.selection)
+    }
+
+    private func store(_ next: LiveSourceSelection) async {
+        guard next.isValid else { return }
+        selection = next
+        await next.save(to: services.settings)
+    }
+
+    public func retryComputerAudio() async {
+        if isMeetingActive {
+            await services.meetingCapture?.retryComputerAudio()
+        } else {
+            await services.liveExtras?.retryComputerAudio()
+        }
+    }
+
     /// Starts live captions with the microphone, computer audio or both.
     public func startLive(_ selection: LiveSourceSelection) async {
         let usesComputer = selection.computerAudio != nil
@@ -313,6 +411,9 @@ public final class MenuBarModel {
         }
         let uid = await effectiveInputDeviceUID()
         guard let source = selection.captureSource(deviceUID: uid) else { return }
+        // Whatever is started here is the choice the Live screen shows (B-26).
+        await store(selection)
+        await RecentCaptureApps.record(selection.computerAudio, in: services.settings)
         let config = LiveSessionConfig(
             source: source, languageMode: language.mode, diarize: usesComputer,
             translateTo: translation.isEnabled ? translation.target : nil, saveAsTranscript: save)
@@ -324,8 +425,7 @@ public final class MenuBarModel {
                 headphoneHint = await HeadphoneHint.take(devices: services.audioDevices, settings: services.settings)
             }
         } catch {
-            errorMessage = CaptureErrorText.message(
-                for: error, microphone: selection.microphone, computerAudio: usesComputer)
+            errorMessage = CaptureErrorText.startMessage(for: error, selection: selection)
             if case .permissionDenied = error as? AppError { permissionBlocked = true }
         }
     }

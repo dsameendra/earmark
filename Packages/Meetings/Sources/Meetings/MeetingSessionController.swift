@@ -1,6 +1,7 @@
 import AppCore
 import Darwin
 import Foundation
+import Synchronization
 
 /// Creates the audio sources a meeting recording uses (backed by `AudioCapture`'s mic and app/system sources).
 public protocol MeetingAudioSourceProviding: Sendable {
@@ -21,6 +22,16 @@ public protocol MeetingAudioSourceProviding: Sendable {
     func capturedAudio(for app: MeetingApp) -> CapturedAudioInfo?
     /// The spoken language chosen for this app's meetings; nil follows the user's setting.
     func captionLanguage(for app: MeetingApp) -> LanguageMode?
+    /// True when the live transcript hears the meeting's computer-audio choice through the recording's own captures (N7).
+    var transcriptFollowsMeetingChoice: Bool { get }
+    /// Runs `operation`; live-caption lanes it creates are taken from the recording's captures.
+    func withSharedCaptures(_ operation: @Sendable () async throws -> Void) async throws
+    /// The meeting is over: its captures are not handed out again.
+    func endSharedCaptures() async
+    /// Changes what a running computer-audio source of these hears.
+    func retarget(_ source: any AudioSource, to audio: ComputerAudio) async throws
+    /// Builds that source's capture again now.
+    func retry(_ source: any AudioSource) async
 }
 
 extension MeetingAudioSourceProviding {
@@ -30,6 +41,16 @@ extension MeetingAudioSourceProviding {
     public func shareCaptureOrigin(_ hostTime: UInt64?) async -> Bool { false }
     public func capturedAudio(for app: MeetingApp) -> CapturedAudioInfo? { nil }
     public func captionLanguage(for app: MeetingApp) -> LanguageMode? { nil }
+    public var transcriptFollowsMeetingChoice: Bool { false }
+    public func withSharedCaptures(_ operation: @Sendable () async throws -> Void) async throws { try await operation() }
+    public func endSharedCaptures() async {}
+    public func retarget(_ source: any AudioSource, to audio: ComputerAudio) async throws {
+        guard let source = source as? any RetargetableAudioSource else {
+            throw AppError.other("The audio source cannot be changed in this session.")
+        }
+        try await source.retarget(to: audio)
+    }
+    public func retry(_ source: any AudioSource) async {}
 
     /// Which audio parts are on for `app`: both unless what is asked for says otherwise.
     func audioParts(for app: MeetingApp) -> (microphone: Bool, computer: Bool) {
@@ -63,7 +84,9 @@ public enum MeetingSessionEvent: Sendable, Equatable {
     case remoteAudioSilent
     /// The computer-audio capture failed and is being retried.
     case remoteAudioInterrupted
-    /// Sound arrived again after ``remoteAudioSilent`` or ``remoteAudioInterrupted``.
+    /// The computer audio is waiting for its app, quiet, reconnecting or perhaps not permitted (SCR-022).
+    case remoteAudioState(AudioSourceHealth)
+    /// Sound arrived again after ``remoteAudioSilent``, ``remoteAudioState(_:)`` or ``remoteAudioInterrupted``.
     case remoteAudioResumed
     /// The recorder's microphone went away or came back.
     case microphoneChanged
@@ -92,6 +115,8 @@ public actor MeetingSessionController {
         /// Follows the computer-audio source's health. Cancelled before the sources are stopped, so our own stop is not
         /// reported as a failure.
         var remoteWatcher: Task<Void, Never>?
+        /// Quiet is news only for chosen apps; the watcher asks, because the choice can change.
+        var quietIsNews = QuietIsNews()
         /// The same for the microphone.
         var micWatcher: Task<Void, Never>?
         /// When capture actually began; bookmark times and the recording timeline are measured from here, not from the
@@ -104,6 +129,8 @@ public actor MeetingSessionController {
         /// The live transcript counts on the recording's clock.
         var liveSharesClock = false
         var startedLive = false
+        /// N7 for this meeting: decided once, when it starts.
+        var followsChoice = false
         var liveTranscriptID: TranscriptID?
         var bookmarks: [RecordingManifest.Bookmark] = []
     }
@@ -136,6 +163,8 @@ public actor MeetingSessionController {
     private var stopping: Meeting?
     /// The meeting's live session is starting and not yet recorded on `active`; it already belongs to the meeting.
     private var liveStartPending = false
+    /// Whether the meeting whose live session is starting also records.
+    private var pendingStartRecords = false
     private var startingMeetingID: MeetingID?
     /// The app whose session is being started, and whether the detector reported its meeting over meanwhile. Without
     /// this an `.ended` that lands while the (slow, suspending) start is in flight is dropped and the recording runs on.
@@ -235,6 +264,25 @@ public actor MeetingSessionController {
         let running = await live.activeTranscriptID()
         return running != nil && running == state.liveTranscriptID
     }
+    /// Whether the live session's capture states and device changes are the meeting's: it is the meeting's own and no
+    /// recorder runs, whose sources would otherwise speak for the meeting.
+    public func liveReportsCapture() async -> Bool {
+        if liveStartPending { return !pendingStartRecords }
+        guard await ownsLiveSession() else { return false }
+        return active?.recorder == nil
+    }
+
+    /// What the running meeting is asked to hear.
+    public var currentCapturedAudio: CapturedAudioInfo? { active?.meeting.capturedAudio }
+
+    /// The browser a choice of computer audio names, when it names exactly one.
+    public static func browserChosen(in audio: ComputerAudio) -> String? {
+        guard audio.mode == .chosenApps, audio.apps.count == 1, let id = audio.apps.first?.bundleID,
+            BrowserSignature.defaults.contains(where: { $0.captureBundleID == id })
+        else { return nil }
+        return id
+    }
+
     /// Recording folders owned by this controller right now (running, or about to be created); crash recovery skips them.
     public var activeRecordingDirectories: [URL] { [active?.directory, startingDirectory].compactMap { $0 } }
 
@@ -311,8 +359,10 @@ public actor MeetingSessionController {
         let started = startedAt ?? clock.now()
         // A transcribe-only meeting has the live transcript alone, whose computer audio is everything.
         let everything: ComputerAudio? = parts.computer ? .allApps : nil
+        // With N7 the transcript hears the choice too, so it is what a transcribe-only meeting is asked for.
+        let follows = sources.transcriptFollowsMeetingChoice
         let heard =
-            record
+            record || follows
             ? sources.capturedAudio(for: app) : CapturedAudioInfo(microphone: parts.microphone, computerAudio: everything)
         var meeting = Meeting(app: app, startedAt: started, capturedAudio: heard, title: requestedTitle)
         startingMeetingID = meeting.id
@@ -320,6 +370,7 @@ public actor MeetingSessionController {
         var info = MeetingSessionInfo(
             meetingID: meeting.id, app: app, startedAt: started, transcribing: transcribe, recording: false, recordsVideo: false)
         var state = Active(info: info, meeting: meeting, helpers: [], timelineStart: clock.now())
+        state.followsChoice = follows
 
         if record {
             if await consent.needsNotice() { broadcaster.send(.consentNoticeRequired) }
@@ -341,7 +392,8 @@ public actor MeetingSessionController {
         } else if transcribe, let live {
             do {
                 liveStartPending = true
-                let sharesClock = try await startLive(live, app: app, origin: state.captureOrigin)
+                pendingStartRecords = state.recorder != nil
+                let sharesClock = try await startLive(live, state)
                 // Remember which live session is this meeting's, so stopping the meeting never touches another one.
                 state.startedLive = true
                 await noteLiveStart(&state, sharesClock: sharesClock)
@@ -356,6 +408,7 @@ public actor MeetingSessionController {
         }
         guard info.recording || info.transcribing else {
             state.remoteWatcher?.cancel()
+            await sources.endSharedCaptures()
             meeting.deletedAt = clock.now()
             try? await meetings.save(meeting)
             return false
@@ -374,11 +427,18 @@ public actor MeetingSessionController {
     }
 
     /// Starts live captions on the recording's clock when there is one. Returns whether they share it.
-    private func startLive(_ live: any LiveSessionControlling, app: MeetingApp, origin: UInt64?) async throws -> Bool {
-        let config = await liveConfig(for: app)
+    private func startLive(_ live: any LiveSessionControlling, _ state: Active) async throws -> Bool {
+        let config = await liveConfig(for: state)
         var shares = false
-        if let origin { shares = await sources.shareCaptureOrigin(origin) }
-        do { try await live.start(config) } catch {
+        if let origin = state.captureOrigin { shares = await sources.shareCaptureOrigin(origin) }
+        do {
+            // Only a running recording has captures to lend.
+            if state.recorder != nil, state.followsChoice {
+                try await sources.withSharedCaptures { try await live.start(config) }
+            } else {
+                try await live.start(config)
+            }
+        } catch {
             if shares { _ = await sources.shareCaptureOrigin(nil) }
             throw error
         }
@@ -394,20 +454,65 @@ public actor MeetingSessionController {
         await state.recorder?.setLiveStartOffset(sharesClock ? 0 : max(0, clock.now().timeIntervalSince(began)))
     }
 
-    private func liveConfig(for app: MeetingApp) async -> LiveSessionConfig {
+    private func liveConfig(for state: Active) async -> LiveSessionConfig {
+        let app = state.info.app
         let captions = await captionSettings()
         let parts = sources.audioParts(for: app)
+        let follows = state.followsChoice
+        var computer: ComputerAudio? = parts.computer ? .allApps : nil
+        if follows, let asked = state.meeting.capturedAudio {
+            computer = asked.computerAudio
+            // The recording could not capture it and carries on with the microphone; so does the transcript.
+            if parts.microphone, state.recorder != nil, state.remote == nil { computer = nil }
+        }
         let source: CaptureSource
-        if !parts.computer {
-            source = .mic(deviceUID: await sources.preferredMicDeviceUID())
-        } else if parts.microphone {
-            source = .micAndSystem(deviceUID: await sources.preferredMicDeviceUID(), lanes: true)
+        if let computer {
+            let uid = parts.microphone ? await sources.preferredMicDeviceUID() : nil
+            if computer.mode == .allApps {
+                source = parts.microphone ? .micAndSystem(deviceUID: uid, lanes: true) : .system
+            } else {
+                // Exactly the chosen apps: never widened to all computer audio.
+                source = .computer(computer, microphone: parts.microphone ? MicrophoneChoice(deviceUID: uid) : nil)
+            }
         } else {
-            source = .system
+            source = .mic(deviceUID: await sources.preferredMicDeviceUID())
         }
         return LiveSessionConfig(
-            source: source, languageMode: sources.captionLanguage(for: app) ?? captions.language, diarize: parts.computer,
+            source: source, languageMode: sources.captionLanguage(for: app) ?? captions.language, diarize: computer != nil,
             translateTo: captions.translateTo, saveAsTranscript: true)
+    }
+
+    /// Changes what this meeting hears from the computer: the recording and a following transcript switch together,
+    /// and the stored description of the meeting follows. Turning computer audio on or off is not possible.
+    public func changeComputerAudio(to audio: ComputerAudio) async throws {
+        let refused = AppError.other("The audio source cannot be changed in this session.")
+        guard let state = active, audio.isValid else { throw refused }
+        let meetingID = state.info.meetingID
+        if let remote = state.remote {
+            try await sources.retarget(remote, to: audio)
+        } else if state.recorder == nil, state.followsChoice, state.startedLive, let live {
+            try await live.changeComputerAudio(to: audio)
+        } else {
+            throw refused
+        }
+        // A browser call that did not know its browser can record the window of the one now chosen.
+        if state.info.app == .meet || state.info.app == .browser, let browser = Self.browserChosen(in: audio) {
+            await state.recorder?.setVideoTarget(browser)
+        }
+        state.quietIsNews.set(audio.mode == .chosenApps)
+        guard var current = active, current.info.meetingID == meetingID else { return }
+        var asked = current.meeting.capturedAudio ?? CapturedAudioInfo(microphone: true, computerAudio: nil)
+        asked.computerAudio = audio
+        current.meeting.capturedAudio = asked
+        active = current
+        try? await meetings.save(current.meeting)
+    }
+
+    /// The Retry of the capture states. False when this meeting has no computer source of its own.
+    public func retryComputerAudio() async -> Bool {
+        guard let remote = active?.remote else { return false }
+        await sources.retry(remote)
+        return true
     }
 
     /// "Stop captions and transcribe this meeting": the recording that started without a live transcript gets one. The
@@ -423,8 +528,9 @@ public actor MeetingSessionController {
         if await Self.isBusy(live) { _ = await live.stop() }
         guard active?.info.meetingID == meetingID else { return false }
         liveStartPending = true
+        pendingStartRecords = true
         let sharesClock: Bool
-        do { sharesClock = try await startLive(live, app: state.info.app, origin: state.captureOrigin) } catch {
+        do { sharesClock = try await startLive(live, state) } catch {
             broadcaster.send(.liveTranscriptUnavailable(message: "Live transcription failed to start: \(error)"))
             return false
         }
@@ -510,14 +616,22 @@ public actor MeetingSessionController {
             if startedAt == nil { startedAt = clock.now() }
             state.remote = remote
             let health = remote.health
+            let quiet = state.quietIsNews
+            quiet.set(remote.tag != .system)
             let notify = broadcaster
             state.remoteWatcher = Task {
+                let states: [AudioSourceHealth] = [.waitingForApp, .quiet, .reconnecting, .permissionSuspected]
                 var silent = false
                 for await h in health {
                     if Task.isCancelled { break }
                     if h == .silent {
                         silent = true
                         notify.send(.remoteAudioSilent)
+                    } else if h == .quiet, !quiet.value, !silent {
+                        continue  // nothing playing anywhere is not news
+                    } else if states.contains(h) {
+                        silent = true
+                        notify.send(.remoteAudioState(h))
                     } else if h == .interrupted {
                         silent = true
                         notify.send(.remoteAudioInterrupted)
@@ -615,6 +729,7 @@ public actor MeetingSessionController {
             }
         }
         let liveID = await stopOwnLiveSession(state)
+        await sources.endSharedCaptures()
         // Renamed while the capture was closing.
         if let renamed = stopping, renamed.id == state.meeting.id, renamed.title != state.meeting.title {
             state.meeting.title = renamed.title
@@ -706,4 +821,11 @@ public actor MeetingSessionController {
     /// Menu bar "Toggle auto-record" for the detected app (MTG-AC-17).
     @discardableResult
     public func toggleAutoRecord(for app: MeetingApp) async -> MeetingPolicy { await policies.toggleAutoRecord(for: app) }
+}
+
+/// Whether a quiet computer source is worth saying: only for chosen apps.
+private final class QuietIsNews: Sendable {
+    private let flag = Mutex(false)
+    var value: Bool { flag.withLock { $0 } }
+    func set(_ on: Bool) { flag.withLock { $0 = on } }
 }

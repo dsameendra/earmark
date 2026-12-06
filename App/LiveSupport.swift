@@ -13,17 +13,61 @@ final class LiveAudioProvider: LiveAudioProviding, Sendable {
     private let permissions: any PermissionsServicing
     private let settings: any SettingsStore
     private let deviceProvider: any AudioDeviceProviding
+    private let features: CaptureFeatures
+    /// A meeting's own captures, lent to its captions.
+    let captures: SharedCapture
     private let levelBus = FeatureSupport.Broadcaster<Float>()
     private let laneLevels = OSAllocatedUnfairLock<[Int: Float]>(initialState: [:])
     private let sharedOrigin = OSAllocatedUnfairLock<UInt64?>(initialState: nil)
+    private let trackBus = FeatureSupport.Broadcaster<LiveTrackLevels>()
+    /// What the lanes made last listen to, and every change of it.
+    private let current = OSAllocatedUnfairLock<LiveSourceSelection?>(initialState: nil)
+    private let selectionBus = FeatureSupport.Broadcaster<LiveSourceSelection>()
 
-    init(permissions: any PermissionsServicing, settings: any SettingsStore, deviceProvider: any AudioDeviceProviding) {
+    init(
+        permissions: any PermissionsServicing, settings: any SettingsStore, deviceProvider: any AudioDeviceProviding,
+        features: CaptureFeatures
+    ) {
+        self.features = features
+        captures = SharedCapture(isEnabled: features[.meetingTranscriptUsesMeetingApp])
         self.permissions = permissions
         self.settings = settings
         self.deviceProvider = deviceProvider
     }
 
     func levels() -> AsyncStream<Float> { levelBus.stream() }
+
+    func trackLevels() -> AsyncStream<LiveTrackLevels> { trackBus.stream() }
+    var selection: LiveSourceSelection? { current.withLock { $0 } }
+    func selections() -> AsyncStream<LiveSourceSelection> { selectionBus.stream() }
+
+    private func note(_ selection: LiveSourceSelection) {
+        current.withLock { $0 = selection }
+        selectionBus.send(selection)
+    }
+
+    /// The running session's computer audio was changed.
+    private func noteComputer(_ audio: ComputerAudio) {
+        guard var selection else { return }
+        selection.computerAudio = audio
+        note(selection)
+    }
+
+    /// A computer lane with the ways to change it and to try it again.
+    private func computerLane(label: String?, source: any AudioSource) -> LiveAudioLane {
+        let retarget: @Sendable (ComputerAudio) async throws -> Void = { [weak self] audio in
+            if let branch = source as? SharedAudioBranch {
+                try await branch.retarget(to: audio)
+            } else if let source = source as? any RetargetableAudioSource {
+                try await source.retarget(to: audio)
+            } else {
+                throw AppError.other("The audio source cannot be changed in this session.")
+            }
+            self?.noteComputer(audio)
+        }
+        let retry: @Sendable () async -> Void = { await (source as? any RetryableAudioSource)?.retry() }
+        return LiveAudioLane(label: label, source: source, retarget: retarget, retry: retry)
+    }
 
     /// The next lanes count time from `hostTime` (a meeting's recording clock) until this is set to nil.
     func shareOrigin(_ hostTime: UInt64?) { sharedOrigin.withLock { $0 = hostTime } }
@@ -35,58 +79,82 @@ final class LiveAudioProvider: LiveAudioProviding, Sendable {
     }
 
     func lanes(for source: CaptureSource) async throws -> [LiveAudioLane] {
+        note(LiveSourceSelection(microphone: source.microphone != nil, computerAudio: source.computerAudio))
         let voiceProcessing = await settings.value(for: SettingsKey.voiceProcessing, as: Bool.self) ?? false
         // Two lanes count from one host time, so a lane that starts later keeps its place.
         var origin = sharedOrigin.withLock { $0 }
         if origin == nil, source.microphone != nil, source.computerAudio != nil { origin = mach_absolute_time() }
         let configuration = CaptureConfiguration(originHostTime: origin)
-        func mic(_ uid: String?) -> MicrophoneSource {
-            MicrophoneSource(
+        func mic(_ uid: String?) -> any AudioSource {
+            if let shared = captures.lent(.microphone) { return shared }
+            return MicrophoneSource(
                 deviceUID: uid, voiceProcessing: voiceProcessing, configuration: configuration, permissions: permissions,
                 deviceProvider: deviceProvider)
         }
-        func computer(_ target: SystemAudioTarget) -> SystemAudioSource {
-            SystemAudioSource(
-                target: target, configuration: configuration, permissions: permissions, onAudio: permissions.audioActivityReport())
+        // With a microphone to carry on with, a tap that cannot be built is retried instead of ending the start (B-16).
+        let carriesOn = source.microphone != nil
+        func computer(_ target: () throws -> SystemAudioTarget) throws -> any AudioSource {
+            if let shared = captures.lent(.computer) { return shared }
+            return SystemAudioSource(
+                target: try target(), configuration: configuration, permissions: permissions, features: features,
+                retriesFailedStart: carriesOn, onAudio: permissions.audioActivityReport())
         }
         let lanes: [LiveAudioLane]
         switch source {
         case .mic(let uid):
             lanes = [LiveAudioLane(source: mic(uid), diarize: false)]
         case .system:
-            lanes = [LiveAudioLane(source: computer(.system))]
+            lanes = [computerLane(label: nil, source: try computer { .system })]
         case .app(let bundleID):
-            lanes = [LiveAudioLane(source: computer(.app(bundleID: bundleID)))]
+            lanes = [computerLane(label: nil, source: try computer { .app(bundleID: bundleID) })]
         case .micAndSystem(let uid, let labelled):
             // Both lanes feed one caption list; labelled lanes tag the mic "You" and the system audio "Them".
             lanes = [
                 LiveAudioLane(label: labelled ? "You" : nil, source: mic(uid), diarize: false),
-                LiveAudioLane(label: labelled ? "Them" : nil, source: computer(.system)),
+                computerLane(label: labelled ? "Them" : nil, source: try computer { .system }),
             ]
         case .computer(let audio, let microphone):
-            let others = LiveAudioLane(label: microphone == nil ? nil : "Them", source: computer(try SystemAudioTarget(audio)))
+            let remote = try computer {
+                // Nothing chosen yet (a browser call whose browser is unknown): the lane waits and never widens.
+                if audio.mode == .chosenApps, audio.apps.isEmpty { return .apps(bundleIDs: []) }
+                return try SystemAudioTarget(audio, features: features)
+            }
+            let others = computerLane(label: microphone == nil ? nil : "Them", source: remote)
             if let microphone {
                 lanes = [LiveAudioLane(label: "You", source: mic(microphone.deviceUID), diarize: false), others]
             } else {
                 lanes = [others]
             }
         }
+        publishLevels(of: lanes, hasMicrophone: source.microphone != nil)
+        return lanes
+    }
+
+    private func publishLevels(of lanes: [LiveAudioLane], hasMicrophone: Bool) {
         laneLevels.withLock { $0 = [:] }
         for (index, lane) in lanes.enumerated() {
             let stream = lane.source.levels
-            Task.detached { [levelBus, laneLevels] in
-                for await level in stream {
-                    let loudest = laneLevels.withLock { levels -> Float in
-                        levels[index] = level
-                        return levels.values.max() ?? level
-                    }
-                    levelBus.send(loudest)
+            Task.detached { [levelBus, laneLevels, trackBus] in
+                @Sendable func publish(_ levels: [Int: Float]) {
+                    // The microphone lane, when there is one, is always first.
+                    let computer = hasMicrophone ? levels[1] : levels[0]
+                    trackBus.send(LiveTrackLevels(microphone: hasMicrophone ? levels[0] : nil, computer: computer))
+                    levelBus.send(levels.values.max() ?? 0)
                 }
-                laneLevels.withLock { _ = $0.removeValue(forKey: index) }
-                levelBus.send(laneLevels.withLock { $0.values.max() ?? 0 })
+                for await level in stream {
+                    let all = laneLevels.withLock { levels -> [Int: Float] in
+                        levels[index] = level
+                        return levels
+                    }
+                    publish(all)
+                }
+                publish(
+                    laneLevels.withLock { levels in
+                        levels.removeValue(forKey: index)
+                        return levels
+                    })
             }
         }
-        return lanes
     }
 }
 
@@ -101,6 +169,8 @@ final class LiveExtrasService: LiveSessionExtras, Sendable {
     private let settings: any SettingsStore
     private let noticeBus = FeatureSupport.Broadcaster<LiveNotice>()
     private let isRunning = OSAllocatedUnfairLock(initialState: false)
+    private let status = OSAllocatedUnfairLock(initialState: LiveCaptureStatus())
+    private let statusBus = FeatureSupport.Broadcaster<LiveCaptureStatus>()
 
     init(
         session: LiveSessionOrchestrator, audio: LiveAudioProvider, overlay: CaptionOverlayController,
@@ -118,6 +188,13 @@ final class LiveExtrasService: LiveSessionExtras, Sendable {
         let lines = session.lines()
         let states = session.state()
         let events = session.events()
+        let selections = audio.selections()
+        Task { [weak self] in
+            for await selection in selections {
+                // A changed choice is a new capture: what was said about the old one is over.
+                self?.updateStatus { $0 = LiveCaptureStatus(selection: selection) }
+            }
+        }
         Task { @MainActor [overlay] in
             for await next in lines { overlay.model.ingest(next) }
         }
@@ -129,6 +206,7 @@ final class LiveExtrasService: LiveSessionExtras, Sendable {
                     overlay.model.isCaptioning = true
                     if await isOverlayEnabled() { await overlay.show(preset: await presentationPreset(await presetStore.activeOrDefault())) }
                 case .idle, .failed:
+                    updateStatus { $0 = LiveCaptureStatus() }
                     isRunning.withLock { $0 = false }
                     overlay.model.isCaptioning = false
                     overlay.model.isPaused = false
@@ -145,13 +223,39 @@ final class LiveExtrasService: LiveSessionExtras, Sendable {
                 if case .resumed = event { overlay.setPaused(false) }
                 var denied = false
                 if case .captureProblem(.captureSilent) = event { denied = await audio.captureDenied() }
+                if case .captureState(let health) = event {
+                    if health == .permissionSuspected { denied = await audio.captureDenied() }
+                    let isDenied = denied
+                    updateStatus {
+                        $0.health = health == .running ? nil : health
+                        $0.permissionDenied = isDenied
+                    }
+                }
                 if let notice = Self.notice(for: event, permissionDenied: denied) { noticeBus.send(notice) }
             }
         }
     }
 
+    private func updateStatus(_ change: @Sendable (inout LiveCaptureStatus) -> Void) {
+        let next = status.withLock { value -> LiveCaptureStatus in
+            change(&value)
+            return value
+        }
+        statusBus.send(next)
+    }
+
+    func captureStatus() -> AsyncStream<LiveCaptureStatus> {
+        var now = status.withLock { $0 }
+        if now.selection == nil, isRunning.withLock({ $0 }) { now.selection = audio.selection }
+        return statusBus.stream(initial: now)
+    }
+    func retryComputerAudio() async { await session.retryComputerAudio() }
+    func trackLevels() -> AsyncStream<LiveTrackLevels> { audio.trackLevels() }
+
     static func notice(for event: LiveSessionEvent, permissionDenied: Bool = false) -> LiveNotice? {
-        switch event {
+        return switch event {
+        // Shown from `captureStatus`, with its actions.
+        case .captureState: nil
         case .paused: LiveNotice(kind: .paused, message: "Paused. Audio is not being transcribed.")
         case .resumed: LiveNotice(kind: .resumed, message: "Resumed.")
         case .deviceFallback(let name):

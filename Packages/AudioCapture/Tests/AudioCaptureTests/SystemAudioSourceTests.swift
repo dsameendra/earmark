@@ -76,16 +76,21 @@ import Testing
         #expect(tap.snapshot.startCount == 0)
     }
 
-    // AUD-AC-04: the realistic silent-TCC-denial case, a tap that runs but delivers only zeros.
-    @Test func tapDeliveringOnlyZerosReportsSilent() async throws {
-        let tap = ScriptedCaptureBackend(sampleRate: 48_000)
-        let source = SystemAudioSource(target: .system, configuration: testConfiguration(silenceWindow: 0.5), backends: [tap])
+    /// SCR-022: computer audio is never `.silent`; the capture states say what is happening instead.
+    @Test func zerosFromComputerAudioAreQuietNotAFault() async throws {
+        let tap = ScriptedCaptureBackend()
+        let clock = ManualClock()
+        let source = SystemAudioSource(
+            target: .system, configuration: testConfiguration(silenceWindow: 0.1), permissions: nil, backends: [tap],
+            restartDelays: [], stablePeriod: .seconds(30), features: .off,
+            monitoring: SystemAudioMonitoring(interval: .milliseconds(2), now: { clock.now }), onAudio: nil)
         let health = Recorder(source.health)
         let errors = Recorder(source.errors)
         _ = try await source.start()
         tap.pushConstant(0, seconds: 0.6)
-        #expect(await health.wait { $0.contains(.silent) })
-        #expect(await errors.wait { $0.contains { if case .captureSilent = $0 { true } else { false } } })
+        #expect(await eventually({ clock.advance(.seconds(1)) }) { health.values.contains(.quiet) })
+        #expect(!health.values.contains(.silent))
+        #expect(errors.values.isEmpty)
         await source.stop()
     }
 
@@ -167,9 +172,9 @@ import Testing
         let source = SystemAudioSource(
             target: .system, configuration: testConfiguration(), backends: [tap], restartDelays: [.milliseconds(600)])
         let chunks = Recorder(try await source.start())
-        tap.emit(.configurationChanged)
+        tap.emit(.failed(reason: "stream"))
         #expect(await chunks.wait { _ in tap.snapshot.startCount == 2 })
-        tap.emit(.configurationChanged)
+        tap.emit(.failed(reason: "stream"))
         try await Task.sleep(for: .milliseconds(150))
         #expect(tap.snapshot.startCount == 2)
         #expect(await chunks.wait { _ in tap.snapshot.startCount == 3 })
@@ -238,6 +243,45 @@ private final class FailsAfterFirstStart: AudioCaptureBackend, @unchecked Sendab
         return CaptureFormat(sampleRate: 16_000)
     }
     func stop() async {}
+}
+
+/// Fails to start until told otherwise.
+private final class FailsUntilAllowed: AudioCaptureBackend, @unchecked Sendable {
+    let name = "blocked"
+    let events = AsyncStream<AudioBackendEvent> { $0.finish() }
+    let allowed = Mutex(false)
+    let sinks = Mutex<AudioRenderSink?>(nil)
+    func start(deviceUID: String?, sink: AudioRenderSink) async throws -> CaptureFormat {
+        guard allowed.withLock({ $0 }) else { throw AppError.deviceUnavailable }
+        sinks.withLock { $0 = sink }
+        return CaptureFormat(sampleRate: 16_000)
+    }
+    func stop() async {}
+}
+
+@Suite(.timeLimit(.minutes(1))) struct FailedStartTests {
+    // B-16: with another source to carry on with, a tap that cannot be built is interrupted, not an error.
+    @Test func aCaptureThatCannotStartIsInterruptedAndRetryRecoversIt() async throws {
+        let backend = FailsUntilAllowed()
+        let source = SystemAudioSource(
+            target: .app(bundleID: "us.zoom.xos"), configuration: testConfiguration(), backends: [backend],
+            restartDelays: [.seconds(600)], retriesFailedStart: true)
+        let health = Recorder(source.health)
+        _ = try await source.start()
+        #expect(await health.wait { $0.contains(.interrupted) })
+        #expect(!health.values.contains(.running))
+        backend.allowed.withLock { $0 = true }
+        // The automatic wait is ten minutes, so only the retry can bring it back.
+        await source.retry()
+        #expect(await health.wait { $0.contains(.running) })
+        await source.stop()
+    }
+
+    @Test func withoutAnotherSourceItStillFails() async {
+        let source = SystemAudioSource(
+            target: .app(bundleID: "us.zoom.xos"), configuration: testConfiguration(), backends: [FailsUntilAllowed()])
+        await #expect(throws: AppError.self) { _ = try await source.start() }
+    }
 }
 
 @Suite struct RenderSinkTests {

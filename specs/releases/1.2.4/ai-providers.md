@@ -1,0 +1,255 @@
+# Earmark 1.2.4: choice of AI for summaries and chat
+
+Status: **approved by the owner on 2026-12-06; not yet implemented.**
+Owner decisions: end "100% local" for opted-in cloud AI (D1); all four providers; **Claude Code, including with a claude.ai subscription, is a normal option the user switches on** (D2, changed 2026-12-06: off by default, the consent sheet says what is sent, that it counts against the plan and that Anthropic's terms for this use are unclear; Earmark runs the unmodified installed binary and never offers a Claude login or touches credentials; no written confirmation is being sought; the owner accepts Anthropic's Commercial Terms before release); Codex plus Sign in with ChatGPT (D3, D4); settings layout A (D14); the other recommendations accepted. Live tests that use keys or cost money are asked for separately.
+Related: SCR-026 (draft; 025 is taken), ADR-011 (draft). Research: 2026-12-05. Model names, prices, CLI flags and policy quotes come from that research and are re-checked at the start of the phase that uses them.
+
+## 1. Summary
+
+You asked for Claude API, OpenAI API ("ChatGPT API"), Claude Code and Codex beside Apple Intelligence, chosen separately for summaries and chat. All four are planned. Apple Intelligence stays the default.
+
+| Provider | Needs | Ships switched on if |
+|---|---|---|
+| Apple Intelligence | Apple Intelligence on | Always (as today) |
+| Claude API | Your API key | Tests and evaluation pass |
+| OpenAI API | Your API key (billed separately from a ChatGPT subscription) | Tests and evaluation pass |
+| Claude Code | Your installed, signed-in `claude` (subscription or API key) | Lockdown and injection gate pass; the user switches it on |
+| Codex | Your installed, signed-in `codex` | Lockdown gate proves it has no tools; you accept the terms risk |
+
+What you should know before approving:
+
+- **This ends "100% local".** Transcript text can leave the Mac. It breaks a CLAUDE.md guardrail, PROD-AC-01, the website, and the line "cloud anything" under Out of scope in [plan.md](plan.md) section 10. Approval amends all four.
+- **Claude Code on a subscription is unclear in Anthropic's terms.** Text supports and opposes it.
+- **Codex has no documented "no tools" mode.** It is a coding agent with a shell, and Earmark is not sandboxed.
+- **Effort: 37-51 days**, on top of the 117-157 days already planned for 1.2.4 (total 154-208). Sign in with ChatGPT, if chosen, adds 5-7.
+
+## 2. What leaves the Mac
+
+Audio, video, voice profiles and slide images are **never** sent. The microphone and audio capture strings in `Info.plist` stay true.
+
+| Provider | Sent | To | Billing | Kept and trained on (link, never promise) |
+|---|---|---|---|---|
+| Apple Intelligence | Nothing | | | |
+| Claude API | Transcript text, speaker names, timestamps; notes and attached-file text if those switches are on; chat questions and the last 4 turns | `api.anthropic.com` | Your API account | Not trained on without permission; retention depends on model and flags |
+| OpenAI API | Same | `api.openai.com`, always `store: false` | Your API account | Not trained on unless opted in; abuse logs up to 30 days |
+| Claude Code | Same | Anthropic, through your CLI | Your plan limits or its API key | Depends on your account's own settings |
+| Codex | Same, plus whatever Codex adds (possibly your global `~/.codex/AGENTS.md`) | OpenAI, through your CLI | Your plan limits or its API key | Depends on your account's own settings |
+
+- Chat sends retrieved passages, not the whole transcript. "Decisions so far" and similar can send much more of it.
+- Meeting transcripts contain other people's words. The consent sheet says so.
+- Slide and page text includes what OCR read from images.
+
+## 3. Consent, keys, indicators
+
+**Opt-in.** Choosing a provider does nothing until its consent sheet is accepted. The sheet states what is sent, to whom, who pays, the provider's data policy link, and that participants' words are included. One consent per provider, revocable in Settings. If the disclosure changes materially, its version goes up and Earmark asks again.
+
+**Automatic summaries** need a second, separate consent per provider ("Also summarise meetings automatically with Claude API"). Without it, auto-summary with a cloud provider is skipped and the meeting says why. It never uses another provider instead.
+
+**Keys.** Keychain generic password, service `<bundle id>.ai`, one account per provider, file-based login keychain. Never in settings, the database, arguments, logs or error text. Secure field, last 4 characters shown, "Remove key". Earmark's key is never given to a CLI, and CLI credential files are never read. To prove: access survives a Sparkle update between two signed builds.
+
+**Indicators.** "Using Claude API" beside Summarise and the chat box, with a cloud symbol. Each answer and summary records the provider and model that made it.
+
+**No silent fallback.** A failure shows the reason and offers Retry or "Use Apple Intelligence for this one". Nothing switches by itself, including server-side model fallbacks, which stay off.
+
+**Logging.** Provider, model, status, request ID and token counts only. `MeetingRuntime`'s auto-summary log prints the whole error as `.public` today; sanitise it.
+
+## 4. Settings behaviour
+
+**Mock-ups** ([approved](../../design/1.2.4-ai-mockups), layout A) cover: three settings layouts and a dark version, API key setup states, command-line tool detection states, model choice, first-use consent, automatic-summary permission and record, summary and chat provider labels, and errors. **Recommended: layout A**, two role pickers over a provider list (D14).
+
+Settings > Intelligence, models held in `@State` (CLAUDE.md lesson), every control identified (`settings.intelligence.*`).
+
+- **Summaries use** and **Chat uses**: two pickers, each with a line saying whether text stays on the Mac or where it goes. Providers that are not set up are listed with the reason. Switched-off providers are not listed.
+- **Providers** list: Set Up… or Manage… opens a sheet for that provider.
+  - Every sheet: one model per job (summaries, chat) and consent state. Suggested: `claude-sonnet-5-5`, `gpt-6.2-sol`; cheaper: `claude-haiku-5-5`, `gpt-6-luna`. A CLI also offers the installation's default. A retired model shows "Choose another model"; it is never replaced silently.
+  - API: key field, Test Key (lists models; no inference, no transcript text; a new key is saved only if accepted), Remove Key. The test proves the key works, not that credit exists.
+  - CLI: detected path and version, sign-in method ("claude.ai subscription" or "API key", no email or organisation), Choose…, Check Again.
+- **CLI detection**: a Finder-launched app has a minimal PATH, so look in `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, then the chosen path. No login shell. Resolve symlinks at each run. Require a minimum version and the flags used.
+- **Sign-in**: `claude auth status --json`, `codex login status`. Earmark never signs in for you; it shows the command to run.
+- Pickers and status are read in their own view bodies; setters update the model synchronously.
+
+| Situation | Shown | Action offered |
+|---|---|---|
+| No key / key rejected | "Add your key" / "The key was not accepted" | Open Settings |
+| No consent | "Review what is sent" | Consent sheet |
+| CLI missing / too old / signed out | Which one, with the command | Choose…, Check again |
+| Offline | "No internet connection" | Retry, use Apple once |
+| No credit or spend limit | "The account has no credit" (never retried) | Retry, use Apple once |
+| Rate limit | "Try again in N s" | Retry |
+| Declined (refusal) | "The model declined" | Use Apple once |
+| Cut off before the end | "The answer was incomplete"; not saved | Retry |
+| Keychain unreadable | "Earmark could not read the key" | Enter it again |
+
+**Per request.** The Summarise sheet shows "Write with" and the estimate, and can use another set-up provider once.
+
+**Switching mid-conversation.** Earlier turns, including answers Apple wrote on the Mac, go to the new provider with the next question. The chat says so at the switch, and the consent sheet covers earlier answers.
+
+**Records.** Notes, notes history and each chat answer name the provider. A skipped automatic summary leaves a notice with the reason, Summarise Now and Dismiss. Changing the summaries provider needs that provider's own automatic consent.
+
+"Use Apple Intelligence for This One" is offered only when Apple is available and supports the language; otherwise (Sinhala) only Retry is offered.
+
+**Cost.** Before a paid summary, an estimate ("about $0.08") from token counts and a dated price table; above $0.50, ask first. Afterwards, actual tokens. Unknown model: tokens only. CLIs: "Counts against your plan limits", no amount. Rough one-hour meeting (20K in, 4K out, an assumption): about $0.08 on Sonnet 5.5 or gpt-6.2-sol, under $0.01 on Haiku or luna.
+
+**Languages.** `supports(language:)` becomes per provider and purpose. Cloud providers accept Sinhala, labelled "not tested with Earmark" until an evaluation with local fixtures passes. Chat retrieval and source matching are English-oriented, so Sinhala sources may be weak or missing; test the "Not stated" path in Sinhala.
+
+## 5. Architecture
+
+The seam stays: `GenerativeModel` in `Packages/Intelligence`. No new package edge (URLSession, Security and Process are system frameworks).
+
+```
+Features (settings, notes, chat) --AppCore protocols--> IntelligenceService
+                                                          |  ProviderRegistry (resolves once per request)
+                                  +-----------------------+---------------------------+
+                      FoundationModelsGenerator                          PromptedModel: GenerativeModel
+                                                                          prompts + JSON schemas
+                                                                                      |
+                                                              TextBackend: complete(schema) / stream
+                                              AnthropicAPI | OpenAIResponses | ClaudeCodeCLI | CodexCLI
+```
+
+- **`TextBackend`** (internal): `complete(system:user:schema:)` returns JSON or text; `stream(system:user:)` yields the whole answer so far, as `answer` expects today. `PromptedModel` mirrors the `@Generable` guides and caps list lengths in Swift.
+- **Composition.** `AppEnvironment.swift:333` and `MeetingRuntime.swift:588` both use the registry. The second builds a default Apple service today and would ignore the choice.
+- **Claude API.** `POST /v1/messages`, streaming, `output_config` for effort (summaries medium, chat low) and JSON schema, no `temperature`, no `tools`. Check `stop_reason` for refusal and `max_tokens`. Pin `anthropic-version` after re-checking it.
+- **OpenAI API.** Responses API, `store: false`, `stream: true`, `text.format` for schema, no tools. Success only on `response.completed`. Check reasoning parameters per model first.
+- **SSE.** One parser that splits bytes itself (`AsyncBytes.lines` drops the blank lines that end events), ignores unknown events and pings, and handles errors that arrive after HTTP 200.
+- **Network.** Ephemeral `URLSession`, no cache or cookies, fixed hosts, cross-host redirects refused.
+- **Retry.** At most 2, honouring `retry-after`, for rate limit, 500, 503, 529 only. Never billing errors. Nothing retries after text has been shown.
+- **Token budgets.** A large window must not mean sending everything. Add optional caps to `GenerativeModel`: summary input about 150K tokens (Haiku under 100K; OpenAI under 272K, where prices rise), chat 24K; above that the existing staged map and merge runs, sequentially. Apple's 4096/8192 path is unchanged. `bytes / 3` stays the rough estimate; `tooLong` from any backend uses the existing split-and-retry.
+- **Cancellation.** Cancel the task, which closes the connection or ends the child's process group (SIGTERM, then SIGKILL after 2 s). Tokens already generated may still be billed. Partial or cancelled output is never saved as finished. Quit ends children.
+- **Settings keys** for route, consent, executable and provenance are defined in `AppCore` (SCR-026), because `Intelligence` may depend only on it.
+- **Provenance** goes in settings keyed by transcript, message and attachment, **not** in the database. [plan.md](plan.md) section 7 ("no migration", safe downgrade) stays true. It must move with chats and notes when a meeting draft is replaced, and be cleared with them.
+- **Downgrade.** 1.2.3 ignores the new settings and uses Apple. Keychain items stay until removed.
+
+### CLI lockdown
+
+Common: new empty temporary directory as `cwd`, deleted afterwards; transcript on stdin, never in arguments; environment built from scratch (HOME, PATH, USER, TMPDIR and telemetry-off variables; no API keys or base URLs); timeout; one run at a time; stderr kept in memory only; **fail closed** on any unexpected event.
+
+- **Claude Code** (flags exist in 2.1.336; the combination is untested):
+  `-p --safe-mode --tools "" --strict-mcp-config --setting-sources "" --disable-slash-commands --no-session-persistence --no-chrome --permission-mode dontAsk --permission-prompts none --system-prompt … --model … --output-format stream-json --verbose --include-partial-messages` (`--json-schema` for summaries). Kill if `init` lists any tool or MCP server or any `tool_use` appears (allow-list the structured-output tool only if testing shows one). Not `--bare`: it cannot use the subscription, and docs say it will become the `-p` default, so test every version. Managed-policy hooks still apply; say so.
+- **Codex** (flags exist in 0.171.0; untested):
+  `exec - --json --ephemeral --sandbox read-only --skip-git-repo-check --ignore-user-config --ignore-rules --output-schema …` with `--disable` for shell, unified exec, apps, plugins, hooks, memories, browser, computer use, image tools and multi-agent, and `-c` for web search off, approvals never, history and analytics off. Expect answers to arrive whole, not streamed.
+  **Watching events is not enough**: a read could happen, and be sent to OpenAI, before the process is killed. The shell must be absent, not merely observed.
+
+**Proving "no tools" without cost (a spike, untested):** point each CLI at a local fake server with a fake key and read which tools its request declares. Then run the real hostile test.
+
+**TCC.** A child process is probably attributed to Earmark, so it may act with Earmark's microphone, screen and audio grants. Spike before either CLI ships.
+
+### Prompt injection and output
+
+Transcripts, meeting speech, OCR and PDFs can be written by an attacker.
+
+- APIs get no tools. Material is delimited and described as data. This lowers the risk; it does not remove it.
+- **Links.** `MarkdownTextEditor` makes `[label](https://…)` clickable, and summaries are written into notes. A hostile transcript could make a model emit a link carrying data. Strip link targets and image syntax from all model output, including partials, before showing or saving it. Earmark's own `earmark-time` stamps are added after. Chat, file summaries and automatic link detection are plain today; keep them so, with tests. Never put provider error text into a `LocalizedStringKey` (it renders Markdown).
+- Sources and timestamps stay computed by Earmark (`ChatEngine.sources`, `TimestampLinker`). Provider citations are not used.
+
+### Switch point
+
+`AIFeatures` (SCR-026), like `CaptureFeatures`: `claudeCode`, `codex`, both **off** until their gate passes, then on in the release defaults. The hidden override `ai.features` works in Debug builds only, so a blocked provider cannot be enabled in a shipped copy.
+
+## 6. Phases
+
+Start after the current engine work on `feature/1.2.4-engine` is merged, in its own worktree. A6 joins 1.2.4's final verification. Stage 5 puts chat in the meeting screen; it must carry the provider indicator.
+
+| Phase | Work | Main files | Days |
+|---|---|---|---|
+| A0 Approval and contracts | Decisions; send Anthropic question; SCR-026, ADR-011; spec amendments; re-check APIs, models, prices | `specs/changes`, `specs/adr`, `specs/product`, `AppCore/AIProviders.swift` (new), `AppCore/Workspace.swift` | 2-3 |
+| A1 Foundation | Registry, `PromptedModel`, budgets, output sanitiser, consent store, provenance, auto-summary routing, error mapping | `Intelligence` (`Model`, `IntelligenceService`, `Summarizer`, `ChatEngine`, new `Providers/`), `App/AppEnvironment.swift`, `App/MeetingRuntime.swift`, `FeatureSupport/WorkspaceServices.swift` | 7-9 |
+| A2 APIs | SSE, both backends, key store, errors, retry, model lists, usage | `Intelligence/Providers/` | 6-8 |
+| A3 Interface | Settings, consent sheet, key entry, indicators, errors, cost, mocks, UI tests, in-app wording | `FeatureSettings/IntelligenceSettings.swift`, `SettingsDependencies.swift`, `FeatureWorkspace/{ChatView,NotesView,FilesView,ChatModel,NotesModel,WorkspaceModel}.swift`, `FeatureSupport/IntelligenceCopy.swift`, `App/MockWorkspace.swift` | 7-9 |
+| A4 Claude Code | Detection, status, backend, lockdown, spikes (tools, TCC) | `Intelligence/Providers/CLI*` | 5-7 |
+| A5 Codex | The same, plus the harder tool proof and global instructions check | `Intelligence/Providers/Codex*` | 6-9 |
+| A6 Verify and release | Evaluations, live tests, Keychain update test, docs, website, release checks | `specs/qa`, `docs`, `README.md`, `CLAUDE.md` | 4-6 |
+| **Total** | | | **37-51** |
+| Optional | Sign in with ChatGPT (reuses the Responses backend; OAuth, loopback, token storage) | `Intelligence/Providers/` | +5-7 |
+
+### Gates
+
+- **GA1** (foundation): Apple behaviour unchanged (existing tests and the Apple evaluation pass); injection links are inert; no provider is reachable without consent.
+- **GA2** (APIs): fake-transport tests pass; live check per provider; planted facts recalled at least 90% and no invented answer (the 1.2.0 gate), per suggested model.
+- **GA3** (interface): UI tests; every control identified; screenshots light and dark at 960 and 1440, approved by you; keyboard and VoiceOver.
+- **GA4** (Claude Code): (a) you accept Anthropic's Commercial Terms and the conditions (unmodified binary, its sign-in methods untouched, no paying for or intermediating usage, no endorsement by name); (b) superseded by the owner's decision of 2026-12-06 (D2); (c) request shows no tools; (d) hostile transcript cannot read a canary file, 10 of 10, nothing written, no session saved; (e) TCC result acceptable.
+- **GA5** (Codex): (c), (d) and (e) for Codex, with the shell and file tools proven absent; global instructions either excluded or disclosed; you have decided D3. If (c) fails, Codex stays off. A wrapping sandbox profile could be tried as a further spike, not assumed to work.
+- **GA6** (release): section 7 done; `static` and the macOS job read green; the update-path test.
+
+If GA4 or GA5 fails, you decide: 1.2.4 ships with that provider off (recommended), or waits. Gates are repeated when a supported CLI version range changes.
+
+## 7. Test plan
+
+**CI: no network, no paid calls, no real keys, no real CLIs.**
+
+- `URLProtocol` stubs with recorded-shape SSE: normal, split mid-byte, unknown events, error after 200, refusal, truncation, 401, 402, 429 with and without `retry-after`, 529, redirect to another host, cancel.
+- In-memory secret store; the real Keychain is not touched.
+- Fake CLI shell scripts: good run, extra tool in `init`, `tool_use` mid-stream, hang, non-zero exit, signed out, old version. Assert arguments, environment, empty `cwd`, stdin, cleanup.
+- Registry: separate choices, no fallback, consent and auto-consent, background skip reason, provider resolved once.
+- Sanitiser corpus; provenance move and clear; budgets; no key or transcript in any error or log string.
+- UI tests under `-UseMocks` with a fake provider manager.
+- **Fake keys** look like `test-key-claude-0000`. Never use `sk-…` or `sk-ant-…` shapes: GitHub push protection would block the push. (`check-no-secrets.sh` itself checks file names and PEM blocks only.)
+
+**Live tests**, `.enabled(if: EARMARK_LIVE_AI=<provider>)`, run by hand, synthetic fixtures only, never your recordings.
+
+| Test | Needs from you | Rough cost (assumed ~200K input, 40K output per full evaluation) |
+|---|---|---|
+| Claude API smoke and evaluation, Sonnet and Haiku | API key, approval | under $1 per full Sonnet run; allow $10 |
+| OpenAI API same, sol and luna | API key, approval | the same; allow $10 |
+| Sinhala evaluation | Local fixtures | within the above |
+| Claude Code smoke, evaluation, hostile test | Signed-in CLI, approval | no separate bill; about 30-50 runs of plan limits |
+| Codex same | Signed-in CLI, approval | the same |
+| Keychain across a Sparkle update | Signing identity, your Mac | none |
+| TCC attribution, tool-list spikes | Your Mac | none |
+
+No live test runs until you approve it. No prompt has been sent to any model or CLI while planning.
+
+## 8. Wording changes
+
+**Do not merge website changes before the release**: `docs/` deploys on every push to `main`.
+
+Proposed core sentence: *"Earmark works on your Mac by default. If you set up another AI provider for summaries or chat, transcript text, and the notes and file text you include, are sent to that provider. Audio and video never leave your Mac."*
+
+| Where | Change |
+|---|---|
+| CLAUDE.md guardrail | "Local by default, macOS 26+, Apple silicon. No cloud ASR or translation, no telemetry or analytics. Audio never leaves the Mac. Text leaves only to an AI provider the user set up and consented to, for summaries and chat. Otherwise the network is only for model downloads the user starts and opted-in Sparkle checks (HTTPS)." Plus a learnings note on providers and gates |
+| `product.md` | Line 7, P1, line 42, PROD-AC-01: "...no network request except model downloads, update checks, and requests to an AI provider the user set up and consented to (including sign-in checks and key verification). Audio and voice embeddings SHALL stay on device; transcript text SHALL leave only for that provider." |
+| `plan.md` | Section 10: replace "cloud anything" with "cloud transcription or translation"; link this document |
+| README | Line 11 "On-device processing" to "On-device by default"; line 32 drop "Nothing leaves your Mac"; line 34 "Private by design" |
+| `docs/index.html` | Meta descriptions (lines 7, 16, 24), "100% on-device" badge (100), features (233, 236), privacy diagram and lists (317, 343), "Uses the network", FAQs (428, 431), line 349 |
+| `docs/privacy.html` | Lede (75), summaries (83), "What uses the network" with a provider table, "No accounts or sign-in" to "No Earmark account" |
+| `docs/changelog.html` | New 1.2.4 entry; older entries stay |
+| App | `SettingsSection.swift` 99, 112; `IntelligenceSettings.swift` 68, 124, 141; `ChatView.swift` 27-28; `NotesView.swift` 156, 193; `FilesView.swift` 87, 124; `IntelligenceCopy.swift`; `HomeView.swift` 181 (check). "Stays on this Mac" about storage may remain |
+
+`check-site.py` checks structure and local references, not wording. "ChatGPT" appears as "OpenAI API (ChatGPT models, billed separately)"; the CLIs as "Claude Code (your installation)" and "Codex (your installation)", with no logos.
+
+## 9. Risks
+
+| Risk | Mitigation |
+|---|---|
+| Anthropic or OpenAI forbids or blocks CLI use | Stated in the consent sheet, switch point, APIs unaffected |
+| CLI update changes flags or defaults | Version range, fail closed, repeat gates |
+| Injection into an agent with disk access | No tools proven, empty directory, canary test; else off |
+| Surprise cost | Estimate, confirmation, caps; advise provider spend limits |
+| Participants' words sent without their knowledge | Consent text; Apple stays default |
+| Loss of the "fully local" position | Default unchanged; precise copy |
+| Model retirement, price change | Live model list; dated price table |
+| Weak Sinhala | Labelled untested until evaluated |
+| Schedule: 1.2.4 grows to 154-208 days | APIs can merge first; CLI phases are the first cuts, by your decision only |
+| Sign in with ChatGPT is a preview | Optional, separate |
+
+Rejected: reading CLI tokens and calling APIs with them (not allowed, unsafe); Chat Completions; third-party SDKs, aggregators or an Earmark relay; bundling the CLIs; an Agent SDK sidecar; automatic fallback.
+
+## 10. Decisions for you
+
+| # | Decision | Recommendation |
+|---|---|---|
+| D1 | Amend "100% local" and "cloud anything" with the wording in section 8 | Yes, if you want this feature; nothing proceeds without it |
+| D2 | Claude Code on a subscription (decided 2026-12-06): a user-switchable option, with the risk stated | Decided |
+| D3 | Codex CLI: OpenAI's text does not address a third-party app running `codex exec`. Ship it on if the lockdown passes? | Yes for this free, MIT, local app; ask OpenAI too. Revisit if ever paid |
+| D4 | Also add Sign in with ChatGPT, OpenAI's documented way to use a ChatGPT plan in open-source local apps (eligibility and approval unconfirmed). In addition to Codex, not instead, unless you say so | Check eligibility in A0; add if confirmed (+5-7 days) |
+| D5 | If a CLI gate fails | Ship 1.2.4 with it off |
+| D6 | Provenance in settings, no database migration | Yes |
+| D7 | Default cloud models | `claude-sonnet-5-5`, `gpt-6.2-sol` |
+| D8 | Cloud auto-summaries | Allowed only with the separate consent, off by default |
+| D9 | Cloud chat during a live meeting | Allow, with the indicator |
+| D10 | Cost confirmation above $0.50 | Yes |
+| D11 | Notes and file text follow the existing include switches (on by default) for cloud too, stated in consent | Yes |
+| D12 | Sequence: A0-A3 first, then Claude Code, then Codex | Yes |
+| D13 | Approve implementation, then live tests: your two API keys, up to $10 each, and plan usage for the CLIs | Approve A0-A3 now; approve live runs when asked |
+| D14 | Settings layout (mock-ups: A role pickers over a provider list, B provider table, C two tabs) | A |

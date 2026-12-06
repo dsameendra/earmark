@@ -251,11 +251,18 @@ public final class MeetingsSettingsModel {
     public let consentNotice: Pref<Bool>
     public let storageLocation: Pref<String>
     public let videoQuality: Pref<MeetingVideoQuality>
+    /// The audio sources of each app's meetings, the same values the Meetings screen edits.
+    public private(set) var sources: [MeetingApp: MeetingSourceChoice] = [:]
 
     @ObservationIgnored private let store: any SettingsStore
     @ObservationIgnored private var lastSave: Task<Void, Never>?
+    @ObservationIgnored private var lastSourceSave: Task<Void, Never>?
+    @ObservationIgnored private let audioApps: (any AudioAppListing)?
+    @ObservationIgnored private let features: CaptureFeatures
 
-    public init(store: any SettingsStore) {
+    public init(store: any SettingsStore, audioApps: (any AudioAppListing)? = nil, features: CaptureFeatures = .off) {
+        self.audioApps = audioApps
+        self.features = features
         self.store = store
         consentNotice = Pref(SettingsKey.meetingConsentNotice, default: true, store: store)
         storageLocation = Pref(SettingsKey.meetingStorageLocation, default: "", store: store)
@@ -267,6 +274,8 @@ public final class MeetingsSettingsModel {
         for app in MeetingApp.allCases {
             policies[app] =
                 await store.value(for: SettingsKey.meetingPolicy(app.rawValue), as: MeetingPolicy.self) ?? MeetingPolicy(app: app)
+            await lastSourceSave?.value
+            sources[app] = await store.value(for: SettingsKey.meetingSources(app.rawValue), as: MeetingSourceChoice.self)
         }
         await consentNotice.load()
         await storageLocation.load()
@@ -274,6 +283,55 @@ public final class MeetingsSettingsModel {
     }
 
     public func policy(for app: MeetingApp) -> MeetingPolicy { policies[app] ?? MeetingPolicy(app: app) }
+
+    public func sourceChoice(for app: MeetingApp) -> MeetingSourceChoice { sources[app] ?? MeetingSourceChoice() }
+
+    /// Changes at once, saves in order (a switch must not snap back).
+    public func applySource(_ app: MeetingApp, _ change: (inout MeetingSourceChoice) -> Void) {
+        var choice = sourceChoice(for: app)
+        change(&choice)
+        sources[app] = choice
+        let store = store
+        let saved = choice
+        let previous = lastSourceSave
+        lastSourceSave = Task {
+            await previous?.value
+            await store.set(saved, for: SettingsKey.meetingSources(app.rawValue))
+        }
+    }
+
+    /// "Meeting app (Zoom)", "All apps", "Off" or the apps picked.
+    public func computerAudioName(for app: MeetingApp) -> String {
+        let choice = sourceChoice(for: app)
+        if let custom = choice.custom, choice.computerAudio == .meetingApp { return AudioSourceText.computerName(custom) }
+        switch choice.computerAudio {
+        case .off: return "Off"
+        case .allApps: return "All apps"
+        case .meetingApp: return app.isBrowserCall ? "Meeting app (the browser in the call)" : "Meeting app (\(app.title))"
+        }
+    }
+
+    public func makeSourcePicker(for app: MeetingApp) -> SourcePickerModel {
+        let audio = sourceChoice(for: app).resolved(meetingApps: app.knownMeetingApps)
+        return SourcePickerModel(
+            selection: LiveSourceSelection(microphone: false, computerAudio: audio), listing: audioApps, settings: store,
+            features: features, showsMicrophone: false)
+    }
+
+    public func finishSourcePicker(_ picker: SourcePickerModel, for app: MeetingApp) async {
+        guard picker.canFinish else { return }
+        let audio = picker.computerAudio
+        applySource(app) { $0.choose(audio, meetingApps: app.knownMeetingApps) }
+        await picker.remember()
+    }
+
+    /// Back to the app's own audio, or the browser in the call.
+    public func useMeetingApp(for app: MeetingApp) {
+        applySource(app) {
+            $0.computerAudio = .meetingApp
+            $0.custom = nil
+        }
+    }
 
     public func update(_ app: MeetingApp, _ change: (inout MeetingPolicy) -> Void) async {
         var policy = policy(for: app)
@@ -290,7 +348,19 @@ public final class MeetingsSettingsModel {
             for (app, stream) in streams {
                 group.addTask { for await _ in stream { await self.reload(app) } }
             }
+            for app in MeetingApp.allCases {
+                let changes = store.changes(for: SettingsKey.meetingSources(app.rawValue))
+                group.addTask { for await _ in changes { await self.reloadSource(app) } }
+            }
         }
+    }
+
+    private func reloadSource(_ app: MeetingApp) async {
+        let pending = lastSourceSave
+        await pending?.value
+        let stored = await store.value(for: SettingsKey.meetingSources(app.rawValue), as: MeetingSourceChoice.self)
+        guard pending == lastSourceSave, let stored, stored != sources[app] else { return }
+        sources[app] = stored
     }
 
     private func reload(_ app: MeetingApp) async {

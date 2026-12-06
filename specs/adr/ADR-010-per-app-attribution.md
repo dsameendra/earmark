@@ -22,12 +22,12 @@ Otherwise the process is unattributed: it is not offered, and it matches a chose
 
 ## Used by
 
-The process tap and the quiet check, the ScreenCaptureKit filter, meeting detection of shared web content, and `AudioAppDirectory` (the list a future picker would show; it polls once a second while observed, and nothing shows it yet).
+The process tap and the quiet check, the ScreenCaptureKit filter, meeting detection of shared web content, and `AudioAppDirectory` (the list a future picker would show; it listens for changes while observed, and nothing shows it yet).
 
 ## Not proven or not built
 
 - Which processes actually carry call and playback audio, macOS 26.x, Teams, FaceTime and Phone (spikes E7, E14).
-- A tap takes the processes present when it starts. A helper or a second chosen app that starts later is not heard until the reconciler (plan task 2.3) exists.
+- A running tap follows the chosen apps (updated or rebuilt when their processes change). This is tested with a fake audio layer only.
 - No interface offers a per-app choice beyond a meeting's own app.
 
 ## Consequences

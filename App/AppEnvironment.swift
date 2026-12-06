@@ -200,6 +200,8 @@ final class AppEnvironment {
                 var settings = SettingsDependencies.standalone(store: mocks.settings)
                 settings.models = MockModelManager(descriptors: BuiltInCatalog.models, installed: [RoutingTargets.whisperSmall])
                 settings.reviewedHuggingFaceModels = { try ReviewedHuggingFaceModels.resolve($0) }
+                settings.audioApps = mocks.audioApps
+                settings.captureFeatures = mocks.captureFeatures
                 return Composition(services: mocks, settingsDependencies: settings)
             }
         #endif
@@ -213,6 +215,8 @@ final class AppEnvironment {
                     + "No temporary library has been substituted.\n\n\(error.localizedDescription)",
                 services: recoveryServices, settingsDependencies: .standalone(store: recoveryServices.settings))
         }
+        // Read once: the hardware-unverified capture behaviour this run uses (SCR-025).
+        let captureFeatures = CaptureFeatures.current()
         let hardware = SystemHardwareTierProvider()
         // Apple's speech assets are system-managed; without this provider the Models screen reported them as "not available".
         let apple = AppleSpeechEngine()
@@ -229,7 +233,7 @@ final class AppEnvironment {
         Task {  // LIB-AC-13: playback resolves library-owned media against the chosen location.
             LibraryLocation.use(base: LibraryLocation.base(custom: await settings.value(for: SettingsKey.libraryLocation, as: String.self)))
         }
-        let permissions = PermissionsService()
+        let permissions = PermissionsService(probe: SystemPermissionProbe(features: captureFeatures))
         let audioDevices = AudioDeviceProvider()
         // One engine instance each, shared by file jobs, live captions and dictation: WhisperKit holds a single resident model.
         let whisper = WhisperKitEngine(models: models, tokenizerFolder: models.tokenizerFolder)
@@ -251,7 +255,8 @@ final class AppEnvironment {
 
         let live = makeLive(
             database: database, models: models, hardware: hardware, settings: settings, permissions: permissions,
-            audioDevices: audioDevices, engines: engines, router: router, whisper: whisper, translation: translation.router)
+            audioDevices: audioDevices, engines: engines, router: router, whisper: whisper, translation: translation.router,
+            captureFeatures: captureFeatures)
         let dictation = makeDictation(
             database: database, models: models, hardware: hardware, settings: settings, permissions: permissions,
             engines: engines, router: router, translation: translation.router)
@@ -283,7 +288,7 @@ final class AppEnvironment {
             ])
         let meetings = MeetingRuntimeFactory.make(
             database: database, settings: settings, permissions: permissions, jobs: queue, live: live.session, liveAudio: live.audio,
-            prompts: meetingPrompter, models: models)
+            prompts: meetingPrompter, models: models, features: captureFeatures)
         let explicitModel: @Sendable () async -> ModelID? = { await PreferredModel.explicitID(for: .file, settings: settings) }
         var services = AppServices(
             jobQueue: queue, transcripts: database.transcripts, meetings: database.meetings, models: models, live: live.session,
@@ -295,6 +300,8 @@ final class AppEnvironment {
                 router: DefaultEngineRouter(), hardware: hardware, models: models, engines: engines, explicitModel: explicitModel),
             translation: translation.service,
             mediaRoots: { [recordings = meetings.recordingsRoot] in [await recordings()] + MediaFiles.defaultRoots })
+        services.captureFeatures = captureFeatures
+        services.audioApps = AudioAppDirectory()
         services.workspace = makeWorkspace(database: database, settings: settings)
         // Live transcription has priority over chat.
         services.workspace.transcriptionBehind = { [session = live.session] in session.transcriptionBehind() }
@@ -310,6 +317,8 @@ final class AppEnvironment {
             attachments: services.workspace.attachmentPurge)
         settingsDependencies.reviewedHuggingFaceModels = { try ReviewedHuggingFaceModels.resolve($0) }
         settingsDependencies.intelligence = services.workspace.intelligence
+        settingsDependencies.audioApps = services.audioApps
+        settingsDependencies.captureFeatures = captureFeatures
         settingsDependencies.clearAllChats = { try? await database.chat.clearAll() }
         settingsDependencies.meetingDiagnostics = MeetingDiagnosticsAdapter(detector: meetings.detector, prompter: meetingPrompter)
         return Composition(
@@ -341,9 +350,10 @@ final class AppEnvironment {
     private static func makeLive(
         database: AppDatabase, models: ModelManager, hardware: any HardwareTierProviding, settings: any SettingsStore,
         permissions: any PermissionsServicing, audioDevices: AudioDeviceProvider, engines: [EngineID: any TranscriptionEngine],
-        router: any EngineRouter, whisper: WhisperKitEngine, translation: any TranslationRouter
+        router: any EngineRouter, whisper: WhisperKitEngine, translation: any TranslationRouter, captureFeatures: CaptureFeatures
     ) -> LiveRuntime {
-        let audio = LiveAudioProvider(permissions: permissions, settings: settings, deviceProvider: audioDevices)
+        let audio = LiveAudioProvider(
+            permissions: permissions, settings: settings, deviceProvider: audioDevices, features: captureFeatures)
         // Live captions have their own preferred model (a file-only model must never reach streaming).
         let explicitModel: @Sendable () async -> ModelID? = { await PreferredModel.explicitID(for: .live, settings: settings) }
         // Single languages and auto-detect use the router; a multilingual set of several languages code-switches through
@@ -493,6 +503,7 @@ final class AppEnvironment {
                     start: Double(index * 12), end: Double(index * 12 + 10), text: text, speakerID: speakers[index % 2].id,
                     languageCode: index == 3 ? "fr" : .english)
             }
+            MockSources.apply(to: &services)
             let meetingTranscripts = MockMeetings.apply(to: &services)
             services.transcripts = InMemoryTranscripts(
                 items: [transcript, sample[1]] + meetingTranscripts,

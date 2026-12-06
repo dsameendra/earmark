@@ -76,6 +76,8 @@ actor CaptureSession {
 
     private var zeroRun = 0
     private var silentFlagged = false
+    /// Reads that had something other than silence in them.
+    private var signalReads = 0
     private var levelSumSquares: Float = 0
     private var levelCount = 0
 
@@ -103,6 +105,12 @@ actor CaptureSession {
 
     var isRunning: Bool { running && !stopped }
 
+    /// Counters a monitor compares between looks: reads with sound in them, and blocks the backend delivered.
+    func activity() -> (signal: Int, blocks: Int) {
+        pump()
+        return (signalReads, sink.deliveredBlocks)
+    }
+
     func metrics() -> CaptureMetrics {
         CaptureMetrics(ringDroppedSamples: sink.ring.droppedCount, droppedChunks: droppedChunks, emittedChunks: emittedChunks)
     }
@@ -124,9 +132,27 @@ actor CaptureSession {
             await backend.stop()
             throw error
         }
+        holdPlace(format)
         self.backend = backend
         running = true
         channels.healthContinuation.yield(.running)
+        let interval = config.pollInterval
+        pumpTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                await self.pump()
+                try? await Task.sleep(for: interval)
+            }
+        }
+    }
+
+    /// Takes `backend` on although it could not be started, so that `restart` can try it again later. Nothing is
+    /// delivered until one works; the timeline counts from now, so the missing stretch keeps its place.
+    func beginFailed(backend: any AudioCaptureBackend) {
+        guard !stopped, !running else { return }
+        holdPlace(CaptureFormat(sampleRate: Self.targetRate, isWaiting: true))
+        self.backend = backend
+        running = true
         let interval = config.pollInterval
         pumpTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -157,6 +183,14 @@ actor CaptureSession {
             return
         }
         try configure(format)
+        holdPlace(format)
+    }
+
+    /// A backend that waits delivers nothing yet, so the timeline starts counting now unless it already does.
+    private func holdPlace(_ format: CaptureFormat) {
+        guard format.isWaiting, originHost == 0 else { return }
+        originHost = mach_absolute_time()
+        needsAlignment = true
     }
 
     func stop() async {
@@ -261,6 +295,7 @@ actor CaptureSession {
                 }
             }
         }
+        if sawSignal { signalReads += 1 }
         if sawSignal, let report = onFirstSignal {
             onFirstSignal = nil
             report()

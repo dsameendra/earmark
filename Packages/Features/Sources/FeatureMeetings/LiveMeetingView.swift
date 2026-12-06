@@ -49,10 +49,17 @@ struct MeetingWarnings: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("meetings.current.headphoneHint")
         }
-        ForEach(model.captureNotices, id: \.self) { CaptureNoticeRow(notice: $0) }
+        ForEach(model.captureNotices.filter { $0 != stateMessage }, id: \.self) { CaptureNoticeRow(notice: $0) }
+        MeetingCaptureStateRow(model: model)
         if model.videoState.problem != nil { VideoProblemRow(model: model) }
         if model.transcriptionPaused { TranscriptionPausedRow(model: model) }
         if model.captionsRunning && !model.showsLiveTranscript { CaptionTakeoverButton(model: model) }
+    }
+
+    /// The state banner says this one itself, with its actions.
+    private var stateMessage: String? {
+        guard let health = model.captureStatus.health else { return nil }
+        return CaptureStateText.message(for: health, name: CaptureStateText.name(of: model.runningAudio))
     }
 
     private func endingNotice(_ ending: MeetingsModel.EndingCountdown) -> some View {
@@ -69,6 +76,54 @@ struct MeetingWarnings: View {
         .background(DSColor.accentTint, in: RoundedRectangle(cornerRadius: DSRadius.medium))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("meetings.current.ending")
+    }
+}
+
+/// The computer-audio state with its actions: Retry, Switch source, Open System Settings. Stop is the screen's own.
+struct MeetingCaptureStateRow: View {
+    let model: MeetingsModel
+    @Environment(\.openURL) private var openURL
+    @State private var picker: SourcePickerModel?
+
+    // Written out for Swift 6.3, where a private property makes the memberwise initialiser private.
+    init(model: MeetingsModel) { self.model = model }
+
+    var body: some View {
+        if let health = model.captureStatus.health, case .capturing(let app, _, _) = model.captureState {
+            let unknown = model.runningAudio?.isValid == false
+            Group {
+                if unknown {
+                    HStack(spacing: DSSpacing.sm) {
+                        Button("Choose the browser") { openPicker(app) }
+                            .accessibilityIdentifier("meetings.state.chooseBrowser")
+                    }
+                } else {
+                    CaptureStateBanner(
+                        health: health, name: CaptureStateText.name(of: model.runningAudio),
+                        microphone: model.captureStatus.selection?.microphone ?? true, identifier: "meetings.state",
+                        offered: [.openSettings, .retry, .switchSource]
+                    ) { action in
+                        switch action {
+                        case .openSettings: openURL(model.systemAudioSettingsURL)
+                        case .retry: Task { await model.retryComputerAudio() }
+                        case .switchSource: openPicker(app)
+                        case .stop: break
+                        }
+                    }
+                }
+            }
+            .popover(isPresented: Binding(get: { picker != nil }, set: { if !$0 { picker = nil } }), arrowEdge: .bottom) {
+                if let picker {
+                    MeetingPickerContent(
+                        model: model, picker: picker, app: app, targetBundleID: model.captureTargetBundleID, running: true
+                    ) { self.picker = nil }
+                }
+            }
+        }
+    }
+
+    private func openPicker(_ app: MeetingApp) {
+        picker = model.makeSourcePicker(app, targetBundleID: model.captureTargetBundleID, running: true)
     }
 }
 
@@ -394,7 +449,6 @@ struct LiveMeetingSources: View {
 
     /// As started, not as the ready card says now.
     private var choice: MeetingSourceChoice { model.captureChoice }
-    private var audio: MeetingSourceChoice.ComputerAudio { choice.computerAudio }
 
     var body: some View {
         VStack(alignment: .leading, spacing: DSSpacing.sm) {
@@ -423,24 +477,51 @@ struct LiveMeetingSources: View {
     private var sources: some View {
         HStack(alignment: .top, spacing: DSSpacing.xl) {
             fact("Microphone", choice.microphone ? model.microphoneName : "Off", id: "microphone")
-            fact("Computer audio", computerAudio, id: "computer")
+            if canChangeSource {
+                SourceField(title: "Computer audio") {
+                    ComputerAudioControl(
+                        model: model, app: current.app, targetBundleID: model.captureTargetBundleID, running: true,
+                        identifier: "meetings.current.source.computer")
+                }
+                .frame(maxWidth: 220)
+            } else {
+                fact("Computer audio", computerAudio, id: "computer")
+            }
             LiveVideoControl(model: model)
         }
     }
 
+    private var onlyApp: String? {
+        guard model.transcriptFollowsChoice else { return nil }
+        return MeetingSourceText.onlyHeard(model.runningAudio)
+    }
+
+    /// The choice as the meeting hears it now, which a change mid-meeting moves away from how it started.
+    private var heardChoice: MeetingSourceChoice {
+        var now = choice
+        if let heard = model.runningAudio, heard.isValid { now.choose(heard, meetingApps: []) }
+        return now
+    }
+
+    /// There is a computer track, and (for a transcribe-only meeting) a transcript that follows the choice.
+    private var canChangeSource: Bool {
+        model.runningAudio != nil && (records || model.transcriptFollowsChoice)
+    }
+
     private var computerAudio: String {
-        // A transcribe-only meeting has the live transcript alone, which hears everything.
-        guard records else { return audio == .off ? "Off" : "All apps" }
-        return MeetingSourceText.computerAudioName(audio, app: current.app, targetBundleID: model.captureTargetBundleID)
+        MeetingSourceText.runningComputerAudio(
+            model.captureStatus.selection, choice: choice, app: current.app, targetBundleID: model.captureTargetBundleID)
     }
 
     private var note: String {
         let heard =
             records
-            ? MeetingSourceText.note(choice, app: current.app, targetBundleID: model.captureTargetBundleID)
-            : MeetingSourceText.transcribeOnlyNote(choice)
+            ? MeetingSourceText.note(
+                heardChoice, app: current.app, targetBundleID: model.captureTargetBundleID,
+                followsChoice: model.transcriptFollowsChoice)
+            : MeetingSourceText.transcribeOnlyNote(heardChoice, onlyApp: onlyApp)
         guard records else { return heard }
-        let sources = heard + " Audio sources are chosen before the meeting starts; video can change at any time."
+        let sources = heard + " Turning microphone or computer audio on or off needs a stop and start; video can change at any time."
         guard model.videoState.isOn else { return sources }
         return sources + " " + MeetingSourceText.videoConsentNote
     }

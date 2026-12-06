@@ -1,4 +1,5 @@
 import AppCore
+import Synchronization
 import Testing
 
 @testable import AudioCapture
@@ -175,12 +176,20 @@ private struct FixtureSystem {
         #expect(apps.allSatisfy { $0.isRunning })
     }
 
-    @Test func theDirectoryReportsOnlyChanges() async {
-        let mac = FixtureSystem.typical
+    @Test func theDirectoryLooksAgainWhenToldAndReportsOnlyChanges() async {
+        let mac = Mutex(FixtureSystem.typical)
+        let (signals, change) = AsyncStream.makeStream(of: Void.self)
         let directory = AudioAppDirectory(
-            ownBundleID: "", interval: .milliseconds(5), inspect: { mac.inspection }, processes: { mac.processes })
+            ownBundleID: "", changes: { signals }, inspect: { mac.withLock { $0.inspection } },
+            processes: { mac.withLock { $0.processes } })
         var updates = directory.updates().makeAsyncIterator()
-        #expect(await updates.next()?.count == 6)
+        #expect(await updates.next()?.contains { $0.isPlaying } == false)
+        change.yield()  // nothing is different, so nothing is reported
+        mac.withLock { system in
+            if let index = system.processes.firstIndex(where: { $0.pid == 41 }) { system.processes[index].isPlaying = true }
+        }
+        change.yield()
+        #expect(await updates.next()?.first?.isPlaying == true)
         #expect(directory.appBundleID(forProcess: 41, bundleID: "com.apple.WebKit.GPU") == "com.apple.Safari")
     }
 }

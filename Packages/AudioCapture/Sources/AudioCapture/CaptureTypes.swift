@@ -61,12 +61,19 @@ public protocol ErrorReportingAudioSource: AudioSource {
 public struct CaptureFormat: Sendable, Equatable {
     /// Native sample rate of the mono downmix the backend feeds to the sink.
     public var sampleRate: Double
-    public init(sampleRate: Double) { self.sampleRate = sampleRate }
+    /// Nothing is being read yet: the backend waits for what it listens to to appear.
+    public var isWaiting: Bool
+    public init(sampleRate: Double, isWaiting: Bool = false) {
+        self.sampleRate = sampleRate
+        self.isWaiting = isWaiting
+    }
 }
 
 public enum AudioBackendEvent: Sendable, Equatable {
     /// The hardware configuration changed underneath the backend (engine config change, output device switch); restart.
     case configurationChanged
+    /// The system's list of audio processes changed; what is listened to may or may not be affected.
+    case processesChanged
     case failed(reason: String)
 }
 
@@ -120,7 +127,19 @@ public final class AudioRenderSink: @unchecked Sendable {
 
     /// Delivers an `AudioBufferList` of Float32 data (interleaved and/or one buffer per channel); all channels are averaged.
     public func deliver(audioBufferList list: UnsafePointer<AudioBufferList>, hostTime: UInt64) {
-        let buffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: list))
+        deliver(audioBufferList: list, hostTime: hostTime, only: nil)
+    }
+
+    /// As above, reading only the buffers in `only`. A list that is not the expected length is dropped: averaging it
+    /// whole could let a device's own input through.
+    func deliver(audioBufferList list: UnsafePointer<AudioBufferList>, hostTime: UInt64, only: TapBuffers?) {
+        let all = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: list))
+        var range = 0..<all.count
+        if let only {
+            guard only.total == all.count else { return }
+            range = only.range
+        }
+        let buffers = all[range]
         var totalChannels = 0
         var frames = Int.max
         for buffer in buffers {
@@ -254,4 +273,9 @@ public final class ScriptedCaptureBackend: AudioCaptureBackend, @unchecked Senda
         let rate = state.withLock { $0.format.sampleRate }
         return push([Float](repeating: value, count: Int(seconds * rate)), hostTime: hostTime)
     }
+}
+
+/// A capture that can be asked to try again now (the Retry action of plan 3.3).
+public protocol RetryableAudioSource: Sendable {
+    func retry() async
 }

@@ -176,9 +176,9 @@ struct MeetingScreenTests {
         func description() -> String { MeetingRowInfo(meeting: meeting, title: "x").capturesDescription }
         #expect(description() == "Mic + system audio")
         meeting.capturedAudio = CapturedAudioInfo(microphone: true, computerAudio: .chosen([CapturedApp(bundleID: "z", name: "Zoom")]))
-        #expect(description() == "Mic + Zoom audio")
+        #expect(description() == "Mic + Zoom")
         meeting.capturedAudio = CapturedAudioInfo(microphone: true, computerAudio: .allApps)
-        #expect(description() == "Mic + all system audio")
+        #expect(description() == "Mic + all apps")
         meeting.recording = Recording(tracks: [RecordingTrack(role: .mic, relativePath: "mic.caf")])
         #expect(description() == "Mic only")
     }
@@ -187,6 +187,11 @@ struct MeetingScreenTests {
     func words() {
         let note = MeetingSourceText.computerAudioNote(.meetingApp, app: .zoom, targetBundleID: nil)
         #expect(note == "The recording captures Zoom. The live transcript hears all computer audio.")
+        let follows = MeetingSourceText.computerAudioNote(.meetingApp, app: .zoom, targetBundleID: nil, followsChoice: true)
+        #expect(follows == "Only Zoom is recorded and transcribed from the computer.")
+        #expect(
+            MeetingSourceText.transcribeOnlyNote(MeetingSourceChoice(), onlyApp: "Zoom")
+                == "Your microphone and Zoom are transcribed. Nothing is recorded.")
         #expect(MeetingSourceText.meetingAppName(.meet, targetBundleID: "com.apple.Safari") == "Safari")
         #expect(MeetingSourceText.meetingAppName(.meet, targetBundleID: nil) == "Meeting browser")
         #expect(MeetingSourceText.captureState(recording: true, video: true) == "Recording audio and video")
@@ -252,5 +257,23 @@ struct MeetingScreenTests {
         #expect(stored == MeetingSourceChoice(computerAudio: .off, microphone: false, captionLanguage: .single("si")))
         #expect(await settings.value(for: SettingsKey.languageMode, as: LanguageMode.self) == nil)
         #expect(model.sourceChoice(for: .teams) == MeetingSourceChoice())
+    }
+}
+
+@Suite struct RunningSourceTextTests {
+    private let chrome = CapturedApp(bundleID: "com.google.Chrome", name: "Chrome")
+
+    // The running screen says what the session resolved, never what the choice would resolve to now.
+    @Test func theSessionsResolvedComputerAudioIsShown() {
+        func shown(_ selection: LiveSourceSelection?) -> String {
+            MeetingSourceText.runningComputerAudio(selection, choice: MeetingSourceChoice(), app: .meet, targetBundleID: nil)
+        }
+        #expect(shown(LiveSourceSelection(microphone: true, computerAudio: .allApps)) == "All apps")
+        #expect(shown(LiveSourceSelection(microphone: true, computerAudio: nil)) == "Off")
+        #expect(shown(LiveSourceSelection(microphone: true, computerAudio: .chosen([chrome]))) != "Meeting browser")
+        #expect(shown(nil) == "Meeting browser")
+        #expect(MeetingSourceText.onlyHeard(.allApps) == nil)
+        #expect(MeetingSourceText.onlyHeard(.chosen([])) == "the browser you choose")
+        #expect(MeetingSourceText.onlyHeard(.chosen([chrome])) != nil)
     }
 }

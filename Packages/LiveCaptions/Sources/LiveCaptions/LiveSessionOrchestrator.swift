@@ -90,7 +90,8 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
 
             if config.saveAsTranscript {
                 ctx.createdAt = options.now()
-                ctx.transcriptTitle = "Live captions \(ctx.createdAt.formatted(date: .abbreviated, time: .shortened))"
+                let when = ctx.createdAt.formatted(date: .abbreviated, time: .shortened)
+                ctx.transcriptTitle = "Live captions \(when) · \(Self.sourceLabel(config.source))"
                 let header = Transcript(
                     title: ctx.transcriptTitle, source: .liveCaptions, languages: ctx.fixedLanguage.map { [$0] } ?? [],
                     createdAt: ctx.createdAt, modifiedAt: ctx.createdAt)
@@ -156,6 +157,22 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
         let id = await finish(ctx, graceful: true)
         setState(.idle)
         return id
+    }
+
+    /// SCR-022: changes what the running session's computer lane hears. Never widens on failure: the lane keeps what
+    /// it had.
+    public func changeComputerAudio(to audio: ComputerAudio) async throws {
+        guard let ctx = session, ctx.phase == .running, let retarget = ctx.lanes.lazy.compactMap(\.retarget).first else {
+            throw AppError.other("The audio source cannot be changed in this session.")
+        }
+        try await retarget(audio)
+        ctx.computerAudio = audio
+    }
+
+    /// The Retry of the capture states: the computer lane is built again now.
+    public func retryComputerAudio() async {
+        guard let ctx = session, ctx.phase == .running else { return }
+        for lane in ctx.lanes { await lane.retry?() }
     }
 
     /// Pauses transcription: audio keeps flowing from the source but is discarded until `resume()`.
@@ -262,10 +279,13 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
         let source = lane.source
         ctx.auxTasks.append(
             Task {
+                // A fault was said, so sound coming back is news. A source that waits or is quiet is not a fault.
                 var silent = false
+                // A capture state is showing and has to be cleared.
+                var stated = false
                 for await health in source.health {
                     switch health {
-                    case .silent, .permissionSuspected:
+                    case .silent:
                         silent = true
                         self.eventBus.send(.captureProblem(.captureSilent(reason: "No audio is arriving from the selected source")))
                     case .deviceChanged(let to):
@@ -280,12 +300,20 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
                     case .interrupted:
                         load.report(lane: index, waiting: 0, session: loadSession)
                         silent = true  // `.running` then says that sound is back
-                        self.eventBus.send(.captureProblem(.other(Self.interruptedMessage)))
-                    case .waitingForApp, .quiet, .reconnecting:
-                        break  // not warnings; nothing emits them until per-app capture has its states
+                        stated = true
+                        self.eventBus.send(.captureState(.interrupted))
+                    case .waitingForApp, .quiet, .reconnecting, .permissionSuspected:
+                        // Nothing playing anywhere is not news, unless it follows a warning.
+                        if health == .quiet, ctx.computerAudio?.mode != .chosenApps, !stated { continue }
+                        load.report(lane: index, waiting: 0, session: loadSession)
+                        if health == .reconnecting || health == .permissionSuspected { silent = true }
+                        stated = true
+                        self.eventBus.send(.captureState(health))
                     case .running:
                         if silent { self.eventBus.send(.captureResumed) }
+                        if stated { self.eventBus.send(.captureState(.running)) }
                         silent = false
+                        stated = false
                     }
                 }
             })
@@ -700,6 +728,20 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
     private func setState(_ new: LiveSessionState) {
         currentState = new
         stateBus.send(new)
+    }
+
+    /// What a session heard, for its default title: "Mic + Zoom", "All apps", "Microphone".
+    static func sourceLabel(_ source: CaptureSource) -> String {
+        guard let audio = source.computerAudio else { return "Microphone" }
+        let names = audio.apps.map { $0.name == $0.bundleID ? "chosen app" : $0.name }
+        let computer: String
+        switch audio.mode {
+        case .allApps: computer = "All apps"
+        case .chosenApps: computer = names.count > 2 ? "\(names.count) apps" : names.joined(separator: ", ")
+        case .allExcept: computer = names.isEmpty ? "All apps" : "All except \(names.count)"
+        }
+        guard source.microphone != nil else { return computer }
+        return "Mic + \(computer)"
     }
 
     static let interruptedMessage = "Computer audio stopped. Earmark is retrying."

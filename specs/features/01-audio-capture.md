@@ -39,14 +39,17 @@ Mic capture, device enumeration/selection, system and per-app audio (Core Audio 
 | AUD-AC-16 | `AudioChunk.startSeconds` is monotonic and may jump forward by what a restart lost; live engines and the diarizer rebase on it | unit |
 | AUD-AC-17 | Two live lanes, the recorder and a meeting's captions count from one host time; a slow computer-audio start keeps the microphone | unit (fakes) |
 | AUD-AC-18 | A failed computer-audio restart is `.interrupted` and retried with backoff until it returns or the source stops; the tap is rebuilt after an audio service restart | unit (fakes) / manual |
-| AUD-AC-19 | The stored source is microphone plus computer audio (off, all apps, chosen apps, all except); excluding apps is refused | unit |
+| AUD-AC-19 | The stored source is microphone plus computer audio (off, all apps, chosen apps, all except); excluding apps needs the `allExcept` flag | unit |
+| AUD-AC-20 | A chosen app that is not open is waited for; the tap follows its processes and never widens to other audio | unit (fake audio layer) / manual |
+| AUD-AC-21 | Computer audio reports waiting, quiet, receiving, reconnecting, permission suspected and interrupted, and is never `.silent` | unit / manual |
+| AUD-AC-22 | With `meetingTranscriptUsesMeetingApp` on, a meeting captures each source once and its transcript hears the meeting's choice | unit (fakes) / manual |
 
-**Built but not used:** `SharedAudioSource` (one capture fanned out to several consumers) is not registered by the App, so a meeting still captures twice. `AudioAppDirectory` lists apps and no interface shows it.
+**Built but not used:** `AudioAppDirectory` lists apps and no interface shows it.
 
-**Not built:** the per-app picker, the reconciler (a tap keeps the processes present when it starts), health monitor, retargeting, and the states waiting, quiet, reconnecting and permission suspected. All wait for gate G0.
+**Not built:** the per-app picker, and changing a running session's source. Hardware behaviour is unverified; each unverified part has a flag ([release defaults](../releases/1.2.4/plan.md#release-defaults)).
 
 ## Edge cases
-Sample-rate changes mid-session; aggregate-device creation failure; app not running when a tap targets it (`start` waits 5 s, then fails naming it); multiple Zoom helper processes; sleep/wake; mono vs stereo devices; output device switching while tapping.
+Sample-rate changes mid-session; aggregate-device creation failure; app not running when a tap targets it (the source waits for it); multiple Zoom helper processes; sleep/wake; mono vs stereo devices; output device switching while tapping.
 
 ## Non-functional
 Capture overhead < 3 % CPU on M1; idle (not capturing) zero audio threads; no unbounded buffers.

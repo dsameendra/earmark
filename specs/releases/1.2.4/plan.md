@@ -376,6 +376,27 @@ Dictation changes; a lane or track per app; per-app volume or mute; single brows
 18. **Transcript view while the meeting runs:** no Speakers, Translate, Export or Summarise until it ends (proposed).
 19. **Tab name:** "Slides" in the meeting screen; the transcript view keeps "Files" (proposed).
 
+## Release defaults
+
+One switch point, `CaptureFeatures` ([SCR-025](../../changes/SCR-025-capture-feature-flags.md)), read from the hidden defaults key `capture.features`. Default builds ship with the "Default" column. **No spike below has run.** Not flagged, because they hold whatever the spikes say: listening to the process list instead of polling, rebuilding tap and aggregate when the chosen apps' processes change (this is E1's and E3's "if it fails"), waiting for an app that is not open, and the capture states of 3.3.
+
+| Flag | What it switches | Deciding spike | Default | If the spike fails |
+|---|---|---|---|---|
+| `severalApps` | An interface may offer more than one app. Read by no code yet: there is no picker | E7, E14 (G0) | on | off: one app at a time |
+| `liveRetargeting` | Change a running tap's process list in place, rebuild if that fails | E1 | on | off: always rebuild |
+| `meetingTranscriptUsesMeetingApp` | One capture per source for recorder and captions; the transcript hears the meeting's choice (N7) | E7, E14 (G0) | on | off: two captures, transcript hears all computer audio |
+| `allExcept` | "All apps except chosen" | E2 | on | off: cut |
+| `faceTimeEntry` | "FaceTime and Phone" entry. Read by no code yet | E7 | **off** | stays off |
+| `systemContentPicker` | Video chosen with the system picker. Read by no code yet | S1 | on | off: one grant-based flow |
+| `b06TapBuffersOnly` | Read only the tap's buffers; if its stream cannot be identified, leave the output device out of the aggregate | E5 (and E4) | on | off: average every buffer |
+| `b07AggregateRate` | Take the aggregate's own rate, and rebuild when its rate or stream layout changes | E6 | on | off: the tap's rate; rebuild on output switch only |
+| `b10NoAutoStart` | Aggregate auto-start off | E11 | on | off: wait for the first sound |
+| `b11StartIOForPermission` | The permission request starts IO | E8 | on | off: create and destroy a tap |
+
+## Choice of AI
+
+Approved 2026-12-06 and part of 1.2.4: see [ai-providers.md](ai-providers.md) and [SCR-026](../../changes/SCR-026-ai-providers.md). It replaces the "cloud anything" exclusion in this plan for summaries and chat only.
+
 ## Progress
 
 Status on `feature/1.2.4`, 2026-12-05. "Done" means code and unit tests; nothing here has been checked on a real meeting or on screen yet.
@@ -492,13 +513,44 @@ On `feature/1.2.4-finish`, 2026-12-05. "Built" means code with unit tests, fakes
 
 | Stage | Built | Not built | Gate |
 |---|---|---|---|
-| 1. Fix what is broken | The register items marked above | B-76; items that need hardware (B-06, B-07, B-10, B-11, rest of B-05, B-53, the B-43 screenshot) | G1 open |
-| 2. Per-app audio | SCR-022 types, resolver and app directory, source model, shared source (not wired), ADR-010, feature specs | Reconciler, health monitor, retargeting, fan-out wiring (N7), source picker | G0 not run |
+| 1. Fix what is broken | The register items marked above | B-76; items that need hardware (rest of B-05, B-53, the B-43 screenshot). B-06, B-07, B-10 and B-11 are built behind flags, unproven | G1 open |
+| 2. Per-app audio | SCR-022 types, resolver and app directory, source model, engine and fan-out (see below, unproven on hardware), ADR-010, feature specs | Source picker and the rest of task 2.5 | G0 not run |
 | 3. Meetings redesign | Tasks 3.1 to 3.4 as in the table above; test support | Changing audio sources while running, choosing a browser; UI tests not run | G3 open |
 | 4. Video controls | Video events, Off or Meeting window mid-meeting, joining, presets, low-disk handling, free space | System content picker, window, screen or region choice, attaching old silent videos | GV and G4 not run |
 | 5. In-meeting workspace | Inspector with chat and slides, quick actions, capture slide, chat waiting for transcription, companion panel (off until chosen) | 8 GB rule | S4, S5, S9 and G5 not run |
 
-`AppCore` changes are SCR-022, SCR-023 and SCR-024. The `feature/1.2.4-gaps` work has not been compiled with Xcode 26.
+`AppCore` changes are SCR-022, SCR-023, SCR-024 and SCR-025. The `feature/1.2.4-gaps` work has not been compiled with Xcode 26.
+
+### Engine, fan-out and flagged capture fixes
+
+On `feature/1.2.4-engine`, 2026-12-05. The owner authorised building what had been gated on spikes; each such part has a flag ([release defaults](#release-defaults)). **No spike has run, so gate G0 is still open.** Everything was proven with a fake audio hardware layer, scripted sources and an injected clock. No tap or aggregate was created, nothing was recorded, no prompt was raised, the app was not launched and no UI test was run.
+
+| Task | State |
+|---|---|
+| 2.3 Engine | Built. A chosen app that is not open is waited for with no tap at all; the process set is followed by a listener, debounced (0.3 s, at most 2 s) with rebuilds at least 2 s apart and at most 10 a minute; tap and aggregate are rebuilt through the session, so the timeline jumps forward. In-place update (`liveRetargeting`) only for a process-list tap that has delivered audio, read back, with a 2 s limit, rebuild otherwise. States of 3.3 are emitted and worded in Live and on the meeting card (no Retry or Switch source buttons). All apps except (`allExcept`) is an exclusive tap with bundle IDs and process objects; an excluded app that starts later may be heard until the tap is rebuilt. `retarget` exists on the source; no session or interface calls it |
+| 2.4 Fan-out | Wired behind `meetingTranscriptUsesMeetingApp`: one capture per source for recorder and captions, transcript hears the meeting's choice (N7). If the recording's computer audio fails, the transcript is microphone only. A browser call whose browser is unknown is not followed: that meeting behaves as with the flag off, because the recording still guesses Chrome (B-24 open) |
+| B-06, B-07, B-10 | Code and tests behind their flags. B-06 identifies the tap's stream by the streams' channels and terminal types, and otherwise builds the aggregate from the tap alone, so the device's input is never averaged in (that the HAL reports terminal types this way is unproven, E5). Reading the aggregate's rate belongs to `b07AggregateRate`; off, the rate is the tap's |
+| B-11 | Code and tests behind its flag: the request starts IO, waits at most 90 s and takes only macOS's answer |
+| Directory | Listens for process, output and app launch or quit changes instead of polling |
+
+Differences from 4.3: the tap is still a stereo mixdown; there are no rate or format listeners with `b07AggregateRate` off; there is no ScreenCaptureKit audio for All apps beyond what existed. Quiet is not said for All apps unless it follows a warning; for a chosen app every quiet stretch is followed by "Sound is arriving again" in Live. Thresholds (quiet 3 s at start and 10 s after audio, stall 5 s, zeros 10 s, 30 s between rebuilds) are guesses until E10 and E11. B-01, B-14 and B-22 have code and are not proven on audio. B-16 is only partly addressed: a chosen app that is not open no longer aborts a live session, but a tap that cannot be built still does. B-23 to B-26 and B-28 are open. Not compiled with Xcode 26 (`bundleIDs` and `isProcessRestoreEnabled` are used in one place, `TapHardware.swift`).
+
+Package tests for AppCore, AudioCapture, Permissions, LiveCaptions, Meetings, Transcription, Diarization, QwenASR, Jobs, Dictation and Features pass (`SeekLatencyTests` and `EditorRenderTests` skipped) and the app builds, all on Xcode 27 only.
+
+### Picker and surfaces (task 2.5)
+
+On `feature/1.2.4-picker`, 2026-12-06. Proven with unit tests, fakes and offscreen renders. No tap was created, nothing was recorded, the app was not launched and **no UI test was run** (they compile). Not compiled with Xcode 26.
+
+| Item | State |
+|---|---|
+| Picker A | One view for Live, Meetings, Settings and the menu bar: Playing audio, Open, Recently used (`capture.recentApps`), search, "All tabs", Done disabled with nothing chosen; `severalApps` and `allExcept` honoured. Unattributed web content is hidden. No "FaceTime and Phone" (flag off, E7) |
+| Live and menu bar | "Mic + Zoom" control replaces the segments; Sources card with a meter per track and per-app rows; menu bar Source row, in-panel picker, start choices and running status; one stored choice (B-26); computer audio changes while running; "Hide captions" while a meeting owns the session |
+| Capture states | Words and actions of 3.3 with Retry, Switch source and Open System Settings on Live, the meeting screen and (Retry and Settings) the menu bar. The floating controls and the meeting hero have none; a meeting that is still "Starting…" has no Stop |
+| Engine limits | Quiet or waiting is no longer followed by "Sound is arriving again". With the microphone on, a tap that cannot be built starts Interrupted and is retried (B-16); with it off the start fails and names the app |
+| Meetings | Several or excluded apps per app, in the ready card and Settings; change mid-meeting; a browser call with an unknown browser records the microphone, waits and asks (B-24), and records no video; every running app of a native product is captured (B-25) |
+| Labels | Cards and the transcript's "Captured" row say what was asked; a saved Live session's default title ends with its source (decision 7) |
+
+Open: changing the source was never tried on a real tap; the popovers, menus and toolbar have not been seen on screen; VoiceOver and keyboard passes; the menu bar has no source controls before a meeting starts (item 28). A browser call that started with an unknown browser can record video once one browser is chosen (Video is then turned on by hand); not tried on hardware.
 
 ### Gaps that needed no hardware
 

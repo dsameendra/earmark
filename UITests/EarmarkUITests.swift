@@ -56,10 +56,62 @@ final class EarmarkUITests: XCTestCase {
         XCTAssertTrue(element(app, "meetings.list").exists)
         capture(app, "meetings-ready")
         element(app, "meetings.sources.computer").click()
-        XCTAssertTrue(app.buttons["meetings.sources.computer.allApps"].waitForExistence(timeout: 5))
+        XCTAssertTrue(element(app, "sourcePicker.mode").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(app, "sourcePicker.app.us.zoom.xos").exists)
         captureScreen("meetings-source-popover")
-        app.buttons["meetings.sources.computer.allApps"].click()
+        chooseComputerAudio(app, "All apps")
+        app.buttons["sourcePicker.done"].click()
         XCTAssertEqual(element(app, "meetings.sources.computer").value as? String, "All apps")
+    }
+
+    private func chooseComputerAudio(_ app: XCUIApplication, _ title: String) {
+        element(app, "sourcePicker.mode").click()
+        app.menuItems[title].firstMatch.click()
+    }
+
+    /// The picker: sections, a browser saying all its tabs, nothing chosen cannot be Done, and the control's summary.
+    func testLiveSourcePickerChoosesSeveralApps() {
+        let app = launch(appearance: "light")
+        defer { app.terminate() }
+        app.typeKey("4", modifierFlags: .command)
+        let source = element(app, "live.source")
+        XCTAssertTrue(source.waitForExistence(timeout: 5))
+        source.click()
+        XCTAssertTrue(element(app, "sourcePicker.mode").waitForExistence(timeout: 5))
+        chooseComputerAudio(app, "Chosen apps")
+        XCTAssertFalse(app.buttons["sourcePicker.done"].isEnabled)
+        element(app, "sourcePicker.app.us.zoom.xos").click()
+        element(app, "sourcePicker.app.com.google.Chrome").click()
+        XCTAssertTrue(app.staticTexts["All tabs"].firstMatch.exists)
+        captureScreen("live-source-picker")
+        app.buttons["sourcePicker.done"].click()
+        XCTAssertTrue(element(app, "live.sources.app.us.zoom.xos").waitForExistence(timeout: 5))
+        XCTAssertEqual(source.value as? String, "Mic + 2 apps")
+        capture(app, "live-two-apps")
+    }
+
+    /// Each state of plan 3.3 shows its words and actions while Live runs.
+    func testLiveCaptureStates() {
+        let states: [(String, String, [String])] = [
+            ("waiting", "Waiting for Zoom to open", ["stop", "switchSource"]),
+            ("reconnecting", "Reconnecting to Zoom", []),
+            ("permission", "Earmark may not have permission to record audio", ["openSettings", "retry"]),
+            ("interrupted", "Computer audio stopped. Earmark is retrying.", ["retry", "stop", "switchSource"]),
+        ]
+        for (state, words, actions) in states {
+            let app = launch(appearance: "light", arguments: ["-EarmarkTestCaptureState", state])
+            app.typeKey("4", modifierFlags: .command)
+            element(app, "live.source").click()
+            XCTAssertTrue(element(app, "sourcePicker.mode").waitForExistence(timeout: 5))
+            chooseComputerAudio(app, "Chosen apps")
+            element(app, "sourcePicker.app.us.zoom.xos").click()
+            app.buttons["sourcePicker.done"].click()
+            app.buttons["live.start"].click()
+            XCTAssertTrue(app.staticTexts[words].firstMatch.waitForExistence(timeout: 5), words)
+            for action in actions { XCTAssertTrue(app.buttons["live.state.\(action)"].exists, "\(state) \(action)") }
+            capture(app, "live-state-\(state)")
+            app.terminate()
+        }
     }
 
     /// Start, rename, hide the transcript, go to the transcript view and back, stop.

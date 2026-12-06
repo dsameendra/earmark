@@ -58,6 +58,11 @@ public struct LiveView: View {
         .task { await model.watchDevices() }
         .task { await model.watchLanguageChoices() }
         .task { await model.watchMeeting() }
+        .task { await model.watchMeetingStatus() }
+        .task { await model.watchStatus() }
+        .task { await model.watchTrackLevels() }
+        .task { await model.watchApps() }
+        .task { await model.watchStoredSource() }
         .task { await model.permissionGate.load() }
     }
 
@@ -71,6 +76,7 @@ public struct LiveView: View {
                 .padding([.horizontal, .top], DSSpacing.lg)
             }
             if let notice = model.notice, notice.kind != .resumed { noticeBanner(notice) }
+            LiveStateArea(model: model)
             captions.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -81,7 +87,7 @@ public struct LiveView: View {
 
     /// Functional groups: [Source] | [status] | [Pause, Stop or Start]. System glass supplies padding and height.
     @ToolbarContentBuilder private var toolbarControls: some ToolbarContent {
-        ToolbarItem { sourcePicker }
+        ToolbarItem { LiveSourceButton(model: model) }
         if model.isRunning {
             ToolbarSpacer(.fixed)
             ToolbarItem {
@@ -97,7 +103,9 @@ public struct LiveView: View {
         }
         ToolbarSpacer(.fixed)
         if model.isRunning {
-            if model.hasExtras {
+            if model.meetingOwnsSession {
+                ToolbarItem(placement: .primaryAction) { HideCaptionsButton(model: model) }
+            } else if model.hasExtras {
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         Task { await model.togglePause() }
@@ -135,29 +143,6 @@ public struct LiveView: View {
         }
     }
 
-    /// The segments by raw value, so their identifiers stay `live.source.mic` and so on. A per-app selection matches none.
-    private var sourceValue: Binding<String> {
-        Binding(
-            get: { model.source?.rawValue ?? "" },
-            set: { model.source = LiveSourceChoice(rawValue: $0) })
-    }
-
-    /// Short labels let the toolbar size the segmented control itself, at any window width.
-    private var sourcePicker: some View {
-        DSSegmentedControl(
-            selection: sourceValue,
-            options: [
-                .init("Mic", value: LiveSourceChoice.mic.rawValue), .init("System", value: LiveSourceChoice.system.rawValue),
-                .init("Both", value: LiveSourceChoice.micAndSystem.rawValue),
-            ],
-            identifier: "live.source"
-        )
-        .padding(.horizontal, DSSpacing.xs)
-        .help(model.isRunning ? "Stop captioning to change the source" : "Caption source: microphone, system audio or both")
-        .disabled(model.isRunning)
-        .accessibilityLabel("Source")
-    }
-
     private func noticeBanner(_ notice: LiveNotice) -> some View {
         HStack(spacing: DSSpacing.sm) {
             Image(systemName: LiveSymbol.notice).accessibilityHidden(true)
@@ -173,7 +158,13 @@ public struct LiveView: View {
     // MARK: Captions
 
     @ViewBuilder private var captions: some View {
-        if case .failed(let message) = model.state {
+        if model.meetingOwnsSession, model.captionsHidden {
+            EmptyState(
+                symbol: LiveSymbol.empty, title: "Captions hidden",
+                message: "The meeting is still being transcribed. Show captions to see it again."
+            )
+            .accessibilityIdentifier("live.captions.hidden")
+        } else if case .failed(let message) = model.state {
             ErrorState(title: "Live captions stopped", message: message) { Task { await model.start() } }
         } else if model.lines.isEmpty {
             EmptyState(
@@ -206,6 +197,7 @@ public struct LiveView: View {
         let summary = model.summary
         return ScrollView {
             VStack(alignment: .leading, spacing: DSSpacing.lg) {
+                panelSection("Sources") { LiveSourcesCard(model: model) }
                 panelSection("Input") { inputCard }
                 panelSection("Session") { sessionCard(summary) }
                 panelSection("Translation") { translationCard(summary) }
@@ -250,21 +242,6 @@ public struct LiveView: View {
     }
 
     @ViewBuilder private var inputCard: some View {
-        if model.selection.microphone {
-            labeled("Microphone") {
-                DSMenuField(value: model.devices.first { $0.id == model.deviceUID }?.name ?? "System Default") {
-                    Picker("Microphone", selection: $model.deviceUID) {
-                        Text("System Default").tag(String?.none)
-                        ForEach(model.devices) { Text($0.name).tag(String?.some($0.id)) }
-                    }
-                    .pickerStyle(.inline)
-                    .labelsHidden()
-                }
-                .disabled(model.isRunning)
-                .help(model.isRunning ? "Stop captioning to change the microphone" : "")
-                .accessibilityIdentifier("live.device")
-            }
-        }
         labeled("Language") {
             DSMenuField(value: model.language.title) {
                 Picker("Language", selection: $model.language) {
@@ -276,9 +253,6 @@ public struct LiveView: View {
             .disabled(model.isRunning)
             .help(model.isRunning ? "Stop captioning to change the language" : "")
             .accessibilityIdentifier("live.language")
-        }
-        labeled("Level") {
-            LiveLevelMeter(model: model)
         }
     }
 
@@ -396,18 +370,6 @@ private struct LiveSessionNameField: View {
 }
 
 /// Counts shown in the Live side panel, derived from the caption lines (pure, so it is unit tested).
-/// The input meter in its own view: the level changes many times a second and must not re-evaluate the whole Live screen.
-private struct LiveLevelMeter: View {
-    let model: LiveModel
-
-    var body: some View {
-        LevelMeter(level: model.level)
-            .accessibilityLabel("Input level")
-            .accessibilityValue("\(Int(model.level * 100)) percent")
-            .accessibilityIdentifier("live.levelMeter")
-    }
-}
-
 public struct LiveSessionSummary: Equatable, Sendable {
     public struct Speaker: Equatable, Sendable, Identifiable {
         public var label: String

@@ -58,7 +58,7 @@ public final class SettingsEnvironment {
             provider: deps.audioDevices, store: deps.store, microphonePreview: deps.microphonePreview,
             microphoneSettingsURL: deps.permissions.settingsURL(for: .microphone), sourceErrors: deps.microphonePreviewErrors,
             permissions: deps.permissions)
-        meetings = MeetingsSettingsModel(store: deps.store)
+        meetings = MeetingsSettingsModel(store: deps.store, audioApps: deps.audioApps, features: deps.captureFeatures)
         meetingDiagnostics = MeetingDiagnosticsModel(source: deps.meetingDiagnostics)
         captions = CaptionPresetsModel(repository: deps.presets, store: deps.store)
         let captionModel = captions

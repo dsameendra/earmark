@@ -1,7 +1,6 @@
 import AVFoundation
 import AppCore
 import ApplicationServices
-import CoreAudio
 import CoreGraphics
 import Foundation
 import UserNotifications
@@ -9,7 +8,9 @@ import UserNotifications
 /// The production `PermissionProbing`, backed by the real OS APIs. Not unit-tested (it prompts); the logic lives in
 /// `PermissionsService`, which is tested through a fake probe.
 public struct SystemPermissionProbe: PermissionProbing {
-    public init() {}
+    private let features: CaptureFeatures
+
+    public init(features: CaptureFeatures = .off) { self.features = features }
 
     public func rawState(_ kind: PermissionKind) async -> RawPermissionState {
         switch kind {
@@ -49,7 +50,8 @@ public struct SystemPermissionProbe: PermissionProbing {
             let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
             return AXIsProcessTrustedWithOptions(options) ? .granted : .denied
         case .systemAudioRecording:
-            return await Task.detached { Self.probeAudioTap() }.value
+            let request = AudioTapRequest(calls: CoreAudioTapRequest(), startsIO: features[.b11StartIOForPermission])
+            return await Task.detached { await request.run() }.value
         case .notifications:
             let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
             return granted ? .granted : .denied
@@ -60,20 +62,6 @@ public struct SystemPermissionProbe: PermissionProbing {
     public func requestInputMonitoring() -> Bool { CGRequestListenEventAccess() }
 
     // MARK: System Audio Recording (kTCCServiceAudioCapture)
-
-    /// There is no public status API for process taps. Creating a tap prompts the first time and fails once denied,
-    /// so a tap create-and-destroy is the request probe. A tap can also be created while denied and then deliver
-    /// silence; that case is reported through `PermissionsService.reportSilentDenial`.
-    static func probeAudioTap() -> RawPermissionState {
-        let description = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
-        description.name = "Earmark permission probe"
-        description.isPrivate = true
-        var tapID = AudioObjectID(kAudioObjectUnknown)
-        let status = AudioHardwareCreateProcessTap(description, &tapID)
-        guard status == noErr else { return .denied }
-        AudioHardwareDestroyProcessTap(tapID)
-        return .granted
-    }
 
     /// Non-prompting preflight through the system TCC library when it exposes the symbol (it is not public API,
     /// so a missing symbol degrades to `.indeterminate` and the service falls back to the last observed outcome).

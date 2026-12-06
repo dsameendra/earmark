@@ -3,7 +3,7 @@
 Read this first in every session. It records decisions the owner has made and lessons learned the hard way.
 
 ## Product guardrails (non-negotiable)
-- 100% local macOS 26+ app, Apple silicon. No cloud ASR or translation, no telemetry, no analytics. The network is used only for model downloads the user starts and for Sparkle update checks the user opts into (HTTPS only).
+- Local-first macOS 26+ app, Apple silicon. Audio and video never leave the Mac. No cloud ASR or translation, no telemetry, no analytics. The network is used only for model downloads the user starts, Sparkle update checks the user opts into (HTTPS only), and, since the owner's decision of 2026-12-06, summaries and chat through an AI provider the user chose and consented to (transcript text, notes and questions only; Apple Intelligence stays the default; never switch providers silently). See `specs/releases/1.2.4/ai-providers.md`.
 - Swift 6 strict concurrency, warnings as errors. Apple HIG and Liquid Glass; design rules A1-A8 at the top of `specs/product/tasks.md`; DesignSystem tokens only (no literal colours or fixed fonts in features); at most three glass layers per screen.
 - Contracts live in `AppCore` and are frozen. Changes go through a numbered change request in `specs/changes/SCR-NNN-*.md` (next free number).
 - Every interactive control gets an `accessibilityIdentifier`. Reduce Motion, Reduce Transparency and Increase Contrast must keep working.

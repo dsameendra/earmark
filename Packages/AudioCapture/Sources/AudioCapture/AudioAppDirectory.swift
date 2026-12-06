@@ -63,22 +63,22 @@ enum SystemProcesses {
 /// The apps a user can choose to hear (SCR-022). Earmark itself is never listed.
 public struct AudioAppDirectory: AudioAppListing, AudioProcessAttributing {
     private let ownBundleID: String
-    private let interval: Duration
+    private let changes: @Sendable () -> AsyncStream<Void>
     private let inspect: @Sendable () -> ProcessInspection
     private let processes: @Sendable () -> [AudioProcessInfo]
 
     public init(ownBundleID: String = Bundle.main.bundleIdentifier ?? "") {
         self.init(
-            ownBundleID: ownBundleID, interval: .seconds(1), inspect: { SystemProcesses.inspection() },
+            ownBundleID: ownBundleID, changes: { AudioProcessObserver.changes() }, inspect: { SystemProcesses.inspection() },
             processes: { SystemProcesses.audioProcesses() })
     }
 
     init(
-        ownBundleID: String, interval: Duration, inspect: @escaping @Sendable () -> ProcessInspection,
+        ownBundleID: String, changes: @escaping @Sendable () -> AsyncStream<Void>, inspect: @escaping @Sendable () -> ProcessInspection,
         processes: @escaping @Sendable () -> [AudioProcessInfo]
     ) {
         self.ownBundleID = ownBundleID
-        self.interval = interval
+        self.changes = changes
         self.inspect = inspect
         self.processes = processes
     }
@@ -91,18 +91,20 @@ public struct AudioAppDirectory: AudioAppListing, AudioProcessAttributing {
         Self.apps(inspect(), processes: processes(), excluding: ownBundleID)
     }
 
-    /// Polls while someone is watching and reports only changes.
+    /// Listens while someone is watching and reports only real changes.
     public func updates() -> AsyncStream<[AudioApp]> {
         let (stream, continuation) = AsyncStream.makeStream(of: [AudioApp].self, bufferingPolicy: .bufferingNewest(1))
+        // Subscribed before the first look, so a change in between is not missed.
+        let signals = changes()
         let task = Task {
-            var last: [AudioApp]?
-            while !Task.isCancelled {
+            var last = await apps()
+            continuation.yield(last)
+            for await _ in signals {
                 let next = await apps()
                 if next != last {
                     last = next
                     continuation.yield(next)
                 }
-                do { try await Task.sleep(for: interval) } catch { break }
             }
             continuation.finish()
         }

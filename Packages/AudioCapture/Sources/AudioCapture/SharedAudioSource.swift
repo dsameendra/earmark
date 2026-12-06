@@ -26,6 +26,19 @@ public final class SharedAudioSource: Sendable {
         self.chunkBufferCount = chunkBufferCount
     }
 
+    /// Changes what the shared capture hears, for every branch.
+    public func retarget(to audio: ComputerAudio) async throws {
+        guard let source = source as? any RetargetableAudioSource else {
+            throw AppError.other("The audio source cannot be changed in this session.")
+        }
+        try await source.retarget(to: audio)
+    }
+
+    public func retry() async { await (source as? any RetryableAudioSource)?.retry() }
+
+    /// The capture has ended (or failed to start) and cannot be joined.
+    var isClosed: Bool { state.withLock { $0.closed } }
+
     /// A new consumer's view of the capture. Read its streams before or after `start()`; stop it when done.
     public func branch() -> SharedAudioBranch {
         let id = UUID()
@@ -139,7 +152,7 @@ public final class SharedAudioSource: Sendable {
 }
 
 /// One consumer of a ``SharedAudioSource``.
-public final class SharedAudioBranch: ErrorReportingAudioSource, Sendable {
+public final class SharedAudioBranch: ErrorReportingAudioSource, RetryableAudioSource, Sendable {
     public let tag: AudioSourceTag
     public let levels: AsyncStream<Float>
     public let health: AsyncStream<AudioSourceHealth>
@@ -164,4 +177,7 @@ public final class SharedAudioBranch: ErrorReportingAudioSource, Sendable {
     }
 
     public func stop() async { await owner.stop(id) }
+    /// Both act on the one capture, so every consumer of it follows.
+    public func retarget(to audio: ComputerAudio) async throws { try await owner.retarget(to: audio) }
+    public func retry() async { await owner.retry() }
 }

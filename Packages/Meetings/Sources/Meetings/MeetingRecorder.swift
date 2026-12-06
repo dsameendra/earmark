@@ -10,6 +10,8 @@ public protocol BookmarkingRecorder: Recorder {
     func setLiveStartOffset(_ seconds: TimeInterval) async
     /// Turns window video on or off while audio carries on.
     func setVideo(_ on: Bool) async
+    /// The app whose window video shows from the next time it starts.
+    func setVideoTarget(_ bundleID: String) async
     /// The loudest sample of each track's latest audio, 0...1.
     func levels() async -> TrackLevels?
     /// The newest picture of the video as PNG; nil unless video is running.
@@ -28,6 +30,7 @@ public struct TrackLevels: Sendable, Equatable {
 
 extension BookmarkingRecorder {
     public func setVideo(_ on: Bool) async {}
+    public func setVideoTarget(_ bundleID: String) async {}
     public func levels() async -> TrackLevels? { nil }
     public func latestFrame() async -> Data? { nil }
     public func setLiveStartOffset(_ seconds: TimeInterval) async {}
@@ -77,6 +80,7 @@ public actor MeetingRecorder: BookmarkingRecorder {
     public static let videoFile = "video.mov"
 
     private let session: RecordingSession
+    private var videoTarget: String?
     private let diskSpace: any DiskSpaceProviding
     private let config: MeetingRecorderConfig
     private let video: (any MeetingVideoRecording)?
@@ -114,6 +118,7 @@ public actor MeetingRecorder: BookmarkingRecorder {
         config: MeetingRecorderConfig = MeetingRecorderConfig(), video: (any MeetingVideoRecording)? = nil
     ) {
         self.session = session
+        videoTarget = session.videoTargetBundleID
         self.diskSpace = diskSpace
         self.config = config
         self.video = video
@@ -177,6 +182,8 @@ public actor MeetingRecorder: BookmarkingRecorder {
         await closeVideoSegment(turnedOff: true)
     }
 
+    public func setVideoTarget(_ bundleID: String) async { videoTarget = bundleID }
+
     public func levels() async -> TrackLevels? {
         guard state == .recording else { return nil }
         return TrackLevels(microphone: level(.mic), computer: level(.remote))
@@ -197,7 +204,7 @@ public actor MeetingRecorder: BookmarkingRecorder {
         videoWanted = true
         videoStarting = true
         broadcaster.send(.videoStarting)
-        let target = session.videoTargetBundleID
+        let target = videoTarget
         Task { await self.startVideo(video, target: target, in: directory) }
     }
 

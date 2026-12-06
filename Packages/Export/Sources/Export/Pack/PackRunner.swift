@@ -1,0 +1,242 @@
+import AppCore
+import Foundation
+import ZIPFoundation
+
+/// Writes a ``PackPlan``: a folder or a `.zip`, built in a hidden staging folder beside the destination and moved into place at
+/// the end, so a cancel, a full disk or any failure leaves nothing behind. Everything happens on this Mac.
+public struct ExportPackRunner: Sendable {
+    private let policy: PackPolicy
+    private let freeSpace: @Sendable (URL) -> Int64?
+    private let exporter: any Exporter
+
+    /// Free bytes at a location; the system's answer by default, a fake in tests.
+    public static let systemFreeSpace: @Sendable (URL) -> Int64? = { url in
+        let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        return values?.volumeAvailableCapacityForImportantUsage
+    }
+
+    public init(policy: PackPolicy = PackPolicy(), freeSpace: @escaping @Sendable (URL) -> Int64? = ExportPackRunner.systemFreeSpace, exporter: any Exporter = ExportService()) {
+        self.policy = policy
+        self.freeSpace = freeSpace
+        self.exporter = exporter
+    }
+
+    /// - Parameters:
+    ///   - parent: the folder the result is created in.
+    ///   - progress: called before each file and for each slide of a deck.
+    /// - Throws: ``PackError``, or `CancellationError` when the task is cancelled (nothing is left behind either way).
+    public func run(_ plan: PackPlan, into parent: URL, progress: @escaping @Sendable (PackProgress) -> Void = { _ in }) async throws -> PackResult {
+        guard !plan.files.isEmpty else { throw PackError.nothingToExport }
+        let fm = FileManager.default
+        do { try fm.createDirectory(at: parent, withIntermediateDirectories: true) } catch {
+            throw PackError.cannotWrite("The folder \(parent.lastPathComponent) cannot be used.")
+        }
+        let needed = plan.container == .zip && !plan.isSingleFile ? plan.estimatedBytes * 2 : plan.estimatedBytes
+        if let free = freeSpace(parent), free < needed {
+            let volume = (try? parent.resourceValues(forKeys: [.volumeNameKey]))?.volumeName ?? "this disk"
+            throw PackError.notEnoughRoom(needed: needed, available: free, volume: volume)
+        }
+        let staging = parent.appendingPathComponent(".Earmark export \(UUID().uuidString)", isDirectory: true)
+        var zipTemp: URL?
+        do {
+            try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+            var skipped: [PackSkip] = []
+            let written = try await writeFiles(plan, staging: staging, skipped: &skipped, progress: progress)
+            let result: PackResult
+            if plan.isSingleFile, let name = written.first {
+                let target = unique(name, in: parent)
+                try fm.moveItem(at: staging.appendingPathComponent(name), to: parent.appendingPathComponent(target))
+                try? fm.removeItem(at: staging)
+                result = makeResult(parent.appendingPathComponent(target), plan, written, skipped, staging: nil, bytesFrom: parent.appendingPathComponent(target))
+            } else if plan.container == .zip {
+                let temp = parent.appendingPathComponent(".Earmark export \(UUID().uuidString).zip")
+                zipTemp = temp
+                try await zip(written, from: staging, root: plan.rootName, to: temp, progress: progress, plan: plan)
+                let target = unique(plan.rootName + ".zip", in: parent)
+                try fm.moveItem(at: temp, to: parent.appendingPathComponent(target))
+                zipTemp = nil
+                let bytes = Self.size(of: staging)
+                try? fm.removeItem(at: staging)
+                var r = makeResult(parent.appendingPathComponent(target), plan, written, skipped, staging: nil, bytesFrom: nil)
+                r.bytes = bytes
+                result = r
+            } else {
+                let target = unique(plan.rootName, in: parent)
+                let bytes = Self.size(of: staging)
+                try fm.moveItem(at: staging, to: parent.appendingPathComponent(target, isDirectory: true))
+                var r = makeResult(parent.appendingPathComponent(target, isDirectory: true), plan, written, skipped, staging: nil, bytesFrom: nil)
+                r.bytes = bytes
+                result = r
+            }
+            return result
+        } catch {
+            try? fm.removeItem(at: staging)
+            if let zipTemp { try? fm.removeItem(at: zipTemp) }
+            throw Self.map(error, needed: needed, parent: parent)
+        }
+    }
+
+    // MARK: Steps
+
+    private func writeFiles(_ plan: PackPlan, staging: URL, skipped: inout [PackSkip], progress: @escaping @Sendable (PackProgress) -> Void) async throws -> [String] {
+        let fm = FileManager.default
+        let total = Double(max(1, plan.estimatedBytes + Int64(plan.files.count)))
+        var doneWeight = 0.0
+        var written: [String] = []
+        let count = plan.files.count
+        let pictureNames = chatPictureNames(plan)
+        for (offset, file) in plan.files.enumerated() {
+            try Task.checkCancellation()
+            let weight = Double(file.estimatedBytes + 1)
+            let base = doneWeight
+            let step = offset + 1
+            let report: @Sendable (String?, Double) -> Void = { detail, inner in
+                progress(
+                    PackProgress(
+                        step: step, stepCount: count, item: file.item, path: file.path, detail: detail,
+                        fraction: min(0.99, (base + weight * inner) / total)))
+            }
+            report(nil, 0)
+            let url = staging.appendingPathComponent(file.path)
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let missing = try await produce(file, plan: plan, to: url, pictureNames: pictureNames, report: report)
+            if fm.fileExists(atPath: url.path) { written.append(file.path) }
+            else { skipped.append(PackSkip(path: file.path, reason: "Nothing could be read for this file.")) }
+            if !missing.isEmpty, fm.fileExists(atPath: url.path) {
+                skipped.append(PackSkip(path: file.path, reason: "\(missing.count) slide\(missing.count == 1 ? "" : "s") could not be read."))
+            }
+            doneWeight += weight
+        }
+        // A deck that was already gone when the plan was made.
+        for issue in plan.missingFiles {
+            if case .missingFiles(let deck, let missing, let of, _) = issue {
+                skipped.append(PackSkip(path: deck, reason: "\(missing) of \(of) can no longer be found."))
+            }
+        }
+        return written
+    }
+
+    private func chatPictureNames(_ plan: PackPlan) -> [Int: [ChatMessageID: String]] {
+        var out: [Int: [ChatMessageID: String]] = [:]
+        for file in plan.files {
+            if case .chatPicture(let meeting, let message, let name) = file.work {
+                out[meeting, default: [:]][plan.meetings[meeting].chat[message].message.id] = name
+            }
+        }
+        return out
+    }
+
+    private func produce(
+        _ file: PackPlanFile, plan: PackPlan, to url: URL, pictureNames: [Int: [ChatMessageID: String]], report: @escaping @Sendable (String?, Double) -> Void
+    ) async throws -> [String] {
+        let choices = plan.choices
+        switch file.work {
+        case .transcript(let index):
+            try await exporter.export(plan.meetings[index].document, options: choices.transcript).data.write(to: url, options: .atomic)
+        case .mergedTranscripts:
+            try await mergedTranscripts(plan).write(to: url, options: .atomic)
+        case .notes(let index):
+            let format = PackText.notesFormats.contains(choices.notesFormat) ? choices.notesFormat : .markdown
+            try await PackText.notes(plan.meetings[index], format: format, calendar: policy.calendar).write(to: url, options: .atomic)
+        case .chat(let index):
+            let format = PackText.chatFormats.contains(choices.chatFormat) ? choices.chatFormat : .markdown
+            let meeting = plan.meetings[index]
+            let messages = ExportPackPlanner.messages(of: meeting, selection: plan.chatSelection)
+            try await PackText.chat(
+                meeting, messages: messages, format: format, choices: choices, pictureNames: pictureNames[index] ?? [:], calendar: policy.calendar
+            ).write(to: url, options: .atomic)
+        case .chatPicture(let index, let message, _):
+            guard let picture = plan.meetings[index].chat[message].picture else { return [] }
+            try FileManager.default.copyItem(at: picture.url, to: url)
+        case .slidesPDF(let decks, let reduce):
+            let missing = try await PackSlides.writePDF(decks, reduce: reduce, reducedWidth: policy.reducedWidth, to: url) { page, total in
+                report("Building the PDF, slide \(page) of \(total)", Double(page) / Double(max(1, total)))
+            }
+            return missing
+        case .slidePictures(let deck):
+            if try !PackSlides.writePicture(deck, to: url) { return ["slide"] }
+        }
+        return []
+    }
+
+    private func mergedTranscripts(_ plan: PackPlan) async throws -> Data {
+        let markdown = plan.choices.transcript.format == .markdown
+        let ordered = plan.meetings.filter { !$0.document.segments.isEmpty }.enumerated().sorted {
+            ($0.element.date, $0.offset) < ($1.element.date, $1.offset)
+        }.map(\.element)
+        var parts: [String] = []
+        for meeting in ordered {
+            let data = try await exporter.export(meeting.document, options: plan.choices.transcript).data
+            parts.append(String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        let separator = markdown ? "\n\n---\n\n" : "\n\n" + String(repeating: "=", count: 40) + "\n\n"
+        return Data((parts.joined(separator: separator) + "\n").utf8)
+    }
+
+    private func zip(
+        _ files: [String], from staging: URL, root: String, to url: URL, progress: @escaping @Sendable (PackProgress) -> Void, plan: PackPlan
+    ) async throws {
+        let archive = try Archive(url: url, accessMode: .create)
+        for (offset, path) in files.enumerated() {
+            try Task.checkCancellation()
+            progress(
+                PackProgress(
+                    step: plan.files.count, stepCount: plan.files.count, item: plan.files.last?.item ?? .transcript, path: path,
+                    detail: "Adding to the .zip, file \(offset + 1) of \(files.count)", fraction: 0.99))
+            let ext = (path as NSString).pathExtension.lowercased()
+            let packed = ["pdf", "png", "jpg", "jpeg", "docx"].contains(ext)
+            try archive.addEntry(with: "\(root)/\(path)", fileURL: staging.appendingPathComponent(path), compressionMethod: packed ? .none : .deflate)
+        }
+    }
+
+    // MARK: Helpers
+
+    private func makeResult(_ location: URL, _ plan: PackPlan, _ written: [String], _ skipped: [PackSkip], staging: URL?, bytesFrom: URL?) -> PackResult {
+        var byItem: [ExportPackItem: Int] = [:]
+        let kinds = Dictionary(plan.files.map { ($0.path, $0.item) }, uniquingKeysWith: { a, _ in a })
+        for path in written { if let item = kinds[path] { byItem[item, default: 0] += 1 } }
+        return PackResult(
+            location: location, files: written, skipped: skipped, bytes: bytesFrom.map(Self.size(of:)) ?? 0, finishedAt: policy.now,
+            savedByItem: byItem)
+    }
+
+    private func unique(_ name: String, in folder: URL) -> String {
+        var taken = Set<String>()
+        let fm = FileManager.default
+        let ext = (name as NSString).pathExtension
+        let base = ext.isEmpty ? name : String(name.dropLast(ext.count + 1))
+        var candidate = name
+        var counter = 2
+        while fm.fileExists(atPath: folder.appendingPathComponent(candidate).path) {
+            candidate = ext.isEmpty ? "\(base) (\(counter))" : "\(base) (\(counter)).\(ext)"
+            counter += 1
+        }
+        taken.insert(candidate)
+        return candidate
+    }
+
+    static func size(of url: URL) -> Int64 {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else { return 0 }
+        if !isDirectory.boolValue { return ExportPackPlanner.fileSize(url) }
+        var total: Int64 = 0
+        let walker = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey], options: [])
+        while let next = walker?.nextObject() as? URL { total += ExportPackPlanner.fileSize(next) }
+        return total
+    }
+
+    static func map(_ error: any Error, needed: Int64, parent: URL) -> any Error {
+        if error is CancellationError || error is PackError { return error }
+        let ns = error as NSError
+        let full = (ns.domain == NSCocoaErrorDomain && ns.code == NSFileWriteOutOfSpaceError) || (ns.domain == NSPOSIXErrorDomain && ns.code == Int(ENOSPC))
+        if full {
+            let volume = (try? parent.resourceValues(forKeys: [.volumeNameKey]))?.volumeName ?? "this disk"
+            let free = (try? parent.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage ?? 0
+            return PackError.notEnoughRoom(needed: needed, available: free, volume: volume)
+        }
+        if ns.domain == NSCocoaErrorDomain, [NSFileWriteNoPermissionError, NSFileWriteVolumeReadOnlyError].contains(ns.code) {
+            return PackError.cannotWrite("The folder is read-only or you do not have permission to write to it.")
+        }
+        return PackError.cannotWrite(ns.localizedDescription)
+    }
+}

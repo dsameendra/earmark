@@ -86,8 +86,10 @@ public final class FilesModel {
         summarizing.insert(attachment.id)
         errorMessage = nil
         defer { summarizing.remove(attachment.id) }
+        var madeBy = AIRoute.apple
         do {
             for try await event in intelligence.summarize(attachment: attachment) {
+                if case .started(let route) = event { madeBy = route }
                 if case .finished(let markdown) = event {
                     // Read again: the file may have been removed or changed while the summary was written.
                     let current = try await services.workspace.attachments.attachments(for: transcriptID)
@@ -95,6 +97,7 @@ public final class FilesModel {
                     changed.summary = markdown
                     changed.summarizedAt = Date()
                     try await services.workspace.attachments.save(changed)
+                    await AIProvenance(store: services.settings).summarized(attachment.id, by: madeBy)
                 }
             }
         } catch {

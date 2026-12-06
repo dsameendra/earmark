@@ -198,6 +198,7 @@ public final class WorkspaceModel {
         }
         do {
             try await repository.moveWorkspace(from: transcriptID, to: final)
+            await AIProvenance(store: services.settings).move(from: transcriptID, to: final)
             for message in asked {
                 var moved = LiveClock.shifting(message, by: offset)
                 guard moved.sources != message.sources else { continue }

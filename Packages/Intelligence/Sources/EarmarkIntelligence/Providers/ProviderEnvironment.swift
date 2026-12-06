@@ -23,7 +23,7 @@ public struct ProviderEnvironment: Sendable {
         self.secrets = secrets
         self.features = features
         self.apple = apple
-        self.transport = transport ?? { URLSessionTransport.shared(host: $0) }
+        self.transport = transport ?? { PinnedHostTransport.shared(host: $0) }
         self.sleep = sleep
     }
 
@@ -33,7 +33,7 @@ public struct ProviderEnvironment: Sendable {
         secrets = nil
         features = .off
         self.apple = apple
-        transport = { URLSessionTransport.shared(host: $0) }
+        transport = { PinnedHostTransport.shared(host: $0) }
         sleep = { try await Task.sleep(for: $0) }
     }
 

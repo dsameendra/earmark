@@ -18,6 +18,10 @@ public final class ChatModel {
     public private(set) var errorMessage: String?
     /// How far a live transcript reached when the last answer was written.
     public private(set) var answeredUpTo: TimeInterval?
+    /// Who is writing the answer now, and who wrote each earlier one (by message ID).
+    public private(set) var answeringRoute: AIRoute?
+    @ObservationIgnored private var routes: [String: AIRoute] = [:]
+    public func route(of message: ChatMessage) -> AIRoute? { routes[message.id.description] }
 
     public let transcriptID: TranscriptID
     @ObservationIgnored private let services: AppServices
@@ -44,7 +48,11 @@ public final class ChatModel {
         guard keepHistory, !isAnswering else { return }
         let asked = generation
         let stored = (try? await services.workspace.chat.messages(for: transcriptID)) ?? []
-        if asked == generation { messages = stored }
+        let recorded = await AIProvenance(store: services.settings).chatRoutes(of: transcriptID)
+        if asked == generation {
+            messages = stored
+            routes.merge(recorded) { current, _ in current }
+        }
     }
 
     public var canSend: Bool { !isAnswering && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -57,20 +65,24 @@ public final class ChatModel {
         ask(question, with: intelligence)
     }
 
-    public func ask(_ question: String) {
+    /// `provider` is for this question only ("Use Apple Intelligence for this one").
+    public func ask(_ question: String, using provider: AIProviderID? = nil) {
         guard !isAnswering, let intelligence = services.workspace.intelligence else { return }
-        ask(question, with: intelligence)
+        ask(question, with: intelligence, using: provider)
     }
 
-    private func ask(_ question: String, with intelligence: any IntelligenceServicing) {
+    private func ask(_ question: String, with intelligence: any IntelligenceServicing, using provider: AIProviderID? = nil) {
         errorMessage = nil
         partial = ""
         isAnswering = true
         let history = messages
         let user = ChatMessage(transcriptID: transcriptID, role: .user, text: question, scope: scope)
         messages.append(user)
-        let request = ChatRequest(transcriptID: transcriptID, question: question, scope: scope, history: history, notesMarkdown: notesProvider())
+        let request = ChatRequest(
+            transcriptID: transcriptID, question: question, scope: scope, history: history, notesMarkdown: notesProvider(),
+            providerOverride: provider)
         let scope = scope
+        answeringRoute = nil
         generation += 1
         let current = generation
         let sessions = services.workspace.sessions
@@ -87,13 +99,15 @@ public final class ChatModel {
                 for try await event in intelligence.answer(request) {
                     guard current == generation else { return }
                     switch event {
-                    case .started, .usage: break
+                    case .started(let route): answeringRoute = route
+                    case .usage: break
                     case .partial(let text): partial = text
                     case .finished(let text, let sources, let upTo):
                         let answer = ChatMessage(transcriptID: transcriptID, role: .assistant, text: text, sources: sources, scope: scope)
                         messages.append(answer)
                         answeredUpTo = upTo
-                        if keepHistory { await store(answer) }
+                        if let route = answeringRoute { routes[answer.id.description] = route }
+                        if keepHistory { await store(answer, route: answeringRoute) }
                     }
                 }
             } catch IntelligenceError.cancelled {
@@ -103,6 +117,7 @@ public final class ChatModel {
             }
             guard current == generation else { return }
             partial = ""
+            answeringRoute = nil
             isAnswering = false
             discardIfClosed()
         }
@@ -121,7 +136,7 @@ public final class ChatModel {
     }
 
     /// A meeting can be finalized while its answer is written: the conversation has then moved to the final transcript.
-    private func store(_ answer: ChatMessage) async {
+    private func store(_ answer: ChatMessage, route: AIRoute?) async {
         var answer = answer
         if let final = await replacement() {
             let offset = await services.settings.value(for: SettingsKey.meetingLiveStartOffset(transcriptID), as: TimeInterval.self)
@@ -129,6 +144,7 @@ public final class ChatModel {
             answer.transcriptID = final
         }
         try? await services.workspace.chat.save(answer)
+        if let route { await AIProvenance(store: services.settings).answered(answer.id, by: route, in: answer.transcriptID) }
     }
 
     private func replacement() async -> TranscriptID? {
@@ -159,6 +175,7 @@ public final class ChatModel {
         services.workspace.sessions.discard(transcriptID)
         // A page that comes back may still hold this object.
         messages = []
+        routes = [:]
         draft = ""
         errorMessage = nil
         answeredUpTo = nil
@@ -167,7 +184,9 @@ public final class ChatModel {
     public func clear() async {
         stop()
         messages = []
+        routes = [:]
         try? await services.workspace.chat.clear(for: transcriptID)
+        await AIProvenance(store: services.settings).clearChat(of: transcriptID)
     }
 
     public func dismissError() { errorMessage = nil }

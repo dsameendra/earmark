@@ -50,6 +50,52 @@ public enum IntelligenceCopy {
         return "\(name) is limiting requests. Try again in \(Int(retryAfter.rounded(.up))) s."
     }
 
+    /// What to tell the user about a failed request. Never includes text from a provider.
+    public static func describe(_ error: any Error) -> String {
+        guard let known = error as? IntelligenceError else { return "The request could not be completed." }
+        switch known {
+        case .unavailable(let reason): return explain(reason)
+        case .languageNotSupported(let code): return languageNotSupported(code)
+        case .cancelled: return "Cancelled."
+        case .declined: return "The model declined to process this text."
+        case .incomplete: return "The answer was incomplete, so it was not saved."
+        case .failed(let message): return message
+        }
+    }
+
+    /// A short, fixed code for logs: provider and kind only, never a message.
+    public static func logCode(_ error: IntelligenceError) -> String {
+        switch error {
+        case .unavailable(.provider(let provider, let issue)): "\(provider.rawValue) \(issueName(issue))"
+        case .unavailable: "apple unavailable"
+        case .languageNotSupported: "language not supported"
+        case .cancelled: "cancelled"
+        case .declined: "declined"
+        case .incomplete: "incomplete"
+        case .failed: "failed"
+        }
+    }
+
+    private static func issueName(_ issue: AIProviderIssue) -> String {
+        switch issue {
+        case .disabledInBuild: "disabledInBuild"
+        case .consentNeeded: "consentNeeded"
+        case .automaticConsentNeeded: "automaticConsentNeeded"
+        case .missingKey: "missingKey"
+        case .keyRejected: "keyRejected"
+        case .keychainUnreadable: "keychainUnreadable"
+        case .notInstalled: "notInstalled"
+        case .unsupportedVersion: "unsupportedVersion"
+        case .signedOut: "signedOut"
+        case .unsafe: "unsafe"
+        case .offline: "offline"
+        case .outOfCredit: "outOfCredit"
+        case .rateLimited: "rateLimited"
+        case .modelUnavailable: "modelUnavailable"
+        case .serviceError(let code): "serviceError \(code)"
+        }
+    }
+
     public static func languageNotSupported(_ code: String) -> String {
         let name = Locale.current.localizedString(forLanguageCode: code) ?? code
         return "Apple's on-device model cannot work with \(name) yet. You can still write notes, attach slides and use the transcript as normal."

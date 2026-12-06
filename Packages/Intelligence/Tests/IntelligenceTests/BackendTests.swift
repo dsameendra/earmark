@@ -273,10 +273,10 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
 
 @Suite("Network transport", .serialized)
 struct TransportTests {
-    private func transport() -> URLSessionTransport {
+    private func transport() -> PinnedHostTransport {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [StubProtocol.self]
-        return URLSessionTransport(host: "api.anthropic.com", configuration: configuration)
+        return PinnedHostTransport(host: "api.anthropic.com", configuration: configuration)
     }
 
     @Test(.timeLimit(.minutes(1)))

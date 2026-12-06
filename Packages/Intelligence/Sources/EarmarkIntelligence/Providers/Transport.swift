@@ -20,20 +20,20 @@ public protocol HTTPTransport: Sendable {
 
 /// HTTPS to one fixed host over an ephemeral session: no cache, cookies or stored credentials, and no redirect is followed
 /// (the key header could follow it).
-public struct URLSessionTransport: HTTPTransport {
+public struct PinnedHostTransport: HTTPTransport {
     private let host: String
     private let session: URLSession
 
     /// One session per host for the life of the app: a session keeps its delegate until it is invalidated.
-    static func shared(host: String) -> URLSessionTransport {
+    static func shared(host: String) -> PinnedHostTransport {
         cache.withLock { transports in
             if let found = transports[host] { return found }
-            let made = URLSessionTransport(host: host)
+            let made = PinnedHostTransport(host: host)
             transports[host] = made
             return made
         }
     }
-    private static let cache = OSAllocatedUnfairLock<[String: URLSessionTransport]>(initialState: [:])
+    private static let cache = OSAllocatedUnfairLock<[String: PinnedHostTransport]>(initialState: [:])
 
     public init(host: String, configuration: URLSessionConfiguration = .ephemeral) {
         self.host = host

@@ -1,9 +1,10 @@
 import Foundation
 import Testing
 
-/// Source guard for the privacy claim "model downloads are the only first-party network path" (SCR-006, QA code review
-/// 2026-11-22 gap 8). Network APIs may appear only in the ModelStore package (Hugging Face manifest and downloads, HTTPS plus
-/// host allow-list) and in the Sparkle update controller. `NWPathMonitor` (reachability, no traffic) is not a transport and is
+/// Source guard for the privacy claim "model downloads, updates and the AI provider the user chose are the only network paths"
+/// (SCR-006, SCR-026, QA code review 2026-11-22 gap 8). Network APIs may appear only in the ModelStore package (Hugging Face
+/// manifest and downloads, HTTPS plus host allow-list), in the Sparkle update controller and in the one provider transport
+/// (fixed host, no redirects, used only after consent). `NWPathMonitor` (reachability, no traffic) is not a transport and is
 /// deliberately not on the banned list.
 @Suite("Network guard") struct NetworkGuardTests {
     /// Repository root, located from this file (`Packages/Features/Tests/FeaturesTests/`).
@@ -21,6 +22,7 @@ import Testing
     /// Path prefixes (relative to the repository root) allowed to use them, with the reason.
     static let allowedPrefixes: [String: String] = [
         "Packages/ModelStore/Sources/": "model manifest and downloads: HTTPS only, host allow-list, redirect checks",
+        "Packages/Intelligence/Sources/EarmarkIntelligence/Providers/Transport.swift": "AI providers: HTTPS to one fixed host, no redirects, after consent (SCR-026)",
         "App/AppUpdateController.swift": "Sparkle: dormant unless a valid HTTPS feed and Ed25519 key are configured (SCR-006)",
     ]
 
@@ -74,6 +76,18 @@ import Testing
             hits.isEmpty,
             "Network APIs are limited to ModelStore and the Sparkle update controller (privacy claim); found: \(hits.map { "\($0.path): \($0.api)" })"
         )
+    }
+
+    /// Where a provider's host name may be written: its transport and catalogue, and nowhere else (so no feature can reach it).
+    @Test func providerHostsAreNamedOnlyInsideTheProviderCode() {
+        let hosts = ["api.anthropic.com", "api.openai.com"]
+        let home = "Packages/Intelligence/Sources/EarmarkIntelligence/Providers/"
+        // Wording only: the consent text says where text goes. It cannot connect to anything.
+        let wording = "Packages/Features/Sources/FeatureSettings/AIProvidersModel.swift"
+        for file in Self.sourceFiles() where !file.path.hasPrefix(home) && file.path != wording {
+            let code = file.text.split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+            for host in hosts { #expect(!code.contains { $0.contains(host) }, "\(file.path) names \(host)") }
+        }
     }
 
     @Test func allowedPlacesStillNeedTheirAllowance() {

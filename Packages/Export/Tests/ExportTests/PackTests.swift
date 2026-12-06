@@ -494,6 +494,30 @@ private final class TaskBox: @unchecked Sendable {
         #expect(result.skipped.contains { $0.path == "Budget" })
     }
 
+    @Test func aPDFPageKeepsItsCropBox() async throws {
+        let root = try PackFixture.scratch()
+        let out = try PackFixture.scratch()
+        let file = root.appendingPathComponent("cropped.pdf")
+        var media = CGRect(x: 0, y: 0, width: 300, height: 200)
+        let context = try #require(CGContext(file as CFURL, mediaBox: &media, nil))
+        var crop = CGRect(x: 50, y: 40, width: 100, height: 80)
+        let info = [kCGPDFContextCropBox: Data(bytes: &crop, count: MemoryLayout<CGRect>.size)] as CFDictionary
+        context.beginPDFPage(info)
+        context.setFillColor(CGColor(gray: 0.5, alpha: 1))
+        context.fill(media)
+        context.endPDFPage()
+        context.closePDF()
+        let deck = PackDeck(origin: .added, title: "Cropped", kind: .pdf, location: file, pageCount: 1, times: [:])
+        var choices = ExportPackChoices()
+        choices.included = [.slidesAdded]
+        let plan = try await ExportPackPlanner.plan(meetings: [PackFixture.meeting(decks: [deck])], choices: choices, policy: PackFixture.policy)
+        let result = try await runner().run(plan, into: out)
+        let pdf = try #require(CGPDFDocument(result.location as CFURL))
+        let page = try #require(pdf.page(at: 1))
+        let size = page.getBoxRect(.mediaBox).size
+        #expect(size == CGSize(width: 100, height: 80))
+    }
+
     @Test func everyPageUnreadableMakesNoEmptyFileOrFolder() async throws {
         let root = try PackFixture.scratch()
         let out = try PackFixture.scratch()

@@ -231,7 +231,8 @@ final class ChildProcess: @unchecked Sendable {
             lock.lock()
             reaped = true
             // A reader still waiting on a pipe something outside the group holds open gets the same patience as after a stop.
-                        lock.unlock()
+            if stoppedAt == nil { stoppedAt = DispatchTime.now().uptimeNanoseconds }
+            lock.unlock()
             watchdog.cancel()
             // Bounded: a reader or the input writer that something outside the group keeps blocked is left behind.
             _ = done.wait(timeout: .now() + .seconds(3))

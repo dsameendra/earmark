@@ -110,7 +110,8 @@ public final class AutoSlideCapture {
             return false
         case .capture:
             guard await capture() else {
-                // Nothing was saved: the detector's count must not run ahead of the deck.
+                // Nothing was saved: the view is offered again, and the count must not run ahead of the deck.
+                detector.rollbackLastCapture()
                 detector.setCount(count)
                 return false
             }

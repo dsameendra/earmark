@@ -60,7 +60,7 @@ struct ConnectionResumeTests {
         _ = m.apply(.callEnded, at: at(15))
         _ = m.apply(.network(up: true), at: at(100))
         let effects = m.apply(.callStarted, at: at(130))
-        #expect(effects == [.resumed(ConnectionGap(start: at(15), end: at(130), reason: .appReconnecting))])
+        #expect(effects == [.resumed(ConnectionGap(start: at(15), end: at(130), reason: .networkDown))])
     }
 
     @Test func audioReturningWhileProcessAliveResumes() {

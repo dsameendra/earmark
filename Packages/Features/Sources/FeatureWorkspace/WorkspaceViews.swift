@@ -53,12 +53,12 @@ public struct WorkspaceLiveSlidesPage: View {
             if workspace.deck == nil {
                 EmptyState(
                     systemImage: "doc.richtext", title: "Add slides",  // stock-chrome: files glyph
-                    message: "Drop a PDF or images here. For PowerPoint or Keynote, export to PDF first.")
+                    message: "Drop a PDF or pictures here. For PowerPoint or Keynote, export to PDF first.")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 SlideStageView(workspace: workspace, showsVideoSwitch: false)
                 HStack(spacing: DSSpacing.sm) {
-                    Button("Slide changes here") { Task { await link() } }
+                    Button("Slide Changes Here") { Task { await link() } }
                         .disabled(!workspace.hasClock())
                         .help("Link the slide shown to this moment, so playback follows the deck later")
                         .accessibilityIdentifier("meetings.slides.link")
@@ -78,7 +78,7 @@ public struct WorkspaceLiveSlidesPage: View {
                     .disabled(!workspace.files.canAdd || workspace.files.isImporting)
                     .accessibilityIdentifier("meetings.slides.add")
                 if let capture {
-                    Button("Capture slide") { Task { await take(capture) } }
+                    Button("Capture Slide") { Task { await take(capture) } }
                         .disabled(!workspace.files.canAdd || isCapturing)
                         .help("Add what the recorded window shows now as a slide")
                         .accessibilityIdentifier("meetings.slides.capture")
@@ -295,7 +295,7 @@ public struct WorkspaceNoticeBanner: View {
                 }
                 HStack(spacing: DSSpacing.md) {
                     if notice.notesLeftOn != nil {
-                        Button("Open live draft") { workspace.openDraft() }
+                        Button("Open Live Draft") { workspace.openDraft() }
                             .accessibilityIdentifier("workspace.notice.openDraft")
                     }
                     Button("Dismiss") { Task { await workspace.dismissNotice() } }

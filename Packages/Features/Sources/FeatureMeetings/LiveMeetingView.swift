@@ -70,7 +70,7 @@ struct MeetingWarnings: View {
                 Text("Meeting ended, stopping in \(left) s").font(DSTypography.body).monospacedDigit()
             }
             Spacer(minLength: DSSpacing.sm)
-            Button("Keep recording") { Task { await model.keepRecordingAfterEnd() } }
+            Button("Keep Recording") { Task { await model.keepRecordingAfterEnd() } }
                 .accessibilityIdentifier("meetings.current.keepRecording")
         }
         .padding(DSSpacing.md)
@@ -99,7 +99,7 @@ struct MeetingCaptureStateRow: View {
             Group {
                 if unknown {
                     HStack(spacing: DSSpacing.sm) {
-                        Button("Choose the browser") { openPicker(app) }
+                        Button("Choose the Browser") { openPicker(app) }
                             .accessibilityIdentifier("meetings.state.chooseBrowser")
                     }
                 } else {
@@ -171,16 +171,16 @@ struct VideoProblemRow: View {
                 .accessibilityIdentifier("meetings.video.choose")
         }
         if !wasPicked {
-            Button("Try the meeting window again") { Task { await model.useMeetingWindow() } }
+            Button("Try the Meeting Window Again") { Task { await model.useMeetingWindow() } }
                 .fixedSize()
                 .accessibilityIdentifier("meetings.video.retry")
         } else if model.videoState != .windowClosed {
             // The same pick again: nothing else is recorded in its place.
-            Button("Try again") { Task { await model.setVideo(true) } }
+            Button("Try Again") { Task { await model.setVideo(true) } }
                 .fixedSize()
                 .accessibilityIdentifier("meetings.video.retry")
         }
-        Button("Turn video off") { Task { await model.setVideo(false) } }
+        Button("Turn Video Off") { Task { await model.setVideo(false) } }
             .fixedSize()
             .accessibilityIdentifier("meetings.video.turnOff")
     }
@@ -302,7 +302,7 @@ struct TranscriptionPausedRow: View {
             Text(MeetingSourceText.pausedNote(recording: model.isRecording))
                 .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
-            Button("Resume transcription") { Task { await model.setTranscriptionPaused(false) } }
+            Button("Resume Transcription") { Task { await model.setTranscriptionPaused(false) } }
                 .accessibilityIdentifier("meetings.transcription.resume")
         }
         .padding(DSSpacing.md)
@@ -318,7 +318,7 @@ struct CaptionTakeoverButton: View {
     let model: MeetingsModel
 
     var body: some View {
-        Button("Stop captions and transcribe this meeting") { Task { await model.stopCaptionsAndTranscribe() } }
+        Button("Stop Captions and Transcribe This Meeting") { Task { await model.stopCaptionsAndTranscribe() } }
             .accessibilityIdentifier("meetings.current.takeOverCaptions")
     }
 }
@@ -459,7 +459,7 @@ struct LiveMeetingHeader: View {
                     .help("Bookmark this moment")
                     .accessibilityIdentifier("meetings.current.bookmark")
                 if model.liveDraftID != nil {
-                    Button("Transcript view", symbol: MeetingsSymbol.openTranscript, action: openTranscript)
+                    Button("Transcript View", symbol: MeetingsSymbol.openTranscript, action: openTranscript)
                         .help("The full transcript while the meeting runs")
                         .accessibilityIdentifier("meetings.current.workspace")
                 }
@@ -594,7 +594,7 @@ struct LiveMeetingSources: View {
             .toggleStyle(.switch).controlSize(.small)
             .accessibilityIdentifier("meetings.current.showTranscript")
             if model.canPauseTranscription && !model.transcriptionPaused {
-                Button("Pause transcription") { Task { await model.setTranscriptionPaused(true) } }
+                Button("Pause Transcription") { Task { await model.setTranscriptionPaused(true) } }
                     .controlSize(.small)
                     .help("The recording carries on")
                     .accessibilityIdentifier("meetings.current.pauseTranscription")
@@ -760,7 +760,7 @@ public struct MeetingReturnBar: View {
             .toggleStyle(.switch).controlSize(.small)
             .accessibilityIdentifier("meetings.return.showTranscript")
             OverlayToggle(model: model, identifier: "meetings.return.overlay")
-            Button("Back to meeting", action: onReturn).accessibilityIdentifier("meetings.return.back")
+            Button("Back to Meeting", action: onReturn).accessibilityIdentifier("meetings.return.back")
             Button("Stop", systemImage: MeetingsSymbol.stop) { Task { await model.stopCapture() } }
                 .dsProminentButton().tint(DSColor.recording)
                 .accessibilityIdentifier("meetings.return.stop")

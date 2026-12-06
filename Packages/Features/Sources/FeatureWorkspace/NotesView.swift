@@ -84,7 +84,7 @@ struct NotesView: View {
             notice(symbol: "sparkles", tint: DSColor.accentTint) {
                 Text(verbatim: summaryNoticeText)
                 Spacer(minLength: DSSpacing.sm)
-                Button("Undo summary") { Task { await notes.undoSummary() } }.buttonStyle(.bordered).controlSize(.small)
+                Button("Undo Summary") { Task { await notes.undoSummary() } }.buttonStyle(.bordered).controlSize(.small)
                     .accessibilityIdentifier("notes.undoSummary")
                 Button("Dismiss", systemImage: "xmark") { notes.dismissSummaryNotice() }.labelStyle(.iconOnly).buttonStyle(.dsHoverIcon)
             }
@@ -331,7 +331,7 @@ struct NotesHistory: View {
             HStack {
                 Text("History").font(DSTypography.headline)
                 Spacer()
-                Button("Save version") { Task { await notes.saveCheckpoint() } }.controlSize(.small).accessibilityIdentifier("notes.history.save")
+                Button("Save Version") { Task { await notes.saveCheckpoint() } }.controlSize(.small).accessibilityIdentifier("notes.history.save")
             }
             if notes.versions.isEmpty {
                 Text("Versions appear here when you summarise or restore.").font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)

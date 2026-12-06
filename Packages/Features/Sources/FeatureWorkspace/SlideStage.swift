@@ -140,12 +140,12 @@ struct SlideStageView: View {
                 .labelStyle(.iconOnly).buttonStyle(.dsHoverIcon)
                 .disabled(workspace.page >= (workspace.deck?.pageCount ?? 1) - 1).accessibilityIdentifier("slides.next")
             Menu {
-                Button("Slide changes here") { Task { await workspace.linkCurrentSlide() } }
+                Button("Slide Changes Here") { Task { await workspace.linkCurrentSlide() } }
                     .disabled(!workspace.hasClock())
                 Toggle("Follow the recording", isOn: Binding(get: { workspace.followsPlayback }, set: { workspace.followsPlayback = $0 }))
                     .disabled(workspace.links.isEmpty)
                 Divider()
-                Button("Clear slide timings…", role: .destructive) { confirmClearTimings = true }.disabled(workspace.links.isEmpty)
+                Button("Clear Slide Timings…", role: .destructive) { confirmClearTimings = true }.disabled(workspace.links.isEmpty)
             } label: { Label("Timing", systemImage: "timer") }  // stock-chrome: slide timing
                 .menuStyle(.borderlessButton).fixedSize()
                 .help("Link slides to moments in the recording so playback follows the deck")

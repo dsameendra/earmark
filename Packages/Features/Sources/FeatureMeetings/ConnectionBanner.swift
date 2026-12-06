@@ -54,7 +54,7 @@ struct ConnectionBanner: View {
 
     /// "Change Wait Time...": how long this wait lasts, counted from when the call was lost.
     private func waitTimeMenu(_ waiting: ConnectionWaiting) -> some View {
-        Menu("Change Wait Time...") {
+        Menu("Change Wait Time…") {
             ForEach(ConnectionResumeText.waitChoices, id: \.self) { minutes in
                 Button("\(minutes) minutes") { Task { await model.changeWaitTime(minutes: minutes) } }
                     .accessibilityIdentifier("meetings.connection.waitTime.\(minutes)")

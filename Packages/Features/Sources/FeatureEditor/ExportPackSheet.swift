@@ -608,7 +608,7 @@ private struct MissingFilesStep: View {
 
     var body: some View {
         let issues = model.plan?.missingFiles ?? []
-        StepFrame(title: "Some slides are missing", subtitle: model.subtitle) {
+        StepFrame(title: "Some files are missing", subtitle: model.subtitle) {
             Notice(bold: "Some attached files can no longer be found.", text: "The rest are fine.")
             VStack(alignment: .leading, spacing: DSSpacing.sm) {
                 ForEach(Array(issues.enumerated()), id: \.offset) { _, issue in
@@ -622,7 +622,7 @@ private struct MissingFilesStep: View {
                 }
             }
             .padding(DSSpacing.md).frame(maxWidth: .infinity, alignment: .leading).dsSolidSurface(.inset, radius: DSRadius.large)
-            Text("Export what is here, or relink the missing files on the Slides tab first.")
+            Text("Export what is here, or relink the missing files on the Files tab first.")
                 .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
         } footer: {
             Text("Skipping \(skipCount(issues)) item\(skipCount(issues) == 1 ? "" : "s")").font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)

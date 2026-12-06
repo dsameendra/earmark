@@ -273,7 +273,7 @@ private struct LibraryRecoveryView: View {
                         NSWorkspace.shared.open(root.appendingPathComponent("Earmark", isDirectory: true))
                     }
                 }
-                Button("Try again", action: retry).buttonStyle(EmberButtonStyle())
+                Button("Try Again", action: retry).buttonStyle(EmberButtonStyle())
             }
         }
         .padding(DSSpacing.xxl).frame(minWidth: 660, minHeight: 360)

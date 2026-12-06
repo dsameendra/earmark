@@ -227,6 +227,7 @@ public final class TranscriptEditorModel {
             transcriptID: transcriptID, repository: services.transcripts, settings: services.settings, media: services.media,
             presets: services.presets, playbackCenter: playbackCenter)
         voiceProfiles = services.voiceProfiles
+        meetingRepository = services.meetings
         embeddings = services.speakerEmbeddings
         retranscriber = services.segmentRetranscriber
         translationService = services.translation
@@ -234,6 +235,19 @@ public final class TranscriptEditorModel {
         mediaRoots = services.mediaRoots
         models = services.models
         hardware = services.hardware
+    }
+
+    @ObservationIgnored private var meetingRepository: (any MeetingRepository)?
+    /// For a meeting's transcript: what its capture was asked to hear, "Microphone · Zoom · Video: meeting window".
+    public private(set) var capturedLabel: String?
+
+    func loadCapturedLabel() async {
+        guard let id = transcript?.meetingID, let meeting = try? await meetingRepository?.meetings().first(where: { $0.id == id }),
+            let asked = meeting.capturedAudio
+        else { return }
+        var label = AudioSourceText.captured(asked)
+        if meeting.recording?.tracks.contains(where: { $0.role == .video }) == true { label += " · Video: meeting window" }
+        capturedLabel = label.isEmpty ? nil : label
     }
 
     /// Default player factory: `AVPlayer` for any playable file.
@@ -293,6 +307,7 @@ public final class TranscriptEditorModel {
             await loadOptions()
             await loadReconciliation()
             await loadLanguageState()
+            await loadCapturedLabel()
             loadState = .loaded
             if let jobEvents { watchTranscriptionJob(jobEvents) }
             await loadMedia(for: transcript)

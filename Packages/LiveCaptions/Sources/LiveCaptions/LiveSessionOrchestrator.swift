@@ -90,7 +90,8 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
 
             if config.saveAsTranscript {
                 ctx.createdAt = options.now()
-                ctx.transcriptTitle = "Live captions \(ctx.createdAt.formatted(date: .abbreviated, time: .shortened))"
+                let when = ctx.createdAt.formatted(date: .abbreviated, time: .shortened)
+                ctx.transcriptTitle = "Live captions \(when) · \(Self.sourceLabel(config.source))"
                 let header = Transcript(
                     title: ctx.transcriptTitle, source: .liveCaptions, languages: ctx.fixedLanguage.map { [$0] } ?? [],
                     createdAt: ctx.createdAt, modifiedAt: ctx.createdAt)
@@ -727,6 +728,20 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
     private func setState(_ new: LiveSessionState) {
         currentState = new
         stateBus.send(new)
+    }
+
+    /// What a session heard, for its default title: "Mic + Zoom", "All apps", "Microphone".
+    static func sourceLabel(_ source: CaptureSource) -> String {
+        guard let audio = source.computerAudio else { return "Microphone" }
+        let names = audio.apps.map { $0.name == $0.bundleID ? "chosen app" : $0.name }
+        let computer: String
+        switch audio.mode {
+        case .allApps: computer = "All apps"
+        case .chosenApps: computer = names.count > 2 ? "\(names.count) apps" : names.joined(separator: ", ")
+        case .allExcept: computer = names.isEmpty ? "All apps" : "All except \(names.count)"
+        }
+        guard source.microphone != nil else { return computer }
+        return "Mic + \(computer)"
     }
 
     static let interruptedMessage = "Computer audio stopped. Earmark is retrying."

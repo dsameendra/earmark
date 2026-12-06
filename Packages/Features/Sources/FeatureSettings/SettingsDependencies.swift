@@ -72,6 +72,10 @@ public struct SettingsDependencies: Sendable {
     public var meetingDiagnostics: (any MeetingDiagnosing)?
     /// On-device summaries and chat, for the Intelligence pane's status row (nil shows it as unavailable).
     public var intelligence: (any IntelligenceServicing)?
+    /// The apps a source picker offers; nil leaves only recent apps.
+    public var audioApps: (any AudioAppListing)?
+    /// The hardware-unverified capture behaviour this run uses (SCR-025).
+    public var captureFeatures: CaptureFeatures = .off
     /// Deletes every saved chat conversation.
     public var clearAllChats: (@Sendable () async -> Void)?
 

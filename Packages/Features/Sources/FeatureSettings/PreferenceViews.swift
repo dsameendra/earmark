@@ -275,6 +275,67 @@ private struct MeetingVideoQualityRow: View {
     }
 }
 
+/// One app's audio sources: microphone, computer audio and, for several apps, which ones.
+private struct MeetingSourceRows: View {
+    let model: MeetingsSettingsModel
+    let app: MeetingApp
+    @State private var picker: SourcePickerModel?
+
+    // Written out for Swift 6.3, where a private property makes the memberwise initialiser private.
+    init(model: MeetingsSettingsModel, app: MeetingApp) {
+        self.model = model
+        self.app = app
+    }
+
+    var body: some View {
+        let choice = model.sourceChoice(for: app)
+        let id = app.rawValue
+        Toggle(
+            "Microphone",
+            isOn: Binding(get: { choice.microphone }, set: { value in model.applySource(app) { $0.microphone = value } })
+        )
+        .accessibilityLabel("Microphone for \(app.title)")
+        .accessibilityIdentifier("settings.meetings.\(id).microphone")
+        LabeledContent("Computer audio") {
+            HStack(spacing: DSSpacing.sm) {
+                Text(model.computerAudioName(for: app)).foregroundStyle(DSColor.secondaryText)
+                    .accessibilityIdentifier("settings.meetings.\(id).computer.value")
+                Button("Choose…") { picker = model.makeSourcePicker(for: app) }
+                    .accessibilityLabel("Choose the computer audio for \(app.title)")
+                    .accessibilityIdentifier("settings.meetings.\(id).computer")
+                    .popover(isPresented: Binding(get: { picker != nil }, set: { if !$0 { picker = nil } }), arrowEdge: .bottom) {
+                        if let picker { popover(picker) }
+                    }
+            }
+        }
+        if app.isBrowserCall {
+            Text("Captures all of that browser, including other tabs.")
+                .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+        }
+        if !choice.isValid {
+            Text("Choose a microphone or computer audio")
+                .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                .accessibilityIdentifier("settings.meetings.\(id).invalid")
+        }
+    }
+
+    private func popover(_ shown: SourcePickerModel) -> some View {
+        VStack(alignment: .leading, spacing: DSSpacing.sm) {
+            SourcePickerView(model: shown) {
+                picker = nil
+                Task { await model.finishSourcePicker(shown, for: app) }
+            }
+            Button(app.isBrowserCall ? "Use the browser in the call" : "Use the meeting app") {
+                picker = nil
+                model.useMeetingApp(for: app)
+            }
+            .accessibilityIdentifier("settings.meetings.\(app.rawValue).computer.meetingApp")
+        }
+        .padding(DSSpacing.md)
+        .frame(width: 320)
+    }
+}
+
 /// One meeting app's settings. It is its own view so it reads the policy in its own body and redraws when it changes.
 private struct MeetingAppSection: View {
     let model: MeetingsSettingsModel
@@ -298,6 +359,7 @@ private struct MeetingAppSection: View {
                 in: 0...300, step: 5
             )
             .accessibilityIdentifier("settings.meetings.\(id).grace")
+            MeetingSourceRows(model: model, app: app)
             Toggle("Record video", isOn: Binding(get: { policy.recordVideo }, set: { value in model.apply(app) { $0.recordVideo = value } }))
                 .accessibilityLabel("Record video for \(app.title)")
                 .accessibilityIdentifier("settings.meetings.\(id).recordVideo")

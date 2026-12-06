@@ -315,6 +315,8 @@ final class AppEnvironment {
             attachments: services.workspace.attachmentPurge)
         settingsDependencies.reviewedHuggingFaceModels = { try ReviewedHuggingFaceModels.resolve($0) }
         settingsDependencies.intelligence = services.workspace.intelligence
+        settingsDependencies.audioApps = services.audioApps
+        settingsDependencies.captureFeatures = captureFeatures
         settingsDependencies.clearAllChats = { try? await database.chat.clearAll() }
         settingsDependencies.meetingDiagnostics = MeetingDiagnosticsAdapter(detector: meetings.detector, prompter: meetingPrompter)
         return Composition(

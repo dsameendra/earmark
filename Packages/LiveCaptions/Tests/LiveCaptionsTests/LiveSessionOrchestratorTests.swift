@@ -912,3 +912,14 @@ extension TranscriptionBacklogTests {
         _ = await orchestrator.stop()
     }
 }
+
+@Suite("Default title of a saved session") struct LiveDefaultTitleTests {
+    @Test func saysWhatWasHeard() {
+        let zoom = CapturedApp(bundleID: "us.zoom.xos", name: "Zoom")
+        func label(_ source: CaptureSource) -> String { LiveSessionOrchestrator.sourceLabel(source) }
+        #expect(label(.mic(deviceUID: nil)) == "Microphone")
+        #expect(label(.system) == "All apps")
+        #expect(label(.computer(.chosen([zoom]), microphone: MicrophoneChoice())) == "Mic + Zoom")
+        #expect(label(.computer(.allExcept([zoom]), microphone: nil)) == "All except 1")
+    }
+}

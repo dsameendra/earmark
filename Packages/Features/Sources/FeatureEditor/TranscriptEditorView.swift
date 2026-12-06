@@ -374,6 +374,15 @@ private struct EditorContent: View {
                 WorkspaceTabBar(workspace: workspace, mediaTitle: mediaTitle, showsStageSwitch: !usesColumns)
                 WorkspaceFinalizingBanner(workspace: workspace)
                 WorkspaceNoticeBanner(workspace: workspace)
+                if let captured = model.capturedLabel {
+                    Text("Captured  \(captured)")
+                        .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, DSSpacing.md).padding(.vertical, DSSpacing.xs)
+                        .accessibilityLabel("Captured: \(captured)")
+                        .accessibilityIdentifier("editor.captured")
+                }
             }
             // The stage (slides or video) stays in place across tabs; only the body below it changes.
             content

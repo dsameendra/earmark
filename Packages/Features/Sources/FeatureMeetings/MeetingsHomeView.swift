@@ -123,7 +123,8 @@ struct MeetingMessages: View {
         if let pending = model.pendingRecording {
             RecordingConsentNotice(
                 onAcknowledge: { Task { await model.confirmConsent() } }, onCancel: { model.cancelConsent() },
-                detail: model.policy(for: pending.app).recordVideo ? MeetingSourceText.videoConsentNote : nil
+                detail: model.videoChoice(for: pending.app).isOn
+                    ? MeetingSourceText.videoConsentNote(model.videoChoice(for: pending.app)) : nil
             )
             .accessibilityHint("Acknowledge to start recording \(pending.app.title)")
         }
@@ -199,7 +200,13 @@ struct MeetingHeroCard: View {
             heading(current.app.occurrenceName, app: current.app) {
                 Text(current.phase == .starting ? "Starting…" : "Finishing…")
             }
-            ProgressView().controlSize(.small)
+            HStack(spacing: DSSpacing.md) {
+                ProgressView().controlSize(.small)
+                if current.phase == .starting {
+                    Button("Stop", systemImage: MeetingsSymbol.stop) { Task { await model.stopCapture() } }
+                        .accessibilityIdentifier("meetings.current.stopStarting")
+                }
+            }
         case .failed(let message):
             heading(current.app.occurrenceName, app: current.app) { Text(message).foregroundStyle(DSColor.danger) }
             ForEach(model.captureNotices, id: \.self) { CaptureNoticeRow(notice: $0) }

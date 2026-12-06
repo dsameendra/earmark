@@ -41,8 +41,9 @@ struct MeetingSourceControls: View {
             if model.sourceChoice(for: app).captionLanguage != nil {
                 note("This language is also used for the transcript made after you stop.")
             }
-            if model.policy(for: app).recordVideo {
-                note(MeetingSourceText.videoOnNote(model.videoQuality))
+            if model.videoChoice(for: app).isOn {
+                note(MeetingSourceText.videoOnNote(model.videoChoice(for: app), quality: model.videoQuality))
+                    .accessibilityIdentifier("meetings.sources.video.note")
                 if let free = model.recordingFreeBytes {
                     note(model.videoQuality.roomNote(freeBytes: free))
                         .accessibilityIdentifier("meetings.sources.video.freeSpace")
@@ -119,13 +120,25 @@ struct MeetingSourceControls: View {
     }
 
     private var video: some View {
-        let on = model.policy(for: app).recordVideo
-        return DSMenuField(value: on ? "Meeting window" : "Off") {
-            Picker("Video", selection: Binding(get: { model.policy(for: app).recordVideo }, set: { model.chooseVideo($0, for: app) })) {
-                Text("Off").tag(false).accessibilityIdentifier("meetings.sources.video.off")
-                Text("Meeting window").tag(true).accessibilityIdentifier("meetings.sources.video.meetingWindow")
+        let choice = model.videoChoice(for: app)
+        return DSMenuField(value: choice.title) {
+            Toggle("Off", isOn: Binding(get: { model.videoChoice(for: app) == .off }, set: { _ in model.chooseVideo(false, for: app) }))
+                .accessibilityIdentifier("meetings.sources.video.off")
+            Toggle(
+                "Meeting window",
+                isOn: Binding(
+                    get: { model.videoChoice(for: app) == .meetingWindow }, set: { _ in model.chooseVideo(true, for: app) })
+            )
+            .accessibilityIdentifier("meetings.sources.video.meetingWindow")
+            if case .picked(let pick) = choice {
+                Toggle(pick.label, isOn: .constant(true))
+                    .accessibilityIdentifier("meetings.sources.video.picked")
             }
-            .pickerStyle(.inline).labelsHidden()
+            if model.canPickVideo {
+                Button(MeetingVideoText.chooseSource) { Task { await model.pickVideo(for: app) } }
+                    .accessibilityIdentifier("meetings.sources.video.choose")
+            }
+            Divider()
             Picker("Quality", selection: Binding(get: { model.videoQuality }, set: { model.chooseVideoQuality($0) })) {
                 ForEach(MeetingVideoQuality.allCases, id: \.self) { quality in
                     Text(quality.title).tag(quality).accessibilityIdentifier("meetings.sources.video.quality.\(quality.rawValue)")
@@ -134,7 +147,7 @@ struct MeetingSourceControls: View {
             .pickerStyle(.inline)
         }
         .accessibilityLabel("Video")
-        .accessibilityValue(on ? "Meeting window" : "Off")
+        .accessibilityValue(choice.title)
         .accessibilityIdentifier("meetings.sources.video")
     }
 }

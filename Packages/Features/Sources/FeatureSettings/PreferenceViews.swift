@@ -360,9 +360,12 @@ private struct MeetingAppSection: View {
             )
             .accessibilityIdentifier("settings.meetings.\(id).grace")
             MeetingSourceRows(model: model, app: app)
-            Toggle("Record video", isOn: Binding(get: { policy.recordVideo }, set: { value in model.apply(app) { $0.recordVideo = value } }))
+            Toggle("Record video automatically", isOn: Binding(get: { policy.recordVideo }, set: { value in model.apply(app) { $0.recordVideo = value } }))
                 .accessibilityLabel("Record video for \(app.title)")
                 .accessibilityIdentifier("settings.meetings.\(id).recordVideo")
+            Text(MeetingVideoText.automaticCost)
+                .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                .accessibilityIdentifier("settings.meetings.\(id).videoCost")
             quietHours(policy)
             exclusions(policy)
         }

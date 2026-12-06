@@ -170,6 +170,10 @@ public final class MeetingsModel {
     public private(set) var videoState = MeetingVideoState.off
     public var isRecordingVideo: Bool { videoState == .recording }
     public private(set) var videoQuality = MeetingVideoQuality.suggested()
+    /// What the system picker returned for the next capture of an app. It is used once and not saved.
+    public private(set) var videoPicks: [MeetingApp: MeetingVideoPick] = [:]
+    /// What the running video shows.
+    public private(set) var videoDetail = MeetingVideoDetail()
     /// Free space where recordings go, read with the source choices; `nil` when unknown.
     public private(set) var recordingFreeBytes: Int64?
     /// Notes, chat and slides of the running meeting's transcript. Held here, not by the page, so they carry on when the
@@ -254,6 +258,8 @@ public final class MeetingsModel {
     @ObservationIgnored private var endedWhileStarting: MeetingApp?
     /// The app being started. Detections of other apps meanwhile do not change it.
     @ObservationIgnored private var startingApp: MeetingApp?
+    /// Stop was pressed while the capture was still starting.
+    @ObservationIgnored private var stopRequested = false
     /// A start is between its first suspension and the capture state saying so.
     @ObservationIgnored private var isEnteringCapture = false
     @ObservationIgnored private let sleep: @Sendable (TimeInterval) async throws -> Void
@@ -370,6 +376,7 @@ public final class MeetingsModel {
             group.addTask { await self.watchOverlay() }
             group.addTask { await self.watchChoices() }
             group.addTask { await self.watchVideo() }
+            group.addTask { await self.watchVideoDetail() }
             group.addTask { await self.watchPause() }
         }
     }
@@ -548,17 +555,58 @@ public final class MeetingsModel {
         save { settings in await settings.set(saved, for: SettingsKey.meetingSources(app.rawValue)) }
     }
 
-    /// Window video is the app policy's own switch (the one in Settings > Meetings).
-    public func chooseVideo(_ records: Bool, for app: MeetingApp) {
-        var shown = policy(for: app)
-        shown.recordVideo = records
-        policies[app] = shown
-        save { settings in
-            let key = SettingsKey.meetingPolicy(app.rawValue)
-            var stored = await settings.value(for: key, as: MeetingPolicy.self) ?? MeetingPolicy(app: app)
-            stored.recordVideo = records
-            await settings.set(stored, for: key)
+    /// What a capture the user starts would show: the pick, else the remembered choice, else the automatic setting.
+    public func videoChoice(for app: MeetingApp) -> MeetingVideoChoice {
+        if let pick = videoPicks[app] { return .picked(pick) }
+        switch sourceChoice(for: app).video {
+        case .off: return .off
+        case .meetingWindow: return .meetingWindow
+        case nil: return policy(for: app).recordVideo ? .meetingWindow : .off
         }
+    }
+
+    /// For captures the user starts. The automatic setting is changed only in Settings.
+    public func chooseVideo(_ records: Bool, for app: MeetingApp) {
+        videoPicks[app] = nil
+        change(app) { $0.video = records ? .meetingWindow : .off }
+    }
+
+    /// The system picker is offered: it is wired and its flag is on.
+    public var canPickVideo: Bool { services.videoPicker != nil && services.captureFeatures[.systemContentPicker] }
+
+    private func pickVideoContent() async -> MeetingVideoPick? {
+        guard canPickVideo, let picker = services.videoPicker else { return nil }
+        do {
+            return try await picker.pick()
+        } catch {
+            actionError = "The window picker could not be opened. The video choice is unchanged."
+            return nil
+        }
+    }
+
+    /// "Choose window or screen…" before a capture. Closing the picker changes nothing.
+    public func pickVideo(for app: MeetingApp) async {
+        guard let pick = await pickVideoContent() else { return }
+        videoPicks[app] = pick
+    }
+
+    /// The same while a meeting records: the video changes to what was picked, for this meeting only.
+    public func pickRunningVideo() async {
+        guard isRecording else { return }
+        let started = captureState
+        guard let pick = await pickVideoContent(), captureState == started else { return }
+        await capture?.setVideoSource(.picked(pick))
+    }
+
+    /// "Meeting window" chosen while recording. Never switched to without the user saying so.
+    public func useMeetingWindow() async {
+        guard isRecording else { return }
+        await capture?.setVideoSource(.meetingWindow)
+    }
+
+    private func watchVideoDetail() async {
+        guard let capture else { return }
+        for await next in capture.videoDetails() { videoDetail = next }
     }
 
     /// Saves in the order chosen, and a capture started next waits for it.
@@ -960,6 +1008,8 @@ public final class MeetingsModel {
     }
 
     private func apply(captureState next: MeetingCaptureState) {
+        // Stop was pressed while starting: a late "capturing" is about to be stopped and is not shown.
+        if stopRequested, case .capturing = next { return }
         // A new capture opens its screen again, however the last one was left.
         if case .starting = next { isMeetingScreenDismissed = false }
         if case .capturing = next, !isCapturing, captureState != .starting { isMeetingScreenDismissed = false }
@@ -985,6 +1035,7 @@ public final class MeetingsModel {
             captureChoice = MeetingSourceChoice()
             liveDraftID = nil
             videoState = .off
+            videoDetail = MeetingVideoDetail()
             transcriptionPaused = false
             isCompanionClosed = false
             quickNoteDraft = ""
@@ -1115,7 +1166,7 @@ public final class MeetingsModel {
             if consent.isPending {
                 if automatic {
                     let video = await loadPolicy(app).recordVideo
-                    consentReminderDetail = video ? MeetingSourceText.videoConsentNote : nil
+                    consentReminderDetail = video ? MeetingSourceText.videoConsentNote(.meetingWindow) : nil
                     consentReminder = app
                     await prompter?.remindConsent(app: app, video: video)
                     await consent.acknowledge()
@@ -1126,7 +1177,7 @@ public final class MeetingsModel {
                 }
             }
         }
-        await begin(app, mode: mode, targetBundleID: targetBundleID)
+        await begin(app, mode: mode, targetBundleID: targetBundleID, automatic: automatic)
     }
 
     /// "Stop captions and transcribe this meeting": ends the user's own captions, then gives the meeting its transcript.
@@ -1179,6 +1230,12 @@ public final class MeetingsModel {
 
     /// Stops the capture and opens the finalization flow (the runtime enqueues it).
     public func stopCapture() async {
+        if case .starting = captureState {
+            stopRequested = true
+            captureState = .stopping
+            _ = await capture?.stop()
+            return
+        }
         guard case .capturing = captureState else { return }
         // The name first, while the state still allows it.
         rename(titleDraft)
@@ -1248,7 +1305,30 @@ public final class MeetingsModel {
         CaptureErrorText.message(for: error, microphone: true, computerAudio: true) ?? "Capture was cancelled."
     }
 
-    private func begin(_ app: MeetingApp, mode: MeetingCaptureMode, targetBundleID: String?) async {
+    private func finishStoppedStart() {
+        stopRequested = false
+        usesLiveFallback = false
+        apply(captureState: .idle)
+    }
+
+    /// Live captions standing in for a meeting runtime hear what the meeting's choice says (B-23).
+    private func fallbackConfig(for app: MeetingApp) async -> LiveSessionConfig {
+        let key = SettingsKey.meetingSources(app.rawValue)
+        let choice = await settings.value(for: key, as: MeetingSourceChoice.self) ?? MeetingSourceChoice()
+        let uid = await MicrophonePreference.deviceUID(for: .meetings, store: settings)
+        let source: CaptureSource
+        if choice.computerAudio == .off {
+            source = .mic(deviceUID: uid)
+        } else if choice.microphone {
+            source = .micAndSystem(deviceUID: uid, lanes: true)
+        } else {
+            source = .system
+        }
+        return LiveSessionConfig(source: source, diarize: choice.computerAudio != .off, saveAsTranscript: true)
+    }
+
+    private func begin(_ app: MeetingApp, mode: MeetingCaptureMode, targetBundleID: String?, automatic: Bool = false) async {
+        stopRequested = false
         detections[app]?.isDismissed = true
         lastApp = app
         await prompter?.withdraw(app: app)
@@ -1272,10 +1352,27 @@ public final class MeetingsModel {
             meetingTitle = planned
             titleDraft = planned
             captureTargetBundleID = targetBundleID
+            // An automatic capture follows the automatic setting alone; one the user starts, what they chose.
+            let policy = await loadPolicy(app)
+            policies[app] = policy
+            sources[app] = choice
+            let video: MeetingVideoChoice =
+                automatic ? (policy.recordVideo ? .meetingWindow : .off) : videoChoice(for: app)
+            await capture.setNextVideo(mode.recordsAudio ? video : .off)
+            if stopRequested { return finishStoppedStart() }
             do {
                 try await capture.start(app: app, mode: mode, targetBundleID: targetBundleID)
+                if stopRequested {
+                    // The runtime had not got far enough to hear the stop: stop what it has just started.
+                    finishedTranscriptID = await capture.stop()
+                    finishStoppedStart()
+                    await load()
+                    return
+                }
                 plannedTitles[app] = nil
+                videoPicks[app] = nil
             } catch {
+                if stopRequested { return finishStoppedStart() }
                 actionError = Self.startFailure(error)
                 apply(captureState: .failed(actionError ?? "Capture failed"))
             }
@@ -1293,9 +1390,15 @@ public final class MeetingsModel {
         }
         do {
             usesLiveFallback = true
-            try await live.start(LiveSessionConfig(source: .micAndSystem(deviceUID: nil, lanes: true), diarize: true, saveAsTranscript: true))
+            try await live.start(await fallbackConfig(for: app))
+            if stopRequested {
+                _ = await live.stop()
+                finishStoppedStart()
+                return
+            }
             apply(captureState: .capturing(app, mode: mode, since: clock()))
         } catch {
+            if stopRequested { return finishStoppedStart() }
             usesLiveFallback = false
             actionError = Self.startFailure(error)
             apply(captureState: .failed(actionError ?? "Capture failed"))

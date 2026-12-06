@@ -6,7 +6,7 @@
 
     /// Scripted meetings for `-UseMocks`, so every Meetings state can be shown without a call, a recording or a prompt.
     ///
-    /// - `-EarmarkTestMeetingState detected|failing|recording|transcribing|ending|videoStarting|videoPaused|videoClosed|videoFailed|videoDiskLow`
+    /// - `-EarmarkTestMeetingState detected|failing|starting|recording|transcribing|ending|videoStarting|videoPaused|videoClosed|videoFailed|videoDiskLow`
     /// - `-EarmarkTestMeetings YES` adds past meetings, one of them still being processed.
     @MainActor
     enum MockMeetings {
@@ -32,6 +32,7 @@
             let capture = MockMeetingCapture(scenario: state, draft: draft.id)
             services.meetingCapture = capture
             services.live = MockMeetingLive(capture: capture)
+            services.videoPicker = MockVideoPicker()
             services.meetingDetector = MockMeetingDetector(scenario: state)
             return transcripts
         }
@@ -74,6 +75,7 @@
                 switch scenario {
                 case "recording", "ending", "videoStarting", "videoPaused", "videoClosed", "videoFailed", "videoDiskLow": .capturing(.zoom, mode: .transcribeAndRecord, since: since)
                 case "transcribing": .capturing(.zoom, mode: .transcribeOnly, since: since)
+                case "starting": .starting
                 default: .idle
                 }
             current = OSAllocatedUnfairLock(initialState: first)
@@ -132,6 +134,18 @@
             videoBus.send(next)
         }
 
+        private let detailBus = FeatureSupport.Broadcaster<MeetingVideoDetail>()
+
+        func setVideoSource(_ choice: MeetingVideoChoice) async {
+            detailBus.send(MeetingVideoDetail(source: choice, bytes: 48_000_000))
+            await setVideo(choice.isOn)
+        }
+
+        func videoDetails() -> AsyncStream<MeetingVideoDetail> {
+            let source: MeetingVideoChoice = video.withLock { $0 }.isOn ? .meetingWindow : .off
+            return detailBus.stream(initial: MeetingVideoDetail(source: source, shown: "Zoom window"))
+        }
+
         func levels() async -> MeetingLevels? { isCapturing ? MeetingLevels(microphone: 0.44, computer: 0.66) : nil }
 
         func ownsLiveSession() async -> Bool { isCapturing }
@@ -150,6 +164,11 @@
                 }
             }
         }
+    }
+
+    /// The system picker, scripted: a window is chosen at once.
+    struct MockVideoPicker: MeetingVideoPicking {
+        func pick() async throws -> MeetingVideoPick? { MeetingVideoPick(label: "Keynote window") }
     }
 
     /// A live session that is the mock meeting's own transcript while it captures.

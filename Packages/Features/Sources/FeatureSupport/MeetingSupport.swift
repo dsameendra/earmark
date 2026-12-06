@@ -91,13 +91,13 @@ public enum MeetingVideoState: Sendable, Equatable {
         case .starting: "Starting video"
         case .recording: "Recording video"
         case .paused: "Video paused: window minimised"
-        case .windowClosed: "Window closed"
+        case .windowClosed: "Window closed: choose again"
         case .failed: "Video failed"
         case .diskLow: "Disk low"
         }
     }
 
-    /// Video is on its way or running: the control reads "Meeting window".
+    /// Video is on its way or running: the control reads what is recorded.
     public var isOn: Bool {
         switch self {
         case .starting, .recording, .paused: true
@@ -108,8 +108,8 @@ public enum MeetingVideoState: Sendable, Equatable {
     /// What went wrong, in a sentence. Audio is still recording in every one of these.
     public var problem: String? {
         switch self {
-        case .paused: "The meeting window is minimised or hidden. Video continues when it returns; audio is still recording."
-        case .windowClosed: "The meeting window was closed. Audio is still recording."
+        case .paused: "The recorded window is minimised or hidden. Video continues when it returns; audio is still recording."
+        case .windowClosed: "The recorded window was closed. Audio is still recording."
         case .failed(let reason): reason + " Audio is still recording."
         case .diskLow: "The disk is getting full, so video stopped. Audio is still recording."
         case .off, .starting, .recording, .unavailable: nil
@@ -143,6 +143,13 @@ public enum MeetingVideoQuality: String, Codable, Sendable, CaseIterable {
         }
     }
     /// Bits a second.
+    public var framesPerSecond: Int {
+        switch self {
+        case .small: 8
+        case .standard: 15
+        case .sharp: 30
+        }
+    }
     public var bitRate: Int {
         switch self {
         case .small: 800_000
@@ -205,8 +212,7 @@ extension MeetingApp {
     }
 }
 
-/// What a meeting capture listens to, remembered per app. Video is not here: it is the app policy's `recordVideo`, so
-/// Settings and the Meetings screen always show the same value.
+/// What a meeting capture listens to and shows, remembered per app.
 public struct MeetingSourceChoice: Codable, Sendable, Equatable {
     /// The three simple choices; ``custom`` refines `meetingApp` with other apps, so a value read by an older build
     /// still means something no wider.
@@ -221,13 +227,18 @@ public struct MeetingSourceChoice: Codable, Sendable, Equatable {
     public var captionLanguage: LanguageMode?
     public init(
         computerAudio: ComputerAudio = .meetingApp, microphone: Bool = true, captionLanguage: LanguageMode? = nil,
-        custom: AppCore.ComputerAudio? = nil
+        custom: AppCore.ComputerAudio? = nil, video: Video? = nil
     ) {
+        self.video = video
         self.custom = custom
         self.computerAudio = computerAudio
         self.microphone = microphone
         self.captionLanguage = captionLanguage
     }
+    /// Video for captures the user starts. `nil` follows the app's automatic setting (`MeetingPolicy.recordVideo`),
+    /// which alone decides what an automatic capture does.
+    public var video: Video?
+    public enum Video: String, Codable, Sendable { case off, meetingWindow }
     /// A capture needs at least one audio part.
     public var isValid: Bool { microphone || computerAudio != .off }
 
@@ -262,7 +273,7 @@ public struct MeetingSourceChoice: Codable, Sendable, Equatable {
         app.isBrowserCall && targetBundleID == nil && computerAudio == .meetingApp && custom == nil
     }
 
-    private enum CodingKeys: String, CodingKey { case computerAudio, microphone, captionLanguage, custom }
+    private enum CodingKeys: String, CodingKey { case computerAudio, microphone, captionLanguage, custom, video }
     /// A value saved before a field existed keeps what it did say.
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -270,6 +281,7 @@ public struct MeetingSourceChoice: Codable, Sendable, Equatable {
         microphone = try values.decodeIfPresent(Bool.self, forKey: .microphone) ?? true
         captionLanguage = try values.decodeIfPresent(LanguageMode.self, forKey: .captionLanguage)
         custom = try values.decodeIfPresent(AppCore.ComputerAudio.self, forKey: .custom)
+        video = try values.decodeIfPresent(Video.self, forKey: .video)
     }
 }
 
@@ -300,6 +312,12 @@ public protocol MeetingCapturing: Sendable {
     func videoStates() -> AsyncStream<MeetingVideoState>
     /// Turns window video on or off for this meeting only. On again after a problem tries the window again.
     func setVideo(_ on: Bool) async
+    /// What the next capture's video shows. Said before `start`.
+    func setNextVideo(_ choice: MeetingVideoChoice) async
+    /// Changes what the running meeting's video shows, only ever on the user's word.
+    func setVideoSource(_ choice: MeetingVideoChoice) async
+    /// What the running video shows; the current value, then every change.
+    func videoDetails() -> AsyncStream<MeetingVideoDetail>
     /// `nil` when levels are not known (nothing is being recorded).
     func levels() async -> MeetingLevels?
     /// The newest picture of the video being recorded, as PNG; `nil` unless video is recording.
@@ -325,6 +343,9 @@ extension MeetingCapturing {
     public func setTitle(_ title: String?) async {}
     public func videoStates() -> AsyncStream<MeetingVideoState> { AsyncStream { $0.finish() } }
     public func setVideo(_ on: Bool) async {}
+    public func setNextVideo(_ choice: MeetingVideoChoice) async {}
+    public func setVideoSource(_ choice: MeetingVideoChoice) async { await setVideo(choice.isOn) }
+    public func videoDetails() -> AsyncStream<MeetingVideoDetail> { AsyncStream { $0.finish() } }
     public func levels() async -> MeetingLevels? { nil }
     public func bookmarkMoment() async {}
     public func videoFrame() async -> Data? { nil }

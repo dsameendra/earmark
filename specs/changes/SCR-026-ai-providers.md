@@ -1,6 +1,6 @@
 # SCR-026: AI providers for summaries and chat
 
-Status: **approved with the plan, 2026-12-06**
+Status: **approved with the plan, 2026-12-06; contracts applied in code on `feature/1.2.4-ai` (phase A0)**
 Reason: [1.2.4 AI providers plan](../releases/1.2.4/ai-providers.md), [ADR-011](../adr/ADR-011-ai-providers.md). Amends [SCR-021](SCR-021-intelligence-and-chat.md) and PROD-AC-01.
 
 ## Change
@@ -343,6 +343,16 @@ WHEN the app runs THE SYSTEM SHALL make no network request except model download
 ## Tests
 
 `AIProvidersTests` (coding, `AIFeatures`), service tests for routing, consent and errors in `Intelligence`, updated mocks and UI tests. Built with Xcode 26 and 27.
+
+## Applied (feature/1.2.4-ai)
+
+`AIProviders.swift` is as written above (only an `init` re-wrapped). The `Workspace.swift` changes are as written. Every caller in the breakage table was updated, and the compiler found no others. Decisions made while applying:
+
+- **Consent comes before every request**, including `verify`, `models` and `setKey`: without current consent they return the `consentNeeded` status or throw it, and send nothing. This is stricter than the PROD-AC-01 wording allows (it permits user-started key checks) and follows "no request leaves the Mac without current consent". The interface asks for consent first, then the key.
+- `AIRoute.model` is stored as nil by the pickers; the model is read from `AISettingsKey.model(provider, purpose)` (else the suggested one) when a request starts, and the route recorded with the answer holds the model that was used.
+- `AIProviderManaging.providers()` lists only providers that are allowed by `AIFeatures` **and** implemented; the command-line providers are not implemented yet.
+- `WorkspaceModel` keeps `availability`/`languageSupported` for summaries and adds `chatAvailability`/`chatLanguageSupported`, because the two purposes can use different providers.
+- Provider failures are always `IntelligenceError.unavailable(.provider(…))`, never `.failed`, so the files path in `Summarizer` (which tolerates `.failed`) cannot drop attached files because of one.
 
 ## Not included
 

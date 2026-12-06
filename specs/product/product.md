@@ -54,7 +54,7 @@ Mac App Store (non-sandboxed by necessity); cloud sync; iOS/iPadOS; Webex detect
 | `ONB` | Onboarding | Welcome → languages → recommended model → just-in-time permissions → menu bar tour |
 
 ## 6. Headline acceptance criteria (EARS, product level)
-- **PROD-AC-01** WHEN the app runs THE SYSTEM SHALL make no network request except model downloads and update checks/downloads initiated by the user, or automatic update checks after explicit opt-in. Audio, transcripts and voice embeddings SHALL stay on device.
+- **PROD-AC-01** WHEN the app runs THE SYSTEM SHALL make no network request except model downloads and update checks/downloads initiated by the user, automatic update checks after explicit opt-in, and requests to an AI provider the user set up and consented to (including key and sign-in checks the user starts). Audio, video and voice embeddings SHALL stay on device. Transcript, note and file text SHALL leave the device only for that provider. (Amended by SCR-026, replacing the wording amended by SCR-006.)
 - **PROD-AC-02** WHEN a file transcription engine fails THE SYSTEM SHALL mark the job failed with a retry action and SHALL NOT terminate the app.
 - **PROD-AC-03** WHEN the app is force-quit during a job THE SYSTEM SHALL resume from the last checkpointed chunk on next launch.
 - **PROD-AC-04** WHEN Reduce Transparency is enabled THE SYSTEM SHALL render glass surfaces as solid.

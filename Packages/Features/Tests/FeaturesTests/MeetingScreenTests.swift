@@ -176,9 +176,9 @@ struct MeetingScreenTests {
         func description() -> String { MeetingRowInfo(meeting: meeting, title: "x").capturesDescription }
         #expect(description() == "Mic + system audio")
         meeting.capturedAudio = CapturedAudioInfo(microphone: true, computerAudio: .chosen([CapturedApp(bundleID: "z", name: "Zoom")]))
-        #expect(description() == "Mic + Zoom audio")
+        #expect(description() == "Mic + Zoom")
         meeting.capturedAudio = CapturedAudioInfo(microphone: true, computerAudio: .allApps)
-        #expect(description() == "Mic + all system audio")
+        #expect(description() == "Mic + all apps")
         meeting.recording = Recording(tracks: [RecordingTrack(role: .mic, relativePath: "mic.caf")])
         #expect(description() == "Mic only")
     }

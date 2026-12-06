@@ -152,19 +152,24 @@ struct SourceField<Content: View>: View {
     }
 }
 
-/// The source picker in a popover: the meeting app (default) or all apps.
+/// The computer-audio control: a button that opens the source picker.
 struct ComputerAudioControl: View {
     let model: MeetingsModel
     let app: MeetingApp
     let targetBundleID: String?
-    @State private var isPresented = false
+    /// The running meeting: the change applies to it alone.
+    var running = false
+    var identifier = "meetings.sources.computer"
+    @State private var picker: SourcePickerModel?
 
-    private var selected: MeetingSourceChoice.ComputerAudio { model.sourceChoice(for: app).computerAudio }
+    private var name: String {
+        if running { return AudioSourceText.computerName(model.runningAudio) }
+        return MeetingSourceText.computerAudioName(model.sourceChoice(for: app), app: app, targetBundleID: targetBundleID)
+    }
 
     var body: some View {
-        let name = MeetingSourceText.computerAudioName(selected, app: app, targetBundleID: targetBundleID)
         Button {
-            isPresented.toggle()
+            picker = picker == nil ? model.makeSourcePicker(app, targetBundleID: targetBundleID, running: running) : nil
         } label: {
             HStack(spacing: DSSpacing.sm) {
                 Text(name).font(DSTypography.body).foregroundStyle(DSColor.primaryText).lineLimit(1)
@@ -181,10 +186,45 @@ struct ComputerAudioControl: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Computer audio")
         .accessibilityValue(name)
-        .accessibilityIdentifier("meetings.sources.computer")
-        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
-            ComputerAudioChoices(model: model, app: app, targetBundleID: targetBundleID) { isPresented = false }
+        .accessibilityIdentifier(identifier)
+        .popover(isPresented: Binding(get: { picker != nil }, set: { if !$0 { picker = nil } }), arrowEdge: .bottom) {
+            if let picker {
+                MeetingPickerContent(model: model, picker: picker, app: app, targetBundleID: targetBundleID, running: running) {
+                    self.picker = nil
+                }
+            }
         }
+    }
+}
+
+/// The popover's content: the shared picker, with what the choice means for a meeting.
+struct MeetingPickerContent: View {
+    let model: MeetingsModel
+    let picker: SourcePickerModel
+    let app: MeetingApp
+    let targetBundleID: String?
+    let running: Bool
+    let dismiss: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DSSpacing.sm) {
+            SourcePickerView(model: picker) {
+                dismiss()
+                Task { await model.finishSourcePicker(picker, app: app, targetBundleID: targetBundleID, running: running) }
+            }
+            Text(footnote).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(DSSpacing.md)
+        .frame(width: 320, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("meetings.sources.computer.picker")
+    }
+
+    private var footnote: String {
+        if running { return "Applies to this meeting only. Recording and live transcript switch together; any gap is kept as silence." }
+        guard model.transcriptFollowsChoice else { return "The live transcript hears all computer audio." }
+        return "Recording and live transcript use the same audio."
     }
 }
 
@@ -194,69 +234,26 @@ struct RecordsLine: View {
     let app: MeetingApp
     let targetBundleID: String?
     let identifier: String
-    @State private var isPresented = false
+    @State private var picker: SourcePickerModel?
 
     var body: some View {
         HStack(spacing: DSSpacing.xs) {
             Text(MeetingSourceText.records(model.sourceChoice(for: app), app: app, targetBundleID: targetBundleID))
                 .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
                 .accessibilityIdentifier(identifier)
-            Button("Change") { isPresented.toggle() }
-                .buttonStyle(.link).font(DSTypography.caption)
-                .accessibilityLabel("Change the computer audio for \(app.title)")
-                .accessibilityIdentifier(identifier + ".change")
-                .popover(isPresented: $isPresented, arrowEdge: .bottom) {
-                    ComputerAudioChoices(model: model, app: app, targetBundleID: targetBundleID) { isPresented = false }
-                }
-        }
-    }
-}
-
-/// The popover's content: what the next capture of this app hears.
-struct ComputerAudioChoices: View {
-    let model: MeetingsModel
-    let app: MeetingApp
-    let targetBundleID: String?
-    let dismiss: () -> Void
-
-    private var selected: MeetingSourceChoice.ComputerAudio { model.sourceChoice(for: app).computerAudio }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: DSSpacing.sm) {
-            Text("Computer audio").font(DSTypography.headline).accessibilityAddTraits(.isHeader)
-            choice(.meetingApp, MeetingSourceText.meetingAppName(app, targetBundleID: targetBundleID))
-            choice(.allApps, "All apps")
-            choice(.off, "Off")
-            Divider()
-            Text(
-                MeetingSourceText.note(
-                    model.sourceChoice(for: app), app: app, targetBundleID: targetBundleID,
-                    followsChoice: model.transcriptFollowsChoice))
-                .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(DSSpacing.md)
-        .frame(width: 280, alignment: .leading)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("meetings.sources.computer.picker")
-    }
-
-    private func choice(_ value: MeetingSourceChoice.ComputerAudio, _ title: String) -> some View {
-        Button {
-            model.chooseComputerAudio(value, for: app)
-            dismiss()
-        } label: {
-            HStack(spacing: DSSpacing.sm) {
-                Image(systemName: selected == value ? "largecircle.fill.circle" : "circle")  // stock-chrome: radio indicator
-                    .foregroundStyle(selected == value ? DSColor.accent : DSColor.secondaryText)
-                Text(title).font(DSTypography.body)
-                Spacer(minLength: 0)
+            Button("Change") {
+                picker = picker == nil ? model.makeSourcePicker(app, targetBundleID: targetBundleID, running: false) : nil
             }
-            .frame(minHeight: DSLayout.minControlHeight)
-            .contentShape(Rectangle())
+            .buttonStyle(.link).font(DSTypography.caption)
+            .accessibilityLabel("Change the computer audio for \(app.title)")
+            .accessibilityIdentifier(identifier + ".change")
+            .popover(isPresented: Binding(get: { picker != nil }, set: { if !$0 { picker = nil } }), arrowEdge: .bottom) {
+                if let picker {
+                    MeetingPickerContent(model: model, picker: picker, app: app, targetBundleID: targetBundleID, running: false) {
+                        self.picker = nil
+                    }
+                }
+            }
         }
-        .buttonStyle(.dsHover(shape: .rounded(DSRadius.small)))
-        .accessibilityAddTraits(selected == value ? .isSelected : [])
-        .accessibilityIdentifier("meetings.sources.computer.\(value.rawValue)")
     }
 }

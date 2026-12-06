@@ -1,6 +1,7 @@
 import AppCore
 import Darwin
 import Foundation
+import Synchronization
 
 /// Creates the audio sources a meeting recording uses (backed by `AudioCapture`'s mic and app/system sources).
 public protocol MeetingAudioSourceProviding: Sendable {
@@ -23,12 +24,14 @@ public protocol MeetingAudioSourceProviding: Sendable {
     func captionLanguage(for app: MeetingApp) -> LanguageMode?
     /// True when the live transcript hears the meeting's computer-audio choice through the recording's own captures (N7).
     var transcriptFollowsMeetingChoice: Bool { get }
-    /// True when the computer audio asked for `app` rests on a guess at which app that is (an unknown browser).
-    func computerAudioIsGuessed(for app: MeetingApp) -> Bool
     /// While true, live-caption lanes being created are taken from the recording's captures.
     func shareCapturesWithCaptions(_ on: Bool) async
     /// The meeting is over: its captures are not handed out again.
     func endSharedCaptures() async
+    /// Changes what a running computer-audio source of these hears.
+    func retarget(_ source: any AudioSource, to audio: ComputerAudio) async throws
+    /// Builds that source's capture again now.
+    func retry(_ source: any AudioSource) async
 }
 
 extension MeetingAudioSourceProviding {
@@ -39,9 +42,15 @@ extension MeetingAudioSourceProviding {
     public func capturedAudio(for app: MeetingApp) -> CapturedAudioInfo? { nil }
     public func captionLanguage(for app: MeetingApp) -> LanguageMode? { nil }
     public var transcriptFollowsMeetingChoice: Bool { false }
-    public func computerAudioIsGuessed(for app: MeetingApp) -> Bool { false }
     public func shareCapturesWithCaptions(_ on: Bool) async {}
     public func endSharedCaptures() async {}
+    public func retarget(_ source: any AudioSource, to audio: ComputerAudio) async throws {
+        guard let source = source as? any RetargetableAudioSource else {
+            throw AppError.other("The audio source cannot be changed in this session.")
+        }
+        try await source.retarget(to: audio)
+    }
+    public func retry(_ source: any AudioSource) async {}
 
     /// Which audio parts are on for `app`: both unless what is asked for says otherwise.
     func audioParts(for app: MeetingApp) -> (microphone: Bool, computer: Bool) {
@@ -106,6 +115,8 @@ public actor MeetingSessionController {
         /// Follows the computer-audio source's health. Cancelled before the sources are stopped, so our own stop is not
         /// reported as a failure.
         var remoteWatcher: Task<Void, Never>?
+        /// Quiet is news only for chosen apps; the watcher asks, because the choice can change.
+        var quietIsNews = QuietIsNews()
         /// The same for the microphone.
         var micWatcher: Task<Void, Never>?
         /// When capture actually began; bookmark times and the recording timeline are measured from here, not from the
@@ -327,9 +338,8 @@ public actor MeetingSessionController {
         let started = startedAt ?? clock.now()
         // A transcribe-only meeting has the live transcript alone, whose computer audio is everything.
         let everything: ComputerAudio? = parts.computer ? .allApps : nil
-        // With N7 the transcript hears the choice too, so it is what a transcribe-only meeting is asked for. A guessed
-        // app is never followed: the transcript keeps hearing everything rather than the wrong browser.
-        let follows = sources.transcriptFollowsMeetingChoice && !sources.computerAudioIsGuessed(for: app)
+        // With N7 the transcript hears the choice too, so it is what a transcribe-only meeting is asked for.
+        let follows = sources.transcriptFollowsMeetingChoice
         let heard =
             record || follows
             ? sources.capturedAudio(for: app) : CapturedAudioInfo(microphone: parts.microphone, computerAudio: everything)
@@ -447,6 +457,35 @@ public actor MeetingSessionController {
             translateTo: captions.translateTo, saveAsTranscript: true)
     }
 
+    /// Changes what this meeting hears from the computer: the recording and a following transcript switch together,
+    /// and the stored description of the meeting follows. Turning computer audio on or off is not possible.
+    public func changeComputerAudio(to audio: ComputerAudio) async throws {
+        let refused = AppError.other("The audio source cannot be changed in this session.")
+        guard let state = active, audio.isValid else { throw refused }
+        let meetingID = state.info.meetingID
+        if let remote = state.remote {
+            try await sources.retarget(remote, to: audio)
+        } else if state.recorder == nil, state.followsChoice, state.startedLive, let live {
+            try await live.changeComputerAudio(to: audio)
+        } else {
+            throw refused
+        }
+        state.quietIsNews.set(audio.mode == .chosenApps)
+        guard var current = active, current.info.meetingID == meetingID else { return }
+        var asked = current.meeting.capturedAudio ?? CapturedAudioInfo(microphone: true, computerAudio: nil)
+        asked.computerAudio = audio
+        current.meeting.capturedAudio = asked
+        active = current
+        try? await meetings.save(current.meeting)
+    }
+
+    /// The Retry of the capture states. False when this meeting has no computer source of its own.
+    public func retryComputerAudio() async -> Bool {
+        guard let remote = active?.remote else { return false }
+        await sources.retry(remote)
+        return true
+    }
+
     /// "Stop captions and transcribe this meeting": the recording that started without a live transcript gets one. The
     /// captions holding the session are stopped because the user asked for exactly that.
     public func attachLiveTranscript() async -> Bool {
@@ -547,7 +586,8 @@ public actor MeetingSessionController {
             if startedAt == nil { startedAt = clock.now() }
             state.remote = remote
             let health = remote.health
-            let everything = remote.tag == .system
+            let quiet = state.quietIsNews
+            quiet.set(remote.tag != .system)
             let notify = broadcaster
             state.remoteWatcher = Task {
                 let states: [AudioSourceHealth] = [.waitingForApp, .quiet, .reconnecting, .permissionSuspected]
@@ -557,7 +597,7 @@ public actor MeetingSessionController {
                     if h == .silent {
                         silent = true
                         notify.send(.remoteAudioSilent)
-                    } else if h == .quiet, everything, !silent {
+                    } else if h == .quiet, !quiet.value, !silent {
                         continue  // nothing playing anywhere is not news
                     } else if states.contains(h) {
                         silent = true
@@ -751,4 +791,11 @@ public actor MeetingSessionController {
     /// Menu bar "Toggle auto-record" for the detected app (MTG-AC-17).
     @discardableResult
     public func toggleAutoRecord(for app: MeetingApp) async -> MeetingPolicy { await policies.toggleAutoRecord(for: app) }
+}
+
+/// Whether a quiet computer source is worth saying: only for chosen apps.
+private final class QuietIsNews: Sendable {
+    private let flag = Mutex(false)
+    var value: Bool { flag.withLock { $0 } }
+    func set(_ on: Bool) { flag.withLock { $0 = on } }
 }

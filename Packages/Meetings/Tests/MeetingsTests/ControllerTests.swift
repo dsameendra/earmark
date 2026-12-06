@@ -44,8 +44,8 @@ private final class FakeSources: MeetingAudioSourceProviding {
     let follows = Mutex(false)
     let sharing = Mutex<[String]>([])
     var transcriptFollowsMeetingChoice: Bool { follows.withLock { $0 } }
-    let guessed = Mutex(false)
-    func computerAudioIsGuessed(for app: MeetingApp) -> Bool { guessed.withLock { $0 } }
+    let retargets = Mutex<[ComputerAudio]>([])
+    func retarget(_ source: any AudioSource, to audio: ComputerAudio) async throws { retargets.withLock { $0.append(audio) } }
     func shareCapturesWithCaptions(_ on: Bool) async { sharing.withLock { $0.append(on ? "lend" : "stop lending") } }
     func endSharedCaptures() async { sharing.withLock { $0.append("end") } }
     func capturedAudio(for app: MeetingApp) -> CapturedAudioInfo? { asked.withLock { $0 } }
@@ -496,19 +496,33 @@ struct ControllerTests {
         #expect(told == expected)
     }
 
-    @Test("a guessed browser is never followed: the transcript hears everything, from its own capture")
-    func guessedAppIsNotFollowed() async {
+    @Test("an unknown browser is waited for: the transcript hears nothing else from the computer")
+    func unknownBrowserIsNeverWidened() async {
         let rig = Rig()
         rig.sources.follows.withLock { $0 = true }
-        rig.sources.guessed.withLock { $0 = true }
-        rig.sources.asked.withLock { $0 = Self.zoomOnly }
+        rig.sources.asked.withLock { $0 = CapturedAudioInfo(microphone: true, computerAudio: .chosen([])) }
         await rig.controller.startSession(app: .zoom, transcribe: true, record: true)
-        guard case .micAndSystem = rig.live.configs.withLock({ $0 }).last?.source else {
-            Issue.record("expected all computer audio")
+        guard case .computer(let audio, _) = rig.live.configs.withLock({ $0 }).last?.source else {
+            Issue.record("expected the waiting computer lane")
             return
         }
-        let told = rig.sources.sharing.withLock { $0 }
-        #expect(!told.contains("lend"))
+        #expect(audio == .chosen([]))
+        await rig.controller.stopSession()
+    }
+
+    @Test("changing the source mid-meeting retargets the recording and is remembered on the meeting")
+    func changeSourceWhileRecording() async throws {
+        let rig = Rig()
+        rig.sources.follows.withLock { $0 = true }
+        rig.sources.asked.withLock { $0 = Self.zoomOnly }
+        await rig.controller.startSession(app: .zoom, transcribe: true, record: true)
+        let chrome = ComputerAudio.chosen([CapturedApp(bundleID: "com.google.Chrome", name: "Google Chrome")])
+        try await rig.controller.changeComputerAudio(to: chrome)
+        #expect(rig.sources.retargets.withLock { $0 } == [chrome])
+        await #expect(throws: AppError.self) { try await rig.controller.changeComputerAudio(to: .chosen([])) }
+        let id = try #require(await rig.controller.currentMeetingID)
+        let saved = try await rig.meetings.meetings().first { $0.id == id }
+        #expect(saved?.capturedAudio?.computerAudio == chrome)
         await rig.controller.stopSession()
     }
 

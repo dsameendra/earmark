@@ -119,3 +119,25 @@ private let music = CapturedApp(bundleID: "com.apple.Music", name: "Music")
         #expect(CaptureErrorText.startMessage(for: AppError.deviceUnavailable, selection: only) == "Earmark could not capture the audio of Zoom.")
     }
 }
+
+@Suite("Meeting source choice") struct MeetingSourceChoiceCustomTests {
+    @Test func theMeetingAppStaysSimpleAndOtherAppsAreKeptBesideIt() throws {
+        var choice = MeetingSourceChoice()
+        choice.choose(.chosen(MeetingApp.zoom.knownMeetingApps), meetingApps: MeetingApp.zoom.knownMeetingApps)
+        #expect(choice.computerAudio == .meetingApp && choice.custom == nil)
+        choice.choose(.chosen([zoom, chrome]), meetingApps: MeetingApp.zoom.knownMeetingApps)
+        #expect(choice.computerAudio == .meetingApp && choice.resolved(meetingApps: []) == .chosen([zoom, chrome]))
+        let stored = try JSONDecoder().decode(MeetingSourceChoice.self, from: JSONEncoder().encode(choice))
+        #expect(stored == choice)
+        choice.choose(nil, meetingApps: [])
+        #expect(choice.computerAudio == .off && choice.custom == nil)
+    }
+
+    @Test func anUnknownBrowserIsAskedForAndNeverGuessed() {
+        let choice = MeetingSourceChoice()
+        #expect(MeetingApp.meet.knownMeetingApps.isEmpty)
+        #expect(choice.needsBrowser(app: .browser, targetBundleID: nil))
+        #expect(choice.resolved(meetingApps: []) == .chosen([]))
+        #expect(!choice.needsBrowser(app: .meet, targetBundleID: "com.google.Chrome"))
+    }
+}

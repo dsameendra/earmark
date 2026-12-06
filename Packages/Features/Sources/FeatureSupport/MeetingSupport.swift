@@ -191,18 +191,39 @@ public struct MeetingLevels: Sendable, Equatable {
     }
 }
 
+extension MeetingApp {
+    public var isBrowserCall: Bool { self == .meet || self == .browser }
+
+    /// The app a native meeting runs in. Empty for a browser call, whose browser is never guessed (plan 3.5).
+    public var knownMeetingApps: [CapturedApp] {
+        switch self {
+        case .zoom: [CapturedApp(bundleID: "us.zoom.xos", name: title)]
+        case .teams: [CapturedApp(bundleID: "com.microsoft.teams2", name: title)]
+        case .discord: [CapturedApp(bundleID: "com.hnc.Discord", name: title)]
+        case .meet, .browser: []
+        }
+    }
+}
+
 /// What a meeting capture listens to, remembered per app. Video is not here: it is the app policy's `recordVideo`, so
 /// Settings and the Meetings screen always show the same value.
 public struct MeetingSourceChoice: Codable, Sendable, Equatable {
-    /// Only the choices proven to work today. Several apps wait for per-app audio (plan Stage 2).
+    /// The three simple choices; ``custom`` refines `meetingApp` with other apps, so a value read by an older build
+    /// still means something no wider.
     public enum ComputerAudio: String, Codable, Sendable, CaseIterable {
         case meetingApp, allApps, off
     }
     public var computerAudio: ComputerAudio
+    /// Apps picked instead of the meeting app (or everything but them); only with `computerAudio == .meetingApp`.
+    public var custom: AppCore.ComputerAudio?
     public var microphone: Bool
     /// The spoken language of this app's meetings; `nil` follows Settings.
     public var captionLanguage: LanguageMode?
-    public init(computerAudio: ComputerAudio = .meetingApp, microphone: Bool = true, captionLanguage: LanguageMode? = nil) {
+    public init(
+        computerAudio: ComputerAudio = .meetingApp, microphone: Bool = true, captionLanguage: LanguageMode? = nil,
+        custom: AppCore.ComputerAudio? = nil
+    ) {
+        self.custom = custom
         self.computerAudio = computerAudio
         self.microphone = microphone
         self.captionLanguage = captionLanguage
@@ -210,13 +231,45 @@ public struct MeetingSourceChoice: Codable, Sendable, Equatable {
     /// A capture needs at least one audio part.
     public var isValid: Bool { microphone || computerAudio != .off }
 
-    private enum CodingKeys: String, CodingKey { case computerAudio, microphone, captionLanguage }
+    /// What is asked of the computer; nil when it is off. An empty chosen list means the browser is not known: nothing
+    /// is heard from the computer until one is chosen.
+    public func resolved(meetingApps: [CapturedApp]) -> AppCore.ComputerAudio? {
+        switch computerAudio {
+        case .off: nil
+        case .allApps: .allApps
+        case .meetingApp: custom ?? AppCore.ComputerAudio.chosen(meetingApps)
+        }
+    }
+
+    /// Stores a choice made in the picker, as simply as it can be said.
+    public mutating func choose(_ audio: AppCore.ComputerAudio?, meetingApps: [CapturedApp]) {
+        custom = nil
+        guard let audio else {
+            computerAudio = .off
+            return
+        }
+        if audio.mode == .allApps {
+            computerAudio = .allApps
+            return
+        }
+        computerAudio = .meetingApp
+        let same = audio.mode == .chosenApps && audio.apps.map(\.bundleID) == meetingApps.map(\.bundleID)
+        if !same { custom = audio }
+    }
+
+    /// A browser call whose browser is neither known nor chosen.
+    public func needsBrowser(app: MeetingApp, targetBundleID: String?) -> Bool {
+        app.isBrowserCall && targetBundleID == nil && computerAudio == .meetingApp && custom == nil
+    }
+
+    private enum CodingKeys: String, CodingKey { case computerAudio, microphone, captionLanguage, custom }
     /// A value saved before a field existed keeps what it did say.
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         computerAudio = try values.decodeIfPresent(ComputerAudio.self, forKey: .computerAudio) ?? .meetingApp
         microphone = try values.decodeIfPresent(Bool.self, forKey: .microphone) ?? true
         captionLanguage = try values.decodeIfPresent(LanguageMode.self, forKey: .captionLanguage)
+        custom = try values.decodeIfPresent(AppCore.ComputerAudio.self, forKey: .custom)
     }
 }
 
@@ -290,6 +343,10 @@ extension MeetingCapturing {
 /// Notices that report a change rather than a fault, so they are not shown as warnings.
 public enum MeetingNotice {
     public static let microphoneChanged = "The microphone changed. Capture continues with the current input device."
+
+    /// A browser call whose browser Earmark cannot tell: the computer lane waits, and nothing else is heard.
+    public static let unknownBrowser =
+        "Earmark can't tell which browser the call is in, so only your microphone is captured. Choose the browser."
 
     /// A changed microphone, a quiet source and one not open yet are states, not faults.
     public static func isNeutral(_ notice: String) -> Bool {

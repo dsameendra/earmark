@@ -52,10 +52,11 @@ public struct MeetingRowInfo: Identifiable, Equatable, Sendable {
     /// What the computer-audio track was asked to hear (SCR-022); nil for older meetings.
     private var computerAudioName: String? {
         guard let audio = meeting.capturedAudio?.computerAudio else { return nil }
+        let names = audio.apps.map(AudioSourceText.name(of:)).joined(separator: ", ")
         switch audio.mode {
-        case .allApps: return "all system audio"
-        case .chosenApps: return audio.apps.isEmpty ? nil : audio.apps.map(\.name).joined(separator: ", ") + " audio"
-        case .allExcept: return nil
+        case .allApps: return "all apps"
+        case .chosenApps: return audio.apps.isEmpty ? nil : names
+        case .allExcept: return audio.apps.isEmpty ? "all apps" : "all apps except \(names)"
         }
     }
 
@@ -194,6 +195,9 @@ public final class MeetingsModel {
         guard !isMeetingScreenDismissed else { return false }
         return isCapturing || (captureState == .stopping && liveDraftID != nil)
     }
+
+    /// What the running meeting hears and what is happening with it.
+    public private(set) var captureStatus = LiveCaptureStatus()
 
     /// The browser chosen for the running capture, for the source labels.
     public private(set) var captureTargetBundleID: String?
@@ -357,6 +361,7 @@ public final class MeetingsModel {
             group.addTask { await self.watchResponses() }
             group.addTask { await self.watchCapture() }
             group.addTask { await self.watchNotices() }
+            group.addTask { await self.watchCaptureStatus() }
             group.addTask { await self.watchLines() }
             group.addTask { await self.watchLive() }
             group.addTask { await self.watchScans() }
@@ -473,7 +478,57 @@ public final class MeetingsModel {
     }
 
     public func chooseComputerAudio(_ audio: MeetingSourceChoice.ComputerAudio, for app: MeetingApp) {
-        change(app) { $0.computerAudio = audio }
+        change(app) {
+            $0.computerAudio = audio
+            $0.custom = nil
+        }
+    }
+
+    /// The meeting app as a choice: the detected or listed browser, else the app itself; empty for an unknown browser.
+    private func meetingApps(_ app: MeetingApp, targetBundleID: String?) -> [CapturedApp] {
+        guard let targetBundleID else { return app.knownMeetingApps }
+        return [CapturedApp(bundleID: targetBundleID, name: MeetingSourceText.meetingAppName(app, targetBundleID: targetBundleID))]
+    }
+
+    /// The picker for the next capture of `app`, with the meeting app preselected, or for the running meeting.
+    func makeSourcePicker(_ app: MeetingApp, targetBundleID: String?, running: Bool) -> SourcePickerModel {
+        let audio =
+            running
+            ? runningAudio
+            : sourceChoice(for: app).resolved(meetingApps: meetingApps(app, targetBundleID: targetBundleID))
+        return SourcePickerModel(
+            selection: LiveSourceSelection(microphone: false, computerAudio: audio), listing: services.audioApps, settings: settings,
+            features: services.captureFeatures, showsMicrophone: false, isRunning: running)
+    }
+
+    /// Done in the picker. While a meeting runs the change applies to that meeting only.
+    func finishSourcePicker(_ picker: SourcePickerModel, app: MeetingApp, targetBundleID: String?, running: Bool) async {
+        guard picker.canFinish else { return }
+        await picker.remember()
+        let audio = picker.computerAudio
+        guard running else {
+            let apps = meetingApps(app, targetBundleID: targetBundleID)
+            change(app) { $0.choose(audio, meetingApps: apps) }
+            return
+        }
+        guard let audio, audio != runningAudio else { return }
+        do {
+            try await capture?.changeComputerAudio(to: audio)
+        } catch {
+            actionError = "The source could not be changed. The meeting carries on with what it had."
+        }
+    }
+
+    /// What the running meeting hears from the computer.
+    var runningAudio: AppCore.ComputerAudio? { captureStatus.selection?.computerAudio }
+
+    func retryComputerAudio() async { await capture?.retryComputerAudio() }
+
+    var systemAudioSettingsURL: URL { services.permissions.settingsURL(for: .systemAudioRecording) }
+
+    private func watchCaptureStatus() async {
+        guard let capture else { return }
+        for await next in capture.captureStatus() { captureStatus = next }
     }
 
     public func chooseMicrophoneOn(_ on: Bool, for app: MeetingApp) {
@@ -922,6 +977,7 @@ public final class MeetingsModel {
             lines = []
             usesLiveFallback = false
             captureNotices = []
+            captureStatus = LiveCaptureStatus()
             headphoneHint = nil
             meetingTitle = ""
             titleDraft = ""

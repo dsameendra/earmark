@@ -4,16 +4,11 @@ import FeatureSupport
 /// The words for what a meeting capture listens to and records. One place, so the ready card, the running screen and the
 /// tests say the same thing, and never more than what the capture really does.
 public enum MeetingSourceText {
-    private static let browserNames = [
-        "com.google.Chrome": "Google Chrome", "com.apple.Safari": "Safari", "org.mozilla.firefox": "Firefox",
-        "com.microsoft.edgemac": "Microsoft Edge", "com.brave.Browser": "Brave", "company.thebrowser.Browser": "Arc",
-    ]
-
     /// "Zoom", "Google Chrome", or what Earmark will look for when it does not know the browser yet.
     public static func meetingAppName(_ app: MeetingApp, targetBundleID: String?) -> String {
         guard app == .meet || app == .browser else { return app.title }
         guard let targetBundleID else { return "Meeting browser" }
-        return browserNames[targetBundleID] ?? "Meeting browser"
+        return AudioSourceText.browserName(targetBundleID) ?? "Meeting browser"
     }
 
     public static func computerAudioName(
@@ -26,6 +21,26 @@ public enum MeetingSourceText {
         }
     }
 
+    /// The control's value: the apps picked, else the simple choice.
+    public static func computerAudioName(_ choice: MeetingSourceChoice, app: MeetingApp, targetBundleID: String?) -> String {
+        if let custom = choice.custom, choice.computerAudio == .meetingApp { return AudioSourceText.computerName(custom) }
+        if choice.needsBrowser(app: app, targetBundleID: targetBundleID), app == .browser { return "Choose browser" }
+        return computerAudioName(choice.computerAudio, app: app, targetBundleID: targetBundleID)
+    }
+
+    public static func customNote(_ audio: AppCore.ComputerAudio, followsChoice: Bool) -> String {
+        let names = audio.apps.map(AudioSourceText.name(of:)).joined(separator: ", ")
+        var note: String
+        if audio.mode == .allExcept {
+            note = "Everything the Mac plays except \(names) is recorded"
+        } else {
+            note = "Only \(names) is recorded"
+        }
+        note += followsChoice ? " and transcribed from the computer." : ". The live transcript hears all computer audio."
+        if audio.apps.contains(where: { AudioSourceText.isBrowser($0.bundleID) }) { note += " A browser means all its tabs." }
+        return note
+    }
+
     public static let chooseAudio = "Choose a microphone or computer audio"
 
     /// What the next capture would hear, in a sentence or two. `followsChoice` says the live transcript hears the same
@@ -34,7 +49,8 @@ public enum MeetingSourceText {
         _ choice: MeetingSourceChoice, app: MeetingApp, targetBundleID: String?, followsChoice: Bool = false
     ) -> String {
         guard choice.isValid else { return chooseAudio + "." }
-        let note = computerAudioNote(choice.computerAudio, app: app, targetBundleID: targetBundleID, followsChoice: followsChoice)
+        var note = computerAudioNote(choice.computerAudio, app: app, targetBundleID: targetBundleID, followsChoice: followsChoice)
+        if let custom = choice.custom, choice.computerAudio == .meetingApp { note = customNote(custom, followsChoice: followsChoice) }
         return choice.microphone ? note : note + " The microphone is off."
     }
 
@@ -42,7 +58,7 @@ public enum MeetingSourceText {
     public static func records(_ choice: MeetingSourceChoice, app: MeetingApp, targetBundleID: String?) -> String {
         guard choice.isValid else { return chooseAudio }
         if choice.computerAudio == .off { return "Records: microphone only" }
-        let name = "Records: " + computerAudioName(choice.computerAudio, app: app, targetBundleID: targetBundleID)
+        let name = "Records: " + computerAudioName(choice, app: app, targetBundleID: targetBundleID)
         return choice.microphone ? name : name + ", microphone off"
     }
 
@@ -55,10 +71,10 @@ public enum MeetingSourceText {
         case .off: return "Computer audio is off. Only the microphone is recorded and transcribed."
         case .meetingApp:
             let name = meetingAppName(app, targetBundleID: targetBundleID)
-            if followsChoice, app == .meet || app == .browser, targetBundleID == nil {
+            if app.isBrowserCall, targetBundleID == nil {
                 return
-                    "The recording captures the meeting browser. The live transcript hears the same if Earmark can tell which "
-                    + "browser it is, otherwise all computer audio. A browser means all its tabs."
+                    "If Earmark can't tell which browser the call is in, only your microphone is recorded until you choose one. "
+                    + "A browser means all its tabs."
             }
             var note = "The recording captures \(name). The live transcript hears all computer audio."
             if followsChoice { note = "Only \(name) is recorded and transcribed from the computer." }

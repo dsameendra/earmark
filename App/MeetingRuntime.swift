@@ -145,11 +145,6 @@ struct SystemMeetingSources: MeetingAudioSourceProviding {
     }
 
     var transcriptFollowsMeetingChoice: Bool { features[.meetingTranscriptUsesMeetingApp] }
-    func computerAudioIsGuessed(for app: MeetingApp) -> Bool {
-        guard app == .meet || app == .browser, targets.target(for: app) == nil, targets.choice(for: app).computerAudio == .meetingApp
-        else { return false }
-        return CoreAudioMeetingProbe.browserUsingMicrophone(attribution: AudioAppDirectory()) == nil
-    }
     func shareCapturesWithCaptions(_ on: Bool) async { liveAudio.captures.lend(on) }
     func endSharedCaptures() async { liveAudio.captures.end() }
 
@@ -185,41 +180,51 @@ struct SystemMeetingSources: MeetingAudioSourceProviding {
     }
 
     func videoTargetBundleID(for app: MeetingApp) -> String? {
-        guard app == .meet || app == .browser else { return nil }
-        return Self.bundleID(for: app, chosen: targets.target(for: app))
+        guard app.isBrowserCall else { return nil }
+        return Self.meetingApps(for: app, chosen: targets.target(for: app)).first?.bundleID
     }
 
     func remoteSource(for app: MeetingApp) -> any AudioSource {
-        // All computer audio only when the user chose it: a missing app is never widened to it.
-        let target: SystemAudioTarget =
-            targets.choice(for: app).computerAudio == .allApps ? .system : .app(bundleID: Self.bundleID(for: app, chosen: targets.target(for: app)))
+        // All computer audio only when the user chose it: a missing app is never widened to it. An unknown browser, or a
+        // choice that cannot be captured exactly, is a lane that waits.
+        let audio = targets.computerAudio(for: app) ?? .chosen([])
+        let target = (try? SystemAudioTarget(audio, features: features)) ?? .apps(bundleIDs: [])
         let source = SystemAudioSource(
             target: target, configuration: configuration, permissions: permissions, features: features,
             onAudio: permissions.audioActivityReport())
         return liveAudio.captures.share(source, as: .computer)
     }
 
-    /// What to capture for `app`: the source the user picked, else the running app matching the product (Zoom, new or classic
-    /// Teams, Discord stable/PTB/Canary), else for browser calls the browser using the microphone now.
-    static func bundleID(for app: MeetingApp, chosen: String? = nil) -> String {
-        if let chosen { return chosen }
-        if app == .meet || app == .browser {
-            let browser = CoreAudioMeetingProbe.browserUsingMicrophone(attribution: AudioAppDirectory())
-            return browser?.captureBundleID ?? "com.google.Chrome"
-        }
-        let signature = MeetingAppSignature.defaults.first { $0.app == app }
-        let running = NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
-        if let match = running.first(where: { id in signature?.matches(id) == true && !Self.isHelper(id) }) { return match }
-        switch app {
-        case .zoom: return "us.zoom.xos"
-        case .teams: return "com.microsoft.teams2"
-        case .discord: return "com.hnc.Discord"
-        case .meet, .browser: return "com.google.Chrome"
+    func retarget(_ source: any AudioSource, to audio: ComputerAudio) async throws {
+        if let branch = source as? SharedAudioBranch {
+            try await branch.retarget(to: audio)
+        } else if let source = source as? any RetargetableAudioSource {
+            try await source.retarget(to: audio)
+        } else {
+            throw AppError.other("The audio source cannot be changed in this session.")
         }
     }
 
-    private static func isHelper(_ id: String) -> Bool {
-        id.contains("CptHost") || id.contains("caphost") || id.lowercased().contains(".helper")
+    func retry(_ source: any AudioSource) async { await (source as? any RetryableAudioSource)?.retry() }
+
+    /// The meeting app as capture targets: the source the user picked, else every running app of the product (new and
+    /// classic Teams, Discord stable, PTB and Canary), else its usual identifier. A browser call is the browser using
+    /// the microphone now, or nothing: it is never guessed.
+    static func meetingApps(for app: MeetingApp, chosen: String? = nil) -> [CapturedApp] {
+        func named(_ id: String) -> CapturedApp {
+            CapturedApp(bundleID: id, name: MeetingSourceText.meetingAppName(app, targetBundleID: id))
+        }
+        if let chosen { return [named(chosen)] }
+        if app.isBrowserCall {
+            let browser = CoreAudioMeetingProbe.browserUsingMicrophone(attribution: AudioAppDirectory())
+            return browser.map { [named($0.captureBundleID)] } ?? []
+        }
+        let signature = MeetingAppSignature.defaults.first { $0.app == app }
+        let running = NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular }
+            .compactMap(\.bundleIdentifier)
+            .filter { signature?.matches($0) == true }
+        return running.isEmpty ? app.knownMeetingApps : running.map(named)
     }
 }
 
@@ -234,13 +239,11 @@ final class MeetingCaptureTargets: Sendable {
 
     /// What a meeting of `app` is asked to hear from the computer; nil when it is off.
     func computerAudio(for app: MeetingApp) -> ComputerAudio? {
-        switch choice(for: app).computerAudio {
-        case .off: return nil
-        case .allApps: return .allApps
-        case .meetingApp:
-            let id = SystemMeetingSources.bundleID(for: app, chosen: target(for: app))
-            return .chosen([CapturedApp(bundleID: id, name: MeetingSourceText.meetingAppName(app, targetBundleID: id))])
-        }
+        let choice = choice(for: app)
+        let simple = choice.computerAudio != .meetingApp || choice.custom != nil
+        // The running system is only asked when the answer depends on it.
+        let apps = simple ? [] : SystemMeetingSources.meetingApps(for: app, chosen: target(for: app))
+        return choice.resolved(meetingApps: apps)
     }
 }
 
@@ -268,6 +271,8 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
     private let microphoneOff = OSAllocatedUnfairLock(initialState: false)
     /// What the running meeting's computer audio was asked to hear, for the capture states' words.
     private let remoteAudio = OSAllocatedUnfairLock<ComputerAudio?>(initialState: nil)
+    private let status = OSAllocatedUnfairLock(initialState: LiveCaptureStatus())
+    private let statusBus = FeatureSupport.Broadcaster<LiveCaptureStatus>()
     private let videoBus = FeatureSupport.Broadcaster<MeetingVideoState>()
     private let video = OSAllocatedUnfairLock(initialState: MeetingVideoState.off)
     private let current = OSAllocatedUnfairLock<MeetingCaptureState>(initialState: .idle)
@@ -330,9 +335,16 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
         if let refused { notice("language", refused) }
         publish(.starting)
         publishVideo(.off)
-        let video = mode.recordsAudio ? await policies.policy(for: app).recordVideo : false
+        var video = mode.recordsAudio ? await policies.policy(for: app).recordVideo : false
+        // A browser's window is not picked by guessing either.
+        if video, app.isBrowserCall, SystemMeetingSources.meetingApps(for: app, chosen: targetBundleID).isEmpty {
+            video = false
+            notice("video", "Video was not started: Earmark can't tell which browser the call is in.")
+        }
         let heard = targets.computerAudio(for: app)
         remoteAudio.withLock { $0 = heard }
+        let microphone = choice.microphone
+        updateStatus { $0 = LiveCaptureStatus(selection: LiveSourceSelection(microphone: microphone, computerAudio: heard)) }
         let started = await controller.startSession(app: app, transcribe: true, record: mode.recordsAudio, video: video)
         guard started else {
             let reason = lastFailure.withLock { $0 } ?? "The capture could not start. Check the microphone and audio permissions."
@@ -391,6 +403,32 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
         return attached
     }
 
+    func captureStatus() -> AsyncStream<LiveCaptureStatus> { statusBus.stream(initial: status.withLock { $0 }) }
+
+    private func updateStatus(_ change: @Sendable (inout LiveCaptureStatus) -> Void) {
+        let next = status.withLock { value -> LiveCaptureStatus in
+            change(&value)
+            return value
+        }
+        statusBus.send(next)
+    }
+
+    func changeComputerAudio(to audio: ComputerAudio) async throws {
+        try await controller.changeComputerAudio(to: audio)
+        remoteAudio.withLock { $0 = audio }
+        notice("silent", nil)
+        notice("interrupted", nil)
+        updateStatus {
+            $0.selection?.computerAudio = audio
+            $0.health = nil
+        }
+    }
+
+    func retryComputerAudio() async {
+        if await controller.retryComputerAudio() { return }
+        if await controller.ownsLiveSession() { await live.retryComputerAudio() }
+    }
+
     func setTitle(_ title: String?) async { await controller.rename(title) }
     func videoStates() -> AsyncStream<MeetingVideoState> { videoBus.stream(initial: video.withLock { $0 }) }
     func setVideo(_ on: Bool) async { await controller.setVideo(on) }
@@ -443,6 +481,7 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
             publish(
                 .capturing(info.app, mode: info.recording ? .transcribeAndRecord : .transcribeOnly, since: info.startedAt))
         case .sessionEnded:
+            updateStatus { $0 = LiveCaptureStatus() }
             publishVideo(.off)
             clearNotices()
             publish(.idle)
@@ -473,15 +512,26 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
             }
         case .remoteAudioState(let health):
             notice("interrupted", nil)
-            if health == .permissionSuspected, await permissions.status(.systemAudioRecording) == .denied {
+            var denied = false
+            if health == .permissionSuspected { denied = await permissions.status(.systemAudioRecording) == .denied }
+            let isDenied = denied
+            updateStatus {
+                $0.health = health == .running ? nil : health
+                $0.permissionDenied = isDenied
+            }
+            let heard = remoteAudio.withLock { $0 }
+            if heard?.isValid == false, health == .waitingForApp {
+                notice("silent", MeetingNotice.unknownBrowser)
+            } else if denied {
                 notice("silent", "Earmark does not have permission to record the meeting's audio. Allow it in System Settings.")
             } else {
-                let name = CaptureStateText.name(of: remoteAudio.withLock { $0 })
-                notice("silent", CaptureStateText.message(for: health, name: name))
+                notice("silent", CaptureStateText.message(for: health, name: CaptureStateText.name(of: heard)))
             }
         case .remoteAudioInterrupted:
+            updateStatus { $0.health = .interrupted }
             notice("interrupted", "Computer audio stopped. Earmark is retrying.")
         case .remoteAudioResumed:
+            updateStatus { $0.health = nil }
             notice("silent", nil)
             notice("interrupted", nil)
         case .microphoneChanged:

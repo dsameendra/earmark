@@ -90,21 +90,32 @@ enum ClaudeCodeLocator {
     /// The user's choice if there is one (and nothing else then), else the first fixed folder with a `claude`, else the login
     /// shell's answer. Never cached: a versioned install moves its link when it updates.
     static func locate(chosen: String?, runtime: ClaudeCodeRuntime) async -> URL? {
+        await locate(
+            name: "claude", chosen: chosen, folders: runtime.searchFolders, home: runtime.home, shellLookup: runtime.shellLookup)
+    }
+
+    /// The same search for any command-line tool (Codex uses it too).
+    static func locate(
+        name: String, chosen: String?, folders: [URL], home: URL, shellLookup: @Sendable (URL) async -> URL?
+    ) async -> URL? {
         if let chosen, !chosen.isEmpty {
             let url = URL(filePath: chosen)
             return usable(url) ? url : nil
         }
-        for folder in runtime.searchFolders {
-            let url = folder.appending(path: "claude")
+        for folder in folders {
+            let url = folder.appending(path: name)
             if usable(url) { return url }
         }
-        if let found = await runtime.shellLookup(runtime.home), usable(found) { return found }
+        if let found = await shellLookup(home), usable(found) { return found }
         return nil
     }
 
     /// Asks the login shell where `claude` is (`command -v`), because a user's PATH is built in their shell profile. It runs the
     /// user's own profile and nothing of Earmark's.
-    @Sendable static func loginShellLookup(_ home: URL) async -> URL? {
+    @Sendable static func loginShellLookup(_ home: URL) async -> URL? { await loginShellLookup(name: "claude", home: home) }
+
+    static func loginShellLookup(name: String, home: URL) async -> URL? {
+        guard !name.isEmpty, name.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }) else { return nil }
         let folder = FileManager.default.temporaryDirectory.appending(path: "earmark-lookup-\(UUID().uuidString)")
         guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)) != nil else { return nil }
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -113,7 +124,7 @@ enum ClaudeCodeLocator {
             "HOME": home.path, "USER": NSUserName(), "TERM": "dumb", "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
         ]
         let result = try? await ChildProcess.run(
-            executable: URL(filePath: "/bin/zsh"), arguments: ["-l", "-c", "command -v claude"], environment: environment,
+            executable: URL(filePath: "/bin/zsh"), arguments: ["-l", "-c", "command -v \(name)"], environment: environment,
             directory: folder, input: Data(),
             limits: ChildLimits(overall: .seconds(5), idle: .seconds(5), stdoutBytes: 65_536, lineBytes: 65_536, stderrBytes: 4096),
             onLine: { output.add($0) })

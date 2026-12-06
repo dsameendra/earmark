@@ -38,6 +38,7 @@ public struct ProviderManager: AIProviderManaging {
     private func commandLineStatus(_ start: AIProviderStatus) async -> AIProviderStatus {
         var status = start
         let chosen = await environment.settings?.value(for: AISettingsKey.executable(status.provider), as: String.self)
+        if status.provider == .codex { return await codexStatus(status, chosen: chosen) }
         guard status.provider == .claudeCode else { return status }
         if status.consent == nil {
             status.executable = await ClaudeCodeProbe.locate(chosen: chosen, runtime: environment.claudeCode)
@@ -52,6 +53,25 @@ public struct ProviderManager: AIProviderManaging {
         case .failed(let issue):
             status.issue = issue
             status.executable = await ClaudeCodeProbe.locate(chosen: chosen, runtime: environment.claudeCode)
+        }
+        return status
+    }
+
+    private func codexStatus(_ start: AIProviderStatus, chosen: String?) async -> AIProviderStatus {
+        var status = start
+        if status.consent == nil {
+            status.executable = await CodexProbe.locate(chosen: chosen, runtime: environment.codex)
+            status.issue = .consentNeeded
+            return status
+        }
+        switch await CodexProbe.inspect(chosen: chosen, runtime: environment.codex) {
+        case .found(let facts):
+            status.executable = facts.url
+            status.version = facts.version
+            status.account = facts.account
+        case .failed(let issue):
+            status.issue = issue
+            status.executable = await CodexProbe.locate(chosen: chosen, runtime: environment.codex)
         }
         return status
     }

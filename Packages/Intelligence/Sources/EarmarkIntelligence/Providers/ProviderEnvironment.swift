@@ -10,16 +10,17 @@ public struct ProviderEnvironment: Sendable {
     let transport: @Sendable (String) -> any HTTPTransport
     let sleep: @Sendable (Duration) async throws -> Void
     let claudeCode: ClaudeCodeRuntime
+    let codex: CodexRuntime
 
-    /// Providers this version has an implementation for; Codex is not written yet.
-    static let implemented: [AIProviderID] = [.apple, .claudeAPI, .openAIAPI, .claudeCode]
+    /// Providers this version has an implementation for.
+    static let implemented: [AIProviderID] = [.apple, .claudeAPI, .openAIAPI, .claudeCode, .codex]
 
     public init(
         settings: any SettingsStore, secrets: any SecretStore, features: AIFeatures = .off,
         apple: any GenerativeModel = FoundationModelsGenerator(),
         transport: (@Sendable (String) -> any HTTPTransport)? = nil,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-        claudeCode: ClaudeCodeRuntime = .standard
+        claudeCode: ClaudeCodeRuntime = .standard, codex: CodexRuntime = .standard
     ) {
         self.settings = settings
         self.secrets = secrets
@@ -28,6 +29,7 @@ public struct ProviderEnvironment: Sendable {
         self.transport = transport ?? { PinnedHostTransport.shared(host: $0) }
         self.sleep = sleep
         self.claudeCode = claudeCode
+        self.codex = codex
     }
 
     /// Apple Intelligence only: nothing can be chosen and nothing reaches the network.
@@ -39,6 +41,7 @@ public struct ProviderEnvironment: Sendable {
         transport = { PinnedHostTransport.shared(host: $0) }
         sleep = { try await Task.sleep(for: $0) }
         claudeCode = .standard
+        codex = .standard
     }
 
     func exchange(_ provider: AIProviderID) -> HTTPExchange? {
@@ -92,6 +95,7 @@ public struct ProviderEnvironment: Sendable {
         guard let consent = await consent(provider) else { throw refuse(.consentNeeded) }
         if isAutomatic, !consent.allowsAutomaticSummaries { throw refuse(.automaticConsentNeeded) }
         if provider == .claudeCode { return try await resolveClaudeCode(route: route, meter: meter) }
+        if provider == .codex { return try await resolveCodex(route: route, meter: meter) }
         guard let name = route.model, let exchange = exchange(provider) else { throw refuse(.disabledInBuild) }
         let key: Secret?
         do { key = try secrets?.key(for: provider) } catch { throw refuse(.keychainUnreadable) }
@@ -116,6 +120,21 @@ public struct ProviderEnvironment: Sendable {
         case .found(let facts):
             let backend = ClaudeCodeBackend(executable: facts.url, model: route.model, runtime: claudeCode, meter: meter)
             // Its own plan decides the real window; stay well inside it.
+            let model = PromptedModel(
+                backend: backend, contextTokens: 200_000, summaryInputLimit: ModelCatalog.cliSummaryInputLimit,
+                chatInputLimit: ModelCatalog.chatInputLimit)
+            return Resolved(route: route, model: model, meter: meter)
+        }
+    }
+
+    /// The user's own Codex, with the same rules: found, recent enough, signed in and with the lockdown holding on this
+    /// installation; otherwise the request fails and nothing else is used instead.
+    private func resolveCodex(route: AIRoute, meter: UsageMeter) async throws -> Resolved {
+        let chosen = await settings?.value(for: AISettingsKey.executable(.codex), as: String.self)
+        switch await CodexProbe.inspect(chosen: chosen, runtime: codex) {
+        case .failed(let issue): throw IntelligenceError.unavailable(.provider(.codex, issue))
+        case .found(let facts):
+            let backend = CodexBackend(executable: facts.url, model: route.model, runtime: codex, meter: meter)
             let model = PromptedModel(
                 backend: backend, contextTokens: 200_000, summaryInputLimit: ModelCatalog.cliSummaryInputLimit,
                 chatInputLimit: ModelCatalog.chatInputLimit)

@@ -158,6 +158,10 @@ private final class FakeRecorder: BookmarkingRecorder {
     func setLiveStartOffset(_ seconds: TimeInterval) async { liveStart.withLock { $0 = seconds } }
     let videoTargets = Mutex<[String]>([])
     func setVideoTarget(_ bundleID: String) async { videoTargets.withLock { $0.append(bundleID) } }
+    let videoSwitches = Mutex<[Bool]>([])
+    func setVideo(_ on: Bool) async { videoSwitches.withLock { $0.append(on) } }
+    let videoSources = Mutex<[VideoSource]>([])
+    func setVideoSource(_ source: VideoSource) async { videoSources.withLock { $0.append(source) } }
 }
 
 private actor FakeJobs: JobQueue {
@@ -522,6 +526,39 @@ struct ControllerTests {
         try await rig.controller.changeComputerAudio(to: .chosen([firefox]))
         #expect(rig.recorder.videoTargets.withLock { $0 } == ["org.mozilla.firefox"])
         #expect(await rig.controller.currentCapturedAudio?.computerAudio == .chosen([firefox]))
+        await rig.controller.stopSession()
+    }
+
+    @Test("video asked for before the browser is known starts once one is chosen")
+    func videoWaitsForTheBrowser() async throws {
+        let rig = Rig()
+        rig.sources.asked.withLock { $0 = CapturedAudioInfo(microphone: true, computerAudio: .chosen([])) }
+        await rig.controller.startSession(app: .meet, transcribe: false, record: true, video: true)
+        #expect(await rig.logRef.entries.contains { $0.hasPrefix("recorder.start:") && $0.hasSuffix("video=false") })
+        #expect(await rig.sessionEvents.settled().contains(.recorder(.videoAwaitingBrowser)))
+        let firefox = CapturedApp(bundleID: "org.mozilla.firefox", name: "Firefox")
+        try await rig.controller.changeComputerAudio(to: .chosen([firefox]))
+        #expect(rig.recorder.videoTargets.withLock { $0 } == ["org.mozilla.firefox"])
+        #expect(rig.recorder.videoSwitches.withLock { $0 } == [true])
+        await rig.controller.stopSession()
+    }
+
+    @Test("turning video off while it waits for the browser stays off, and a picked source needs no browser")
+    func videoWaitCancelledOrPicked() async throws {
+        let rig = Rig()
+        rig.sources.asked.withLock { $0 = CapturedAudioInfo(microphone: true, computerAudio: .chosen([])) }
+        await rig.controller.startSession(app: .meet, transcribe: false, record: true, video: true)
+        await rig.controller.setVideo(false)
+        try await rig.controller.changeComputerAudio(to: .chosen([CapturedApp(bundleID: "org.mozilla.firefox", name: "Firefox")]))
+        #expect(rig.recorder.videoSwitches.withLock { $0 } == [false])
+        await rig.controller.stopSession()
+
+        let screen = VideoSource.picked(PickedVideoContent(kind: .display, label: "Whole screen"))
+        await rig.controller.setNextVideoSource(screen)
+        await rig.controller.startSession(app: .meet, transcribe: false, record: true, video: true)
+        #expect(await rig.logRef.entries.last { $0.hasPrefix("recorder.start:") }?.hasSuffix("video=true") == true)
+        await rig.controller.setVideoSource(.meetingWindow)
+        #expect(rig.recorder.videoSources.withLock { $0 } == [.meetingWindow])
         await rig.controller.stopSession()
     }
 

@@ -70,6 +70,8 @@ public enum SettingsKey {
     public static func meetingSources(_ appRawValue: String) -> String { "meetings.sources.\(appRawValue)" }
     /// `Bool`; the live transcript panel on the running meeting screen is shown (default `true`).
     public static let meetingShowsTranscript = "meetings.showTranscript"
+    /// `Double`; width in points of the panel beside the notes on the running meeting screen (1.2.4 N1; default 370).
+    public static let meetingPanelWidth = "meetings.panelWidth"
     /// `MeetingVideoQuality` for window video. Absent means the suggestion for this Mac's memory.
     public static let meetingVideoQuality = "meetings.videoQuality"
     /// `Bool`; floating meeting controls while Earmark is not in front (default `false`).

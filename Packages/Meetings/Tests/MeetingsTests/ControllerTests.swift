@@ -1077,6 +1077,18 @@ struct ConnectionLossControllerTests {
         #expect(rig.recorder.videoSwitches.withLock { $0 }.isEmpty)
     }
 
+    @Test("video the user turned off during the gap is not switched on again when the call returns")
+    func videoTurnedOffDuringTheGapStaysOff() async {
+        let rig = Rig()
+        await rig.setBehavior(.autoTranscribeAndRecord, video: true)
+        await rig.zoomStarted()
+        await rig.controller.connectionLost(reason: "networkDown")
+        await rig.controller.setVideo(false)
+        await rig.controller.connectionResumed()
+        #expect(rig.recorder.videoSwitches.withLock { $0 } == [false, false])
+        #expect(await rig.controller.currentSession?.recordsVideo == false)
+    }
+
     @Test("stopping while waiting saves the meeting and queues finalization")
     func stopWhileWaiting() async {
         let rig = Rig()

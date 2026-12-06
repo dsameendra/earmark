@@ -137,6 +137,19 @@
         func ownsLiveSession() async -> Bool { isCapturing }
 
         func recordingFreeBytes() async -> Int64? { 120_000_000_000 }
+
+        func changeComputerAudio(to audio: ComputerAudio) async throws {}
+
+        func captureStatus() -> AsyncStream<LiveCaptureStatus> {
+            let running = isCapturing
+            return AsyncStream { continuation in
+                guard running else { return }
+                Task { @MainActor in
+                    let selection = LiveSourceSelection(microphone: true, computerAudio: .chosen([MockSources.zoom]))
+                    continuation.yield(LiveCaptureStatus(selection: selection, health: MockSources.health))
+                }
+            }
+        }
     }
 
     /// A live session that is the mock meeting's own transcript while it captures.

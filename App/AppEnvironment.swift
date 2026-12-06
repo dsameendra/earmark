@@ -200,6 +200,8 @@ final class AppEnvironment {
                 var settings = SettingsDependencies.standalone(store: mocks.settings)
                 settings.models = MockModelManager(descriptors: BuiltInCatalog.models, installed: [RoutingTargets.whisperSmall])
                 settings.reviewedHuggingFaceModels = { try ReviewedHuggingFaceModels.resolve($0) }
+                settings.audioApps = mocks.audioApps
+                settings.captureFeatures = mocks.captureFeatures
                 return Composition(services: mocks, settingsDependencies: settings)
             }
         #endif
@@ -501,6 +503,7 @@ final class AppEnvironment {
                     start: Double(index * 12), end: Double(index * 12 + 10), text: text, speakerID: speakers[index % 2].id,
                     languageCode: index == 3 ? "fr" : .english)
             }
+            MockSources.apply(to: &services)
             let meetingTranscripts = MockMeetings.apply(to: &services)
             services.transcripts = InMemoryTranscripts(
                 items: [transcript, sample[1]] + meetingTranscripts,

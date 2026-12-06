@@ -10,8 +10,8 @@ import Network
 public struct LoopbackCallbackReceiver: CallbackReceiver {
     public init() {}
 
-    public func begin(path: String) async throws -> PendingCallback {
-        let session = try LoopbackSession(path: path)
+    public func begin(path: String, state: String) async throws -> PendingCallback {
+        let session = try LoopbackSession(path: path, state: state)
         let port = try await session.start()
         return PendingCallback(port: port, wait: { try await session.wait() }, close: { session.close() })
     }
@@ -21,14 +21,16 @@ private final class LoopbackSession: @unchecked Sendable {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "earmark.signin.loopback")
     private let path: String
+    private let state: String
     private let lock = NSLock()
     private var line: String?
     private var waiter: CheckedContinuation<String, any Error>?
     private var ready: CheckedContinuation<UInt16, any Error>?
     private var closed = false
 
-    init(path: String) throws {
+    init(path: String, state: String) throws {
         self.path = path
+        self.state = state
         let parameters = NWParameters.tcp
         parameters.requiredInterfaceType = .loopback
         parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: .any)
@@ -67,7 +69,9 @@ private final class LoopbackSession: @unchecked Sendable {
             let text = data.map { String(decoding: $0, as: UTF8.self) } ?? ""
             let first = text.split(separator: "\r\n", maxSplits: 1, omittingEmptySubsequences: true).first.map(String.init) ?? ""
             let target = first.split(separator: " ").dropFirst().first.map(String.init) ?? ""
-            let isReturn = target == path || target.hasPrefix(path + "?")
+            // Only the browser's return for this sign-in (right path and right state) is delivered; anything else gets a 404 and
+            // the listener keeps waiting for the real one.
+            let isReturn = (target == path || target.hasPrefix(path + "?")) && OAuthRequests.isReturn(first, state: state)
             if isReturn { deliver(first) }
             let body = isReturn ? "<html><body><p>You can close this window and return to Earmark.</p></body></html>" : ""
             let head = "HTTP/1.1 \(isReturn ? "200 OK" : "404 Not Found")\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\nContent-Length: \(body.utf8.count)\r\n\r\n"

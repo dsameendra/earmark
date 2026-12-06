@@ -103,7 +103,9 @@ public struct KeychainTokenStore: TokenStore {
 
 /// A listener on the loopback address that receives the browser's one return request. `begin` returns when it is listening.
 public protocol CallbackReceiver: Sendable {
-    func begin(path: String) async throws -> PendingCallback
+    /// `state` is the value this sign-in sent: a request that does not carry it is not the browser's return and is ignored, so
+    /// another program or web page cannot use up the one callback.
+    func begin(path: String, state: String) async throws -> PendingCallback
 }
 
 public struct PendingCallback: Sendable {
@@ -185,6 +187,23 @@ enum OAuthRequests {
             return .invalid
         }
         return .code(code, state: state)
+    }
+
+    /// True for a GET of the callback path that carries exactly this sign-in's state (a code or an error).
+    static func isReturn(_ requestLine: String, state: String) -> Bool {
+        let parts = requestLine.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
+        guard parts.count >= 2, parts[0] == "GET", let target = URLComponents(string: "http://127.0.0.1" + parts[1]),
+            target.path == ChatGPTSignInConfig.callbackPath
+        else { return false }
+        return target.queryItems?.contains { $0.name == "state" && $0.value == state } == true
+    }
+
+    /// True when a failed token reply says the refresh token itself is no longer valid (`invalid_grant`).
+    static func refreshTokenRejected(_ body: Data) -> Bool {
+        guard let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return false }
+        if let code = object["error"] as? String { return code == "invalid_grant" }
+        if let nested = object["error"] as? [String: Any] { return nested["code"] as? String == "invalid_grant" }
+        return false
     }
 
     struct TokenReply: Decodable {
@@ -271,7 +290,7 @@ public actor ChatGPTAuth {
         let state = PKCE.base64URL(random(24))
         let pending: PendingCallback
         do {
-            pending = try await receiver.begin(path: ChatGPTSignInConfig.callbackPath)
+            pending = try await receiver.begin(path: ChatGPTSignInConfig.callbackPath, state: state)
         } catch {
             throw failure(.serviceError(code: "listener"))
         }
@@ -372,8 +391,8 @@ public actor ChatGPTAuth {
             }
             return tokens
         }
-        if refreshing, reply.status == 400 || reply.status == 401 {
-            // OpenAI no longer accepts the refresh token: the user must sign in again.
+        if refreshing, reply.status == 401 || (reply.status == 400 && OAuthRequests.refreshTokenRejected(body)) {
+            // OpenAI no longer accepts the refresh token: the user must sign in again. Any other 400 may be transient or ours.
             try? store.clear()
             throw failure(.signedOut)
         }

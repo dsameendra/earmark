@@ -1,6 +1,6 @@
 # ADR-011: optional AI providers for summaries and chat
 
-Status: **Proposed.** Needs the owner's decisions D1-D6 in the [1.2.4 AI providers plan](../releases/1.2.4/ai-providers.md). Nothing is implemented.
+Status: **accepted 2026-12-06** (decisions in the plan; D2 changed the same day: Claude Code on a subscription is a user-switchable option). Not yet implemented.
 
 ## Context
 
@@ -13,7 +13,7 @@ Up to 1.2.3 summaries and chat use Apple's on-device model (4096 or 8192 tokens,
 3. **One seam.** `GenerativeModel` stays. Remote and CLI providers share `PromptedModel` over a small `TextBackend`. Apple's path is unchanged.
 4. **APIs over `URLSession`**, no SDK or dependency: Anthropic Messages, OpenAI Responses with `store: false`, no tools.
 5. **CLIs run as the user installed them.** Never bundled, never modified; their tokens and credential files are never read; Earmark offers no sign-in for them and gives them no key. Each run has no tools, an empty directory, a minimal environment, stdin input and fail-closed parsing.
-6. **A CLI ships switched on only when its gate passes** (`AIFeatures`, SCR-026). For Claude Code that includes acceptance of Anthropic's Commercial Terms and written confirmation of the subscription case. For Codex it includes proof that shell and file tools are absent; watching for their use is not enough.
+6. **A CLI ships switched on only when its gate passes** (`AIFeatures`, SCR-026). For Claude Code the owner accepts Anthropic's Commercial Terms before release; subscription sign-in is a user-switchable option with the risk stated (owner, 2026-12-06). For Codex it includes proof that shell and file tools are absent; watching for their use is not enough.
 7. **Keys in the file-based login Keychain.** The data-protection Keychain needs an entitlement a self-signed app cannot realistically provision (inferred; test across a Sparkle update).
 8. **Model output is untrusted.** Links and images are neutralised; sources and timestamps are computed by Earmark.
 9. **Explicit input budgets**, independent of the model's window.

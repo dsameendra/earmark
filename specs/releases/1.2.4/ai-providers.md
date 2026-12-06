@@ -1,7 +1,7 @@
 # Earmark 1.2.4: choice of AI for summaries and chat
 
 Status: **approved by the owner on 2026-12-06; not yet implemented.**
-Owner decisions: end "100% local" for opted-in cloud AI (D1); all four providers; Claude Code stays switched off for subscription sign-in until the owner accepts Anthropic's Commercial Terms and Anthropic confirms in writing (D2); Codex plus Sign in with ChatGPT (D3, D4); settings layout A (D14); the other recommendations accepted. Live tests that use keys or cost money are asked for separately.
+Owner decisions: end "100% local" for opted-in cloud AI (D1); all four providers; **Claude Code, including with a claude.ai subscription, is a normal option the user switches on** (D2, changed 2026-12-06: off by default, the consent sheet says what is sent, that it counts against the plan and that Anthropic's terms for this use are unclear; Earmark runs the unmodified installed binary and never offers a Claude login or touches credentials; no written confirmation is being sought; the owner accepts Anthropic's Commercial Terms before release); Codex plus Sign in with ChatGPT (D3, D4); settings layout A (D14); the other recommendations accepted. Live tests that use keys or cost money are asked for separately.
 Related: SCR-026 (draft; 025 is taken), ADR-011 (draft). Research: 2026-12-05. Model names, prices, CLI flags and policy quotes come from that research and are re-checked at the start of the phase that uses them.
 
 ## 1. Summary
@@ -13,7 +13,7 @@ You asked for Claude API, OpenAI API ("ChatGPT API"), Claude Code and Codex besi
 | Apple Intelligence | Apple Intelligence on | Always (as today) |
 | Claude API | Your API key | Tests and evaluation pass |
 | OpenAI API | Your API key (billed separately from a ChatGPT subscription) | Tests and evaluation pass |
-| Claude Code | Your installed, signed-in `claude` | Terms accepted, Anthropic confirms the subscription case in writing, lockdown and injection gate pass |
+| Claude Code | Your installed, signed-in `claude` (subscription or API key) | Lockdown and injection gate pass; the user switches it on |
 | Codex | Your installed, signed-in `codex` | Lockdown gate proves it has no tools; you accept the terms risk |
 
 What you should know before approving:
@@ -167,7 +167,7 @@ Start after the current engine work on `feature/1.2.4-engine` is merged, in its 
 - **GA1** (foundation): Apple behaviour unchanged (existing tests and the Apple evaluation pass); injection links are inert; no provider is reachable without consent.
 - **GA2** (APIs): fake-transport tests pass; live check per provider; planted facts recalled at least 90% and no invented answer (the 1.2.0 gate), per suggested model.
 - **GA3** (interface): UI tests; every control identified; screenshots light and dark at 960 and 1440, approved by you; keyboard and VoiceOver.
-- **GA4** (Claude Code): (a) you accept Anthropic's Commercial Terms and the conditions (unmodified binary, its sign-in methods untouched, no paying for or intermediating usage, no endorsement by name); (b) Anthropic's written answer permits the subscription case; (c) request shows no tools; (d) hostile transcript cannot read a canary file, 10 of 10, nothing written, no session saved; (e) TCC result acceptable.
+- **GA4** (Claude Code): (a) you accept Anthropic's Commercial Terms and the conditions (unmodified binary, its sign-in methods untouched, no paying for or intermediating usage, no endorsement by name); (b) superseded by the owner's decision of 2026-12-06 (D2); (c) request shows no tools; (d) hostile transcript cannot read a canary file, 10 of 10, nothing written, no session saved; (e) TCC result acceptable.
 - **GA5** (Codex): (c), (d) and (e) for Codex, with the shell and file tools proven absent; global instructions either excluded or disclosed; you have decided D3. If (c) fails, Codex stays off. A wrapping sandbox profile could be tried as a further spike, not assumed to work.
 - **GA6** (release): section 7 done; `static` and the macOS job read green; the update-path test.
 
@@ -222,7 +222,7 @@ Proposed core sentence: *"Earmark works on your Mac by default. If you set up an
 
 | Risk | Mitigation |
 |---|---|
-| Anthropic or OpenAI forbids or blocks CLI use | Written confirmation, switch point, APIs unaffected |
+| Anthropic or OpenAI forbids or blocks CLI use | Stated in the consent sheet, switch point, APIs unaffected |
 | CLI update changes flags or defaults | Version range, fail closed, repeat gates |
 | Injection into an agent with disk access | No tools proven, empty directory, canary test; else off |
 | Surprise cost | Estimate, confirmation, caps; advise provider spend limits |
@@ -240,7 +240,7 @@ Rejected: reading CLI tokens and calling APIs with them (not allowed, unsafe); C
 | # | Decision | Recommendation |
 |---|---|---|
 | D1 | Amend "100% local" and "cloud anything" with the wording in section 8 | Yes, if you want this feature; nothing proceeds without it |
-| D2 | Claude Code: require terms acceptance **and** Anthropic's written confirmation before it ships on | Yes. You send the question early in A0 |
+| D2 | Claude Code on a subscription (decided 2026-12-06): a user-switchable option, with the risk stated | Decided |
 | D3 | Codex CLI: OpenAI's text does not address a third-party app running `codex exec`. Ship it on if the lockdown passes? | Yes for this free, MIT, local app; ask OpenAI too. Revisit if ever paid |
 | D4 | Also add Sign in with ChatGPT, OpenAI's documented way to use a ChatGPT plan in open-source local apps (eligibility and approval unconfirmed). In addition to Codex, not instead, unless you say so | Check eligibility in A0; add if confirmed (+5-7 days) |
 | D5 | If a CLI gate fails | Ship 1.2.4 with it off |

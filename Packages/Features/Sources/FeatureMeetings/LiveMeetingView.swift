@@ -671,7 +671,7 @@ struct MeetingInspector: View {
                 WorkspaceLiveSlidesPage(
                     workspace: workspace, add: { model.addSlides($0) },
                     capture: model.canCaptureSlide ? { await model.captureSlide() } : nil,
-                    captureMessage: model.captureSlideMessage)
+                    captureMessage: model.captureSlideMessage, videoIsOn: model.videoState == .recording)
             } else {
                 unavailable("Slides")
             }
@@ -736,9 +736,12 @@ public struct MeetingReturnBar: View {
     }
 
     private func state(_ mode: MeetingCaptureMode, _ since: Date) -> some View {
-        HStack(spacing: DSSpacing.sm) {
-            MeetingStateLabel(mode: mode, video: model.isRecordingVideo)
-            MeetingTimer(since: since)
+        VStack(alignment: .leading, spacing: DSSpacing.xxs) {
+            HStack(spacing: DSSpacing.sm) {
+                MeetingStateLabel(mode: mode, video: model.isRecordingVideo)
+                MeetingTimer(since: since)
+            }
+            if let workspace = model.workspace { AutoSlidesChip(workspace: workspace, videoIsOn: model.videoState == .recording) }
         }
     }
 

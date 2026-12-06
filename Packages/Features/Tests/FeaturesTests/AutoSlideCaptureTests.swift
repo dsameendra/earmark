@@ -1,6 +1,9 @@
 import AppCore
+import AppKit
+import SwiftUI
 import AppCoreTesting
 import CoreGraphics
+import DesignSystem
 import FeatureSupport
 import Foundation
 import ImageIO
@@ -316,5 +319,56 @@ struct AutoSlideCaptureTests {
     func words() {
         #expect(SlideCaptureSensitivity.allCases.map(\.title) == ["Low", "Balanced", "High"])
         for level in SlideCaptureSensitivity.allCases { #expect(level.detail.rangeOfCharacter(from: .decimalDigits) == nil || level == .balanced) }
+    }
+
+    // MARK: Offscreen render, for review against the mock-ups (written only when EARMARK_RENDER_DIR is set)
+
+    private func render<V: View>(_ view: V, size: CGSize, dark: Bool, to name: String) throws {
+        guard let directory = ProcessInfo.processInfo.environment["EARMARK_RENDER_DIR"] else { return }
+        let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height).background(DSColor.paper))
+        host.frame = CGRect(origin: .zero, size: size)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        let data = try #require(rep.representation(using: .png, properties: [:]))
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        try data.write(to: URL(fileURLWithPath: directory).appending(path: "\(name)-\(dark ? "dark" : "light").png"))
+    }
+
+    @Test("the automatic capture block renders in each state")
+    func rendersTheStates() async throws {
+        for dark in [false, true] {
+            let rig = rig()
+            var clock = 124.0
+            var showing = slideA
+            let page = await page(rig, clock: { clock }, picture: { showing })
+            let auto = page.autoSlides
+            let size = CGSize(width: 380, height: 640)
+            func slides(videoIsOn: Bool = true) -> some View {
+                WorkspaceLiveSlidesPage(workspace: page, add: { _ in true }, videoIsOn: videoIsOn)
+            }
+            try render(slides(), size: size, dark: dark, to: "autoslides-empty")
+            var time = 0.0
+            await show(slideA, for: 4, from: &time, to: auto)
+            clock = 758
+            showing = slideB
+            await show(slideB, for: 12, from: &time, to: auto)
+            clock = 764
+            showing = slideC
+            await show(slideC, for: 12, from: &time, to: auto)
+            auto.selectedID = auto.items.last?.id
+            try render(slides(), size: size, dark: dark, to: "autoslides-running")
+            auto.remove(auto.items[1].id)
+            try render(slides(), size: size, dark: dark, to: "autoslides-undo")
+            auto.configure(enabled: true, sensitivity: .balanced, maximum: 2)
+            auto.undo()
+            await show(slideA, for: 4, from: &time, to: auto)
+            try render(slides(videoIsOn: false), size: size, dark: dark, to: "autoslides-videooff")
+            await page.stop()
+        }
     }
 }

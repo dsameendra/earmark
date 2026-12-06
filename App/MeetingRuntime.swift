@@ -526,6 +526,11 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
     }
     func videoFrame() async -> Data? { await controller.latestVideoFrame() }
 
+    func videoGrid() async -> FrameGrid? {
+        guard let grid = await controller.latestVideoGrid() else { return nil }
+        return FrameGrid(cells: grid.cells)
+    }
+
     func levels() async -> MeetingLevels? {
         guard let levels = await controller.levels() else { return nil }
         return MeetingLevels(microphone: Self.meterValue(levels.microphone), computer: Self.meterValue(levels.computer))

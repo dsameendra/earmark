@@ -265,7 +265,8 @@ struct InMeetingWorkspaceTests {
         await page.start()
         await page.stop()
         let moved = try await repository.bookmarks(for: final.id)
-        #expect(moved.map(\.time) == [13] && moved.map(\.note) == ["late"])
+        #expect(moved.map(\.time) == [13])
+        #expect(moved.map(\.note) == ["late"])
         #expect(try await repository.bookmarks(for: draft.id).allSatisfy { $0.deletedAt != nil })
     }
 

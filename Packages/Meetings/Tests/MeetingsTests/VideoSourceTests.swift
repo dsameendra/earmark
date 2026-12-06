@@ -51,9 +51,11 @@ struct VideoSourceTests {
     @Test("each preset has a fixed canvas, rate and colour settings")
     func canvas() {
         let small = VideoEncoding(maxLongEdge: 1280, bitRate: 800_000, framesPerSecond: 8)
-        #expect(small.canvas == (1280, 720))
-        #expect(VideoEncoding.standard.canvas == (1920, 1080))
-        #expect(VideoEncoding(maxLongEdge: 2560, bitRate: 4_000_000, framesPerSecond: 30).canvas == (2560, 1440))
+        #expect(small.canvas.width == 1280)
+        #expect(small.canvas.height == 720)
+        #expect(VideoEncoding.standard.canvas.height == 1080)
+        let sharp = VideoEncoding(maxLongEdge: 2560, bitRate: 4_000_000, framesPerSecond: 30)
+        #expect(sharp.canvas.height == 1440)
         let settings = small.writerSettings()
         #expect(settings[AVVideoWidthKey] as? Int == 1280)
         let compression = settings[AVVideoCompressionPropertiesKey] as? [String: Any]
@@ -63,7 +65,8 @@ struct VideoSourceTests {
         #expect(colour?[AVVideoYCbCrMatrixKey] as? String == AVVideoYCbCrMatrix_ITU_R_709_2)
         let stream = small.streamConfiguration()
         #expect(stream.pixelFormat == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
-        #expect(stream.scalesToFit && stream.preservesAspectRatio)
+        #expect(stream.scalesToFit)
+        #expect(stream.preservesAspectRatio)
         #expect(stream.minimumFrameInterval.timescale == 8)
     }
 

@@ -309,7 +309,10 @@ struct SessionProgressTests {
         try await db.transcripts.saveSessionProgress(header)
         let after = try #require(try await db.transcripts.transcript(header.id))
         #expect(after.duration == 9)
-        #expect(after.title == "Renamed" && after.tags == ["kept"] && after.source == .meeting)
-        #expect(after.pinOrder == 2 && after.deletedAt != nil)
+        #expect(after.title == "Renamed")
+        #expect(after.tags == ["kept"])
+        #expect(after.source == .meeting)
+        #expect(after.pinOrder == 2)
+        #expect(after.deletedAt != nil)
     }
 }

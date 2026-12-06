@@ -24,14 +24,31 @@ extension MeetingsModel: MenuMeetingControlling {
         guard case .capturing(let app, let mode, let since) = captureState else { return nil }
         let computer = MeetingSourceText.runningComputerAudio(
             captureStatus.selection, choice: captureChoice, app: app, targetBundleID: captureTargetBundleID)
-        let source = videoDetail.source == .off ? MeetingVideoChoice.meetingWindow : videoDetail.source
-        let shown = videoState == .off || videoState == .unavailable ? nil : videoState.title
+        let name: String = meetingTitle.isEmpty ? app.occurrenceName : meetingTitle
+        let words: String = MeetingSourceText.captureState(recording: mode.recordsAudio, video: false)
+        let microphone: String = captureChoice.microphone ? microphoneName : "Off"
         return MenuMeetingRunning(
-            title: meetingTitle.isEmpty ? app.occurrenceName : meetingTitle, since: since,
-            state: MeetingSourceText.captureState(recording: mode.recordsAudio, video: false),
-            videoState: videoDetail.awaitsBrowser ? MeetingVideoText.awaitingBrowser : shown,
-            microphone: captureChoice.microphone ? microphoneName : "Off", computerAudio: computer,
-            video: videoState.isOn ? source : .off, canChangeVideo: mode.recordsAudio && videoState != .unavailable)
+            title: name, since: since, state: words, videoState: menuVideoState, microphone: microphone,
+            computerAudio: computer, video: menuVideo, canChangeVideo: canChangeMenuVideo(mode))
+    }
+
+    private var menuVideoState: String? {
+        if videoDetail.awaitsBrowser { return MeetingVideoText.awaitingBrowser }
+        if videoState == .off { return nil }
+        if videoState == .unavailable { return nil }
+        return videoState.title
+    }
+
+    private var menuVideo: MeetingVideoChoice {
+        guard videoState.isOn else { return .off }
+        let source: MeetingVideoChoice = videoDetail.source
+        if source == .off { return .meetingWindow }
+        return source
+    }
+
+    private func canChangeMenuVideo(_ mode: MeetingCaptureMode) -> Bool {
+        guard mode.recordsAudio else { return false }
+        return videoState != .unavailable
     }
 
     public var menuLanguages: [TranscriptionLanguageChoice] { languageChoices }

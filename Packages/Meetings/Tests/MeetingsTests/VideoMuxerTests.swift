@@ -135,7 +135,8 @@ struct VideoMuxerTests {
         try await VideoAttachment.attachSaved(
             meetingID: meeting.id, recordingsRoot: root, meetings: meetings, transcripts: transcripts, media: media)
         let asset = try #require(await media.assets.first)
-        #expect(asset.kind == .video && asset.libraryRelativePath == "old/meeting.mov")
+        #expect(asset.kind == .video)
+        #expect(asset.libraryRelativePath == "old/meeting.mov")
         #expect(try await transcripts.transcript(transcript.id)?.mediaAssetID == asset.id)
         let saved = try await meetings.meetings().first
         #expect(saved?.recording?.tracks.filter { $0.role == .video }.map(\.relativePath) == ["old/meeting.mov"])

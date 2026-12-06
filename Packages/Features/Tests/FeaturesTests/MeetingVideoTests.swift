@@ -73,7 +73,8 @@ struct MeetingVideoTests {
         let model = await model(capture)
         await model.pickVideo(for: .zoom)
         let pick = model.videoChoice(for: .zoom)
-        #expect(pick.title == "Whole screen" && pick.isWholeScreen)
+        #expect(pick.title == "Whole screen")
+        #expect(pick.isWholeScreen)
         await model.startCapture(.zoom, mode: .transcribeAndRecord)
         #expect(capture.log.withLock { $0.planned } == [pick])
         #expect(model.videoChoice(for: .zoom) == .off)
@@ -154,7 +155,8 @@ struct MenuMeetingTests {
         model.menuSetMicrophone(false)
         await model.menuSetVideo(true)
         #expect(model.menuSetup?.microphone == false)
-        #expect(model.menuSetup?.video == .meetingWindow)
+        let video: MeetingVideoChoice? = model.menuSetup?.video
+        #expect(video == .meetingWindow)
         #expect(model.videoChoice(for: .zoom) == .meetingWindow)
         #expect(model.menuRunning == nil)
     }

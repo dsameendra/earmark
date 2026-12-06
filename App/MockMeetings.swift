@@ -197,7 +197,7 @@
         func events() -> AsyncStream<MeetingEvent> {
             AsyncStream { continuation in
                 switch scenario {
-                case "detected", "failing":
+                case "detected", "failing", "starting":
                     continuation.yield(.started(.zoom, at: Date()))
                 case "ending":
                     let task = Task {

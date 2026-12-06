@@ -60,8 +60,9 @@ struct LibraryRow: View {
 
     var body: some View {
         HStack(spacing: DSSpacing.md) {
-            DSIcon(sourceSymbol(item.source)).dsSymbolStyle(.monochrome).foregroundStyle(DSColor.secondaryText).frame(width: 22)
-                .accessibilityHidden(true)
+            LibraryThumbnail(item: item, model: model, size: .row)
+                .frame(width: 64, height: 40)
+                .accessibilityIdentifier("library.thumbnail.\(item.id)")
             VStack(alignment: .leading, spacing: DSSpacing.xxs) {
                 Text(item.title).lineLimit(1).foregroundStyle(DSColor.primaryText)
                 if let hit = model.snippets[item.id] {
@@ -113,6 +114,7 @@ struct LibraryRow: View {
 
     private var accessibilityText: String {
         var parts = [item.title, sourceName(item.source), durationText(item.duration)]
+        parts.insert(model.thumbnailKindName(for: item), at: 1)
         if let hit = model.snippets[item.id] { parts.append("match: \(hit.snippet)") }
         if model.mediaStates[item.id] == .missing { parts.append("media missing") }
         if let days = model.daysRemaining(for: item) { parts.append("\(days) days left") }
@@ -120,33 +122,66 @@ struct LibraryRow: View {
     }
 }
 
-/// Grid card.
+/// Grid card: the thumbnail, then the title and details. Compact drops to two lines.
 struct LibraryCard: View {
     let item: Transcript
     let model: LibraryModel
     let isSelected: Bool
 
+    private var isCompact: Bool { model.density == .compact }
+
+    private var detailLine: String {
+        let when = item.createdAt.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+        let day = item.createdAt.formatted(.relative(presentation: .named, unitsStyle: .abbreviated))
+        return isCompact ? "\(day) · \(durationText(item.duration))" : "\(when) · \(durationText(item.duration))"
+    }
+
+    private var sourceLine: String {
+        let count = item.speakers.count
+        guard count > 0 else { return sourceName(item.source) }
+        return "\(sourceName(item.source)) · \(count) \(count == 1 ? "speaker" : "speakers")"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: DSSpacing.sm) {
-            HStack {
-                DSIcon(sourceSymbol(item.source)).dsSymbolStyle(.monochrome).foregroundStyle(DSColor.secondaryText)
-                Spacer()
-                Text(durationText(item.duration)).font(DSTypography.timestamp).foregroundStyle(DSColor.secondaryText)
+            LibraryThumbnail(item: item, model: model, size: .card)
+                .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                .overlay(alignment: .bottom) { deletedBar }
+                .accessibilityIdentifier("library.thumbnail.\(item.id)")
+            VStack(alignment: .leading, spacing: DSSpacing.xxs) {
+                Text(item.title).font(DSTypography.headline).lineLimit(1)
+                if let hit = model.snippets[item.id] {
+                    Text(hit.snippet).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText).lineLimit(isCompact ? 1 : 2)
+                } else {
+                    Text(detailLine).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText).lineLimit(1)
+                    if !isCompact { Text(sourceLine).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText).lineLimit(1) }
+                }
             }
-            Text(item.title).font(DSTypography.headline).lineLimit(2)
-            if let hit = model.snippets[item.id] {
-                Text(hit.snippet).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText).lineLimit(3)
-            } else {
-                Text(item.createdAt, style: .date).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+            .padding(.horizontal, DSSpacing.xs)
+            if !isCompact, model.mediaStates[item.id] == .missing || model.inProgressIDs.contains(item.id) {
+                ItemBadges(item: item, model: model).padding(.horizontal, DSSpacing.xs)
             }
-            ItemBadges(item: item, model: model)
         }
-        .frame(maxWidth: .infinity, minHeight: 110, alignment: .topLeading)
-        .padding(DSSpacing.md)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .padding(DSSpacing.sm)
         .dsSolidSurface(.inset, radius: DSRadius.card, selected: isSelected)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(item.title), \(sourceName(item.source)), \(durationText(item.duration))")
+        .accessibilityLabel(model.cardAccessibilityLabel(for: item, duration: durationText(item.duration), source: sourceName(item.source)))
+    }
+
+    /// In Recently Deleted: days left and a Restore button on the picture.
+    @ViewBuilder private var deletedBar: some View {
+        if let days = model.daysRemaining(for: item) {
+            HStack {
+                StatusPill("\(days) days left", systemImage: "clock", tone: days <= 3 ? .warning : .neutral)
+                Spacer()
+                Button("Restore", systemImage: "arrow.uturn.backward") { Task { await model.restore([item.id]) } }
+                    .buttonStyle(.dsLink)
+                    .accessibilityIdentifier("library.restore.\(item.id)")
+            }
+            .padding(DSSpacing.sm)
+        }
     }
 }
 

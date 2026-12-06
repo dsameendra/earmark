@@ -319,6 +319,8 @@ final class AppEnvironment {
         services.videoPicker = meetings.videoPicker
         services.connectionSignals = meetings.signals
         services.workspace = makeWorkspace(database: database, settings: settings)
+        // Library thumbnails: made on this Mac when a card asks, kept in the caches folder.
+        services.thumbnails = ThumbnailService(resolver: ServicesThumbnailResolver(services: services))
         // Live transcription has priority over chat.
         services.workspace.transcriptionBehind = { [session = live.session] in session.transcriptionBehind() }
         var settingsDependencies = SettingsDependencies(
@@ -328,9 +330,12 @@ final class AppEnvironment {
             retryHotkeys: { [controller = dictation.controller] in await controller.retryHotkeyRegistration() },
             overlayPlacement: live.overlay, voiceProfiles: database.voiceProfiles,
             microphonePreview: { uid in MicrophoneSource(deviceUID: uid, permissions: permissions, deviceProvider: audioDevices) })
+        var removeThumbnails: (@Sendable ([TranscriptID]) async -> Void)?
+        if let service = services.thumbnails { removeThumbnails = { ids in await service.remove(ids) } }
         settingsDependencies.mediaPurger = MediaPurger(
             transcripts: database.transcripts, media: database.media, meetings: database.meetings, roots: services.mediaRoots,
-            attachments: services.workspace.attachmentPurge)
+            attachments: services.workspace.attachmentPurge, thumbnails: removeThumbnails)
+        settingsDependencies.thumbnails = services.thumbnails
         settingsDependencies.reviewedHuggingFaceModels = { try ReviewedHuggingFaceModels.resolve($0) }
         settingsDependencies.intelligence = services.workspace.intelligence
         settingsDependencies.audioApps = services.audioApps

@@ -1,3 +1,4 @@
+import CoreGraphics
 import AppCore
 import Foundation
 
@@ -6,6 +7,15 @@ public typealias LibraryFolder = Folder
 
 public enum LibraryLayout: String, Codable, Sendable, CaseIterable {
     case list, grid
+}
+
+/// How much a grid card shows. Compact fits about half as many again in a row.
+public enum LibraryDensity: String, Codable, Sendable, CaseIterable {
+    case comfortable, compact
+
+    public var title: String { self == .comfortable ? "Comfortable" : "Compact" }
+    /// The narrowest a card may be before the grid adds or drops a column.
+    var minimumCardWidth: CGFloat { self == .comfortable ? 240 : 168 }
 }
 
 public enum DatePreset: String, Sendable, CaseIterable, Identifiable {

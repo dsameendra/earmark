@@ -52,8 +52,12 @@ struct FolderCard: View {
 
     private var count: Int { model.folderCounts[folder.id] ?? 0 }
 
+    private var cardWidth: CGFloat { model.density == .compact ? 176 : 232 }
+
     private var label: some View {
         VStack(alignment: .leading, spacing: DSSpacing.xxs) {
+            FolderCollage(model: model, folder: folder, count: count)
+                .padding(.bottom, DSSpacing.xs)
             HStack(spacing: DSSpacing.xs) {
                 Circle().fill(SpeakerPalette.color(forSlot: folder.colorIndex)).frame(width: 9, height: 9).accessibilityHidden(true)
                 Text(folder.name).font(DSTypography.body.weight(.medium)).lineLimit(1)
@@ -65,7 +69,7 @@ struct FolderCard: View {
             Text(count == 1 ? "1 item" : "\(count) items").font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
         }
         .padding(DSSpacing.md)
-        .frame(width: 210, alignment: .leading)
+        .frame(width: cardWidth, alignment: .leading)
         .background(fill, in: shape)
         .overlay(shape.strokeBorder(stroke, lineWidth: 1))
         .contentShape(shape)
@@ -104,7 +108,7 @@ struct FolderCard: View {
             } message: {
                 Text("Its transcripts move to the Library. Nothing else is deleted.")
             }
-            .accessibilityLabel("Folder \(folder.name), \(count) items")
+            .accessibilityLabel("Folder \(folder.name), \(count) items, \(model.showsThumbnails && count > 0 ? "collage thumbnail" : "folder glyph")")
             .accessibilityIdentifier("library.folder.\(folder.id)")
     }
 }
@@ -213,5 +217,51 @@ struct GroupHeader: View {
         .accessibilityLabel("\(group.title), \(group.items.count) items, \(collapsed ? "collapsed" : "expanded")")
         .accessibilityHint("Shows or hides this group")
         .accessibilityIdentifier("library.group.\(group.id)")
+    }
+}
+
+
+/// A folder's picture: a 2 by 2 collage of its newest items with a count, a quiet outline when it is empty, or the folder glyph
+/// while thumbnails are hidden. Empty cells stay dashed so a small folder never looks broken.
+struct FolderCollage: View {
+    let model: LibraryModel
+    let folder: Folder
+    let count: Int
+    @State private var items: [Transcript] = []
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            if model.showsThumbnails, count > 0 {
+                Grid(horizontalSpacing: DSSpacing.xs, verticalSpacing: DSSpacing.xs) {
+                    ForEach(0..<2, id: \.self) { row in
+                        GridRow { ForEach(0..<2, id: \.self) { column in cell(row * 2 + column) } }
+                    }
+                }
+                .padding(DSSpacing.xs)
+                Text(count == 1 ? "1 item" : "\(count) items")
+                    .font(DSTypography.badge).foregroundStyle(DSColor.onAccent)
+                    .padding(.horizontal, DSSpacing.sm).padding(.vertical, DSSpacing.xxs)
+                    .background(DSColor.primaryText.opacity(0.78), in: Capsule())
+                    .padding(DSSpacing.sm)
+            } else {
+                ThumbnailArt(thumbnail: Thumbnail.glyph(.folder, .folder))
+            }
+        }
+        .aspectRatio(16.0 / 9.0, contentMode: .fit)
+        .background(DSColor.insetBackground, in: RoundedRectangle(cornerRadius: DSRadius.medium, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: DSRadius.medium, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: DSRadius.medium, style: .continuous).strokeBorder(DSColor.hairline))
+        .accessibilityHidden(true)
+        .accessibilityIdentifier("library.folderThumbnail.\(folder.id)")
+        .task(id: "\(count)|\(model.thumbnailRevision)") { items = await model.folderPreview(folder.id) }
+    }
+
+    @ViewBuilder private func cell(_ index: Int) -> some View {
+        if index < items.count {
+            LibraryThumbnail(item: items[index], model: model, size: .tile)
+        } else {
+            RoundedRectangle(cornerRadius: DSRadius.small, style: .continuous)
+                .strokeBorder(DSColor.hairline, style: StrokeStyle(lineWidth: 1, dash: [3]))
+        }
     }
 }

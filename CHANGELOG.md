@@ -2,21 +2,37 @@
 
 Releases are listed newest first. The website carries the same history: https://dsameendra.github.io/earmark/changelog.html
 
-## 1.2.4 (unreleased)
+## 1.2.4
 
-Built and covered by automated tests. It has **not** been used on a real meeting, checked on hardware or looked at in the running app, so treat each item below as unverified.
+### Meetings, your choice of AI, and a lot more
+Earmark 1.2.4 redesigns Meetings, adds per-app computer audio and a video chooser, and lets you choose which AI writes summaries and answers chat. Earmark still works on your Mac by default: Apple Intelligence stays the default, and nothing is sent anywhere unless you set up another provider and agree.
+
+**How well it has been checked.** The code is covered by automated tests, and the hosted macOS 26 build passes. The new screens were rendered and reviewed, and the owner's hardware checks (real meetings, per-app audio, video, live AI requests) are listed in `specs/qa/1.2.4-owner-checks.md`. Not every feature has been checked on every Mac, app or call service, so if something behaves oddly, please [open an issue](https://github.com/dsameendra/earmark/issues).
+
+### Choose your AI
+- **Apple Intelligence is still the default** and sends nothing off your Mac. Summaries and chat can instead use **Claude API** or **OpenAI API** with your own key, chosen separately for summaries and for chat.
+- **Nothing is sent until you agree.** Each provider has its own consent screen saying what is sent (transcript text and speaker names, notes and attached-file text if those switches are on, your questions, and a screen or slide picture only if you include one), to whom, who pays, and a link to its data policy. Audio and video are never sent. Meetings contain other people's words, and the screen says so. Automatic summaries with a cloud provider need a second, separate consent and are off by default.
+- **You always see which AI is in use.** A cloud symbol and the provider's name sit beside Summarise and the chat box, and each summary and answer records the provider and model that wrote it. Earmark never switches provider by itself: if a request fails it shows why and offers Retry or "Use Apple Intelligence for this one".
+- **Your keys stay in your Keychain**, are shown only by their last four characters, and can be removed in Settings. A cost estimate is shown before a large cloud request.
+- **Claude Code, Codex and Sign in with ChatGPT are present in this release but switched off.** The code is there and is covered by tests against fake programs, but they stay off until their safety checks have been run on a real Mac. They are not offered in 1.2.4 and will be switched on in a later release only if those checks pass.
 
 ### Meetings
 - **A new Meetings page** with the call that is ready, what each app does when a meeting starts, and past meetings as cards, with a still from the video where there is one.
-- **A screen for the running meeting:** name, timer, level meters while recording, notes, and transcript, chat and slides beside them, with one Stop. Optional floating controls (off until you turn them on; they may appear if you share your screen).
+- **A screen for the running meeting:** name, timer, level meters while recording, notes, and transcript, chat and slides beside them, with one Stop. Optional floating controls (off until you turn them on; they may appear if you share your screen). The floating controls can be moved, and remember where you put them.
 - **Choose before you start:** microphone (or off), computer audio (the meeting app, chosen apps, all apps, or off), video (off, the meeting window, or a window or screen you pick) and the caption language. Listed calls say what they would record. Video sizes are estimates and are shown beside your free space.
+- **Per-app computer audio** with a picker for choosing the apps to record, and a meeting's live transcript that hears the same audio as its recording.
+- **Video chooser:** use the system picker to share a window, an app or a screen. Video is joined to the audio and attached to the transcript, and can be turned off, on or moved to another window or screen during a meeting. Older meetings with a silent video offer to attach it, with approximate sync.
 - **Pause transcription** without pausing the recording. A recorded meeting is transcribed in full afterwards, including what was said while paused.
-- **Meetings stop by themselves** when a detected call ends, after a countdown with **Keep recording**.
-- **Video** is joined to the audio and attached to the transcript, and can be turned off, on or to another window or screen during a meeting. Video chosen for one meeting no longer changes the automatic setting, which now says it needs Screen Recording access. Older meetings with a silent video offer to attach it, with approximate sync.
+- **Resume after connection loss.** Losing the connection no longer ends the meeting. Earmark shows "Connection lost, waiting to resume", keeps recording, and when the call returns carries on in the same meeting. A real end still stops after a countdown with **Keep recording**. The gap is marked in the transcript and on the timeline.
+- **A divider you can drag** between the notes and the transcript, chat and slides, which remembers its width, snaps to its default (with a haptic on a Force Touch trackpad) and resets on double-click.
+- **Automatic slides.** While video records, Earmark can save a slide when the shared view changes to something new and stays still, ignoring the cursor, small animations and gallery tiles. Sensitivity is yours to set, and it can be turned off for a meeting. You can also capture a slide by hand.
+- **Chat attachments.** Attach the current screen or a slide to a chat question. A picture leaves your Mac only for a cloud provider you agreed to send pictures to; otherwise only the text read from it on your Mac is used, and the message says so.
 - **The menu bar** offers a detected call with its choices, and shows the running meeting's name, time, sources and video.
-- **Chat during a meeting**, including "Catch me up", recognised in English only. An answer waits while the live transcript is catching up.
-- **Capture slide:** while video is recording, the picture of the meeting window can be added as a slide at that moment.
-- The meeting's live transcript hears the same computer audio as its recording.
+- **Chat during a meeting**, including "Catch me up", recognised in English only.
+
+### Library and export
+- **Thumbnails in the Library**, in grid and list: a frame from a video, the first slide, a small waveform, or a text preview. They are made in the background, kept on this Mac, and can be turned off in Settings, Storage, which removes them.
+- **Better export.** Choose what to export and in which format: the transcript, notes and summary, chat (with sources and which AI answered), and slides (attached, captured automatically, or both), alone or together as a meeting pack. Available from the editor, the Library selection and a finished meeting.
 
 ### Fixes
 - Capture problems are shown instead of failing silently; a quiet source is no longer reported as a missing permission.
@@ -27,11 +43,12 @@ Built and covered by automated tests. It has **not** been used on a real meeting
 - Meetings use your language and translation settings, and the Detection menu shows its choice.
 - Stop works while a meeting is still starting. A finished meeting says when no computer audio arrived. Automatic summaries wait for captures to end and are not made on 8 GB Macs.
 - Stopping captions from Live or the menu bar during a meeting stops the meeting rather than silently ending only its transcript.
+- A live captions session saved as a transcript can be named.
+- A failed merge while summarising now stops the summary instead of leaving part of it out.
+- The microphone and audio usage descriptions now say audio never leaves your Mac.
 
-### Live captions
-- A session saved as a transcript can be named.
-
-Choosing several apps, changing audio sources while a meeting records and the system window picker have not been tried on hardware.
+### Privacy
+Earmark works on your Mac by default. If you set up another AI provider for summaries or chat, transcript text, and any notes or file text you include, are sent to that provider. Audio and video never leave your Mac. There is still no Earmark account, no analytics and no cloud transcription.
 
 ## 1.2.3
 

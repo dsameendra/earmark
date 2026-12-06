@@ -537,6 +537,21 @@ Differences from 4.3: the tap is still a stereo mixdown; there are no rate or fo
 
 Package tests for AppCore, AudioCapture, Permissions, LiveCaptions, Meetings, Transcription, Diarization, QwenASR, Jobs, Dictation and Features pass (`SeekLatencyTests` and `EditorRenderTests` skipped) and the app builds, all on Xcode 27 only.
 
+### Picker and surfaces (task 2.5)
+
+On `feature/1.2.4-picker`, 2026-12-06. Proven with unit tests, fakes and offscreen renders. No tap was created, nothing was recorded, the app was not launched and **no UI test was run** (they compile). Not compiled with Xcode 26.
+
+| Item | State |
+|---|---|
+| Picker A | One view for Live, Meetings, Settings and the menu bar: Playing audio, Open, Recently used (`capture.recentApps`), search, "All tabs", Done disabled with nothing chosen; `severalApps` and `allExcept` honoured. Unattributed web content is hidden. No "FaceTime and Phone" (flag off, E7) |
+| Live and menu bar | "Mic + Zoom" control replaces the segments; Sources card with a meter per track and per-app rows; menu bar Source row, in-panel picker, start choices and running status; one stored choice (B-26); computer audio changes while running; "Hide captions" while a meeting owns the session |
+| Capture states | Words and actions of 3.3 with Retry, Switch source and Open System Settings on Live, the meeting screen and (Retry and Settings) the menu bar. The floating controls and the meeting hero have none; a meeting that is still "Starting…" has no Stop |
+| Engine limits | Quiet or waiting is no longer followed by "Sound is arriving again". With the microphone on, a tap that cannot be built starts Interrupted and is retried (B-16); with it off the start fails and names the app |
+| Meetings | Several or excluded apps per app, in the ready card and Settings; change mid-meeting; a browser call with an unknown browser records the microphone, waits and asks (B-24), and records no video; every running app of a native product is captured (B-25) |
+| Labels | Cards and the transcript's "Captured" row say what was asked; a saved Live session's default title ends with its source (decision 7) |
+
+Open: changing the source was never tried on a real tap; the popovers, menus and toolbar have not been seen on screen; VoiceOver and keyboard passes; the menu bar has no source controls before a meeting starts (item 28); a mid-meeting video of a browser call whose browser is chosen later still picks its window as before.
+
 ### Gaps that needed no hardware
 
 On `feature/1.2.4-gaps`, 2026-12-05. Proven with unit tests, fakes and generated files, plus offscreen renders. Nothing was recorded, the app was not launched and no UI test was run.

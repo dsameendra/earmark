@@ -162,6 +162,18 @@ struct ComputerAudioControl: View {
     var identifier = "meetings.sources.computer"
     @State private var picker: SourcePickerModel?
 
+    // Written out so Swift 6.3 never sees a memberwise initialiser narrowed by the private property.
+    init(
+        model: MeetingsModel, app: MeetingApp, targetBundleID: String?, running: Bool = false,
+        identifier: String = "meetings.sources.computer"
+    ) {
+        self.model = model
+        self.app = app
+        self.targetBundleID = targetBundleID
+        self.running = running
+        self.identifier = identifier
+    }
+
     private var name: String {
         if running { return AudioSourceText.computerName(model.runningAudio) }
         return MeetingSourceText.computerAudioName(model.sourceChoice(for: app), app: app, targetBundleID: targetBundleID)
@@ -235,6 +247,13 @@ struct RecordsLine: View {
     let targetBundleID: String?
     let identifier: String
     @State private var picker: SourcePickerModel?
+
+    init(model: MeetingsModel, app: MeetingApp, targetBundleID: String?, identifier: String) {
+        self.model = model
+        self.app = app
+        self.targetBundleID = targetBundleID
+        self.identifier = identifier
+    }
 
     var body: some View {
         HStack(spacing: DSSpacing.xs) {

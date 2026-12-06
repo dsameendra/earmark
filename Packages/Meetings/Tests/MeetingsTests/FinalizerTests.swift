@@ -464,6 +464,7 @@ struct FinalizerTests {
 
     @Test("gap notes are worded as minutes and seconds")
     func gapNoteWords() {
+        #expect(RecordingManifest.gapNotePrefix == "Connection lost")
         #expect(RecordingManifest.gapNote(seconds: 184) == "Connection lost, 3:04 not recorded")
         #expect(RecordingManifest.gapNote(seconds: 9) == "Connection lost, 0:09 not recorded")
     }

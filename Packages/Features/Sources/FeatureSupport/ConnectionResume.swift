@@ -329,6 +329,9 @@ extension ClosedRange where Bound == Int {
 
 /// The words of the waiting banner and notifications, one place so every surface says the same thing.
 public enum ConnectionResumeText {
+    /// Notes that start like this mark a gap; the Meetings package writes them (`RecordingManifest.gapNotePrefix`).
+    public static let gapNotePrefix = "Connection lost"
+    public static func isGapNote(_ note: String) -> Bool { note.hasPrefix(gapNotePrefix) }
     public static let title = "Connection lost, waiting to resume"
     public static func app(_ name: String) -> String { name }
 

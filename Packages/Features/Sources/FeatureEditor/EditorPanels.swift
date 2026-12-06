@@ -160,7 +160,7 @@ struct BookmarksPanel: View {
             List {
                 ForEach(model.bookmarks) { bookmark in
                     NoteRow(
-                        icon: "bookmark.fill", time: bookmark.time, note: bookmark.note,
+                        icon: ConnectionResumeText.isGapNote(bookmark.note) ? "wifi.slash" : "bookmark.fill", time: bookmark.time, note: bookmark.note,
                         onOpen: { model.go(to: bookmark) }, onNote: { model.updateBookmark(bookmark.id, note: $0) },
                         onDelete: { model.removeBookmark(bookmark.id) })
                 }

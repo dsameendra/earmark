@@ -25,7 +25,8 @@ extension MeetingsModel: MenuMeetingControlling {
         let computer = MeetingSourceText.runningComputerAudio(
             captureStatus.selection, choice: captureChoice, app: app, targetBundleID: captureTargetBundleID)
         let name: String = meetingTitle.isEmpty ? app.occurrenceName : meetingTitle
-        let words: String = MeetingSourceText.captureState(recording: mode.recordsAudio, video: false)
+        var words: String = MeetingSourceText.captureState(recording: mode.recordsAudio, video: false)
+        if connection != nil { words = ConnectionResumeText.menuBar(app.badgeTitle) }
         let microphone: String = captureChoice.microphone ? microphoneName : "Off"
         return MenuMeetingRunning(
             title: name, since: since, state: words, videoState: menuVideoState, microphone: microphone,

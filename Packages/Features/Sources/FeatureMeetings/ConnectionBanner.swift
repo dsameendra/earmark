@@ -74,15 +74,27 @@ struct ConnectionBanner: View {
     private func banner<Actions: View>(
         glyph: String, tone: Color, identifier: String, title: String, detail: String, @ViewBuilder actions: () -> Actions
     ) -> some View {
-        HStack(alignment: .center, spacing: DSSpacing.md) {
-            Image(systemName: glyph).font(DSTypography.body).foregroundStyle(tone).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: DSSpacing.xs) {
-                Text(title).font(DSTypography.body.weight(.semibold)).foregroundStyle(DSColor.primaryText)
-                Text(detail).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
+        // Wide: one row. Narrow (the floating controls): the words, then the actions underneath.
+        let words = VStack(alignment: .leading, spacing: DSSpacing.xs) {
+            Text(title).font(DSTypography.body.weight(.semibold)).foregroundStyle(DSColor.primaryText)
+            Text(detail).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        let icon = Image(systemName: glyph).font(DSTypography.body).foregroundStyle(tone).accessibilityHidden(true)
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: DSSpacing.md) {
+                icon
+                words
+                Spacer(minLength: DSSpacing.sm)
+                HStack(spacing: DSSpacing.sm) { actions() }
             }
-            Spacer(minLength: DSSpacing.sm)
-            HStack(spacing: DSSpacing.sm) { actions() }
+            VStack(alignment: .leading, spacing: DSSpacing.sm) {
+                HStack(alignment: .top, spacing: DSSpacing.sm) {
+                    icon
+                    words
+                }
+                VStack(alignment: .leading, spacing: DSSpacing.sm) { actions() }
+            }
         }
         .padding(DSSpacing.md)
         .background(tone.opacity(0.12), in: RoundedRectangle(cornerRadius: DSRadius.medium))

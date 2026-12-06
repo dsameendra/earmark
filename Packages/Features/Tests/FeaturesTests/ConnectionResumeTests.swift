@@ -233,6 +233,8 @@ struct ConnectionResumeTests {
 
     @Test func wordsNameTheAppAndTheTime() {
         #expect(ConnectionResumeText.timeLeft(466) == "7:46")
+        #expect(ConnectionResumeText.gapNotePrefix == "Connection lost")
+        #expect(ConnectionResumeText.isGapNote("Connection lost, 3:04 not recorded"))
         #expect(ConnectionResumeText.gapNote(184) == "Connection lost, 3:04 not recorded")
         let w = ConnectionWaiting(reason: .networkDown, since: Date(), deadline: Date(), callEnded: true, asleep: false, window: 600)
         #expect(ConnectionResumeText.detail(w, app: "Zoom").contains("Zoom"))

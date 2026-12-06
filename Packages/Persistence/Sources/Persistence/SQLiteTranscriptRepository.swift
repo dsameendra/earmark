@@ -67,6 +67,31 @@ public struct SQLiteTranscriptRepository: TranscriptRepository {
         }
     }
 
+    /// One statement, so nothing changed by someone else between a read and a write can be undone (B-76).
+    public func saveSessionProgress(_ header: Transcript) async throws {
+        try await wrapAsync {
+            let languages = try jsonString(header.languages.map(\.rawValue).sorted())
+            let speakers = try jsonString(header.speakers)
+            let tags = try jsonString(header.tags)
+            try await writer.write { db in
+                try db.execute(
+                    sql: """
+                        INSERT INTO transcript (id, title, source, duration, languages, speakers, tags, folderID, mediaAssetID,
+                          meetingID, revisionOf, createdAt, modifiedAt, deletedAt, pinOrder)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(id) DO UPDATE SET duration = excluded.duration, languages = excluded.languages,
+                          speakers = excluded.speakers, modifiedAt = excluded.modifiedAt
+                        """,
+                    arguments: [
+                        header.id.key, header.title, header.source.rawValue, header.duration, languages, speakers, tags,
+                        header.folderID.idKey(), header.mediaAssetID.idKey(), header.meetingID.idKey(),
+                        header.revisionOf.idKey(), header.createdAt.epoch, header.modifiedAt.epoch, header.deletedAt?.epoch,
+                        header.pinOrder,
+                    ])
+            }
+        }
+    }
+
     // MARK: Segments
 
     public func segments(for id: TranscriptID) async throws -> [Segment] {

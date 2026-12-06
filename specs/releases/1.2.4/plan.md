@@ -387,7 +387,7 @@ One switch point, `CaptureFeatures` ([SCR-025](../../changes/SCR-025-capture-fea
 | `meetingTranscriptUsesMeetingApp` | One capture per source for recorder and captions; the transcript hears the meeting's choice (N7) | E7, E14 (G0) | on | off: two captures, transcript hears all computer audio |
 | `allExcept` | "All apps except chosen" | E2 | on | off: cut |
 | `faceTimeEntry` | "FaceTime and Phone" entry. Read by no code yet | E7 | **off** | stays off |
-| `systemContentPicker` | Video chosen with the system picker. Read by no code yet | S1 | on | off: one grant-based flow |
+| `systemContentPicker` | Video chosen with the system picker | S1 | on | off: one grant-based flow |
 | `b06TapBuffersOnly` | Read only the tap's buffers; if its stream cannot be identified, leave the output device out of the aggregate | E5 (and E4) | on | off: average every buffer |
 | `b07AggregateRate` | Take the aggregate's own rate, and rebuild when its rate or stream layout changes | E6 | on | off: the tap's rate; rebuild on output switch only |
 | `b10NoAutoStart` | Aggregate auto-start off | E11 | on | off: wait for the first sound |
@@ -516,7 +516,7 @@ On `feature/1.2.4-finish`, 2026-12-05. "Built" means code with unit tests, fakes
 | 1. Fix what is broken | The register items marked above | B-76; items that need hardware (rest of B-05, B-53, the B-43 screenshot). B-06, B-07, B-10 and B-11 are built behind flags, unproven | G1 open |
 | 2. Per-app audio | SCR-022 types, resolver and app directory, source model, engine and fan-out (see below, unproven on hardware), ADR-010, feature specs | Source picker and the rest of task 2.5 | G0 not run |
 | 3. Meetings redesign | Tasks 3.1 to 3.4 as in the table above; test support | Changing audio sources while running, choosing a browser; UI tests not run | G3 open |
-| 4. Video controls | Video events, Off or Meeting window mid-meeting, joining, presets, low-disk handling, free space | System content picker, window, screen or region choice, attaching old silent videos | GV and G4 not run |
+| 4. Video controls | Video events, presets, low-disk handling, joining; later the system picker, window or screen choice and old silent videos (see the video batch) | Region (not planned); nothing of it tried on hardware | GV and G4 not run |
 | 5. In-meeting workspace | Inspector with chat and slides, quick actions, capture slide, chat waiting for transcription, companion panel (off until chosen) | 8 GB rule | S4, S5, S9 and G5 not run |
 
 `AppCore` changes are SCR-022, SCR-023, SCR-024 and SCR-025. The `feature/1.2.4-gaps` work has not been compiled with Xcode 26.
@@ -550,7 +550,30 @@ On `feature/1.2.4-picker`, 2026-12-06. Proven with unit tests, fakes and offscre
 | Meetings | Several or excluded apps per app, in the ready card and Settings; change mid-meeting; a browser call with an unknown browser records the microphone, waits and asks (B-24), and records no video; every running app of a native product is captured (B-25) |
 | Labels | Cards and the transcript's "Captured" row say what was asked; a saved Live session's default title ends with its source (decision 7) |
 
-Open: changing the source was never tried on a real tap; the popovers, menus and toolbar have not been seen on screen; VoiceOver and keyboard passes; the menu bar has no source controls before a meeting starts (item 28). A browser call that started with an unknown browser can record video once one browser is chosen (Video is then turned on by hand); not tried on hardware.
+Open: changing the source was never tried on a real tap; the popovers, menus and toolbar have not been seen on screen; VoiceOver and keyboard passes. The menu bar's pre-start controls and the automatic video after choosing a browser came [with the video batch](#video-chooser-and-states-and-the-leftovers).
+
+### Video chooser and states, and the leftovers
+
+On `feature/1.2.4-video`, 2026-12-06. Proven with unit tests, fakes and generated files. Nothing was recorded or captured, the app was not launched, **no UI test was run** (new ones were written; the app builds) and no permission was asked for. Not compiled with Xcode 26.
+
+| Item | State |
+|---|---|
+| System content picker (13, 14) | `SCContentSharingPicker` behind `systemContentPicker`: ready card, running screen, floating problem row and menu bar. The picked path neither lists windows through ScreenCaptureKit nor asks for Screen Recording. **Compile-checked only** (S1). Not in Settings: a pick cannot be saved. Whether a whole-screen pick leaves Earmark out is unknown |
+| Window states (15, 16) | "Window closed: choose again". The recorder now emits paused, resumed and closed, from frame statuses and the window list; the rules are unit-tested, **the stream itself is untried** (S3). A window on another Space may read as paused. App and screen picks have no window to watch |
+| Canvas and encoding (17, 18) | Fixed 16:9 canvas per preset with aspect fit, `420v`, BT.709, keyframe every 4 s, 8/15/30 frames a second. Settings are tested, the picture is not (S8). B-47, B-54 |
+| Change mid-meeting (4.3) | A new source starts a new file, joined afterwards; the control names what is recorded; the source never changes without a choice |
+| Automatic video (19) | Separate from the choice for one meeting (`meetings.sources.<app>.video`); the Screen Recording cost is beside the switch |
+| Old silent videos (20) | "Attach video" on the meeting card, after a confirmation that sync is approximate. Tested on generated files |
+| Size, menu bar (21, 22, 28, 29) | Video size beside the state; detected-call controls and running header in the menu bar, starting through the consent notice |
+| Browser chosen later | Video that was asked for starts once the browser is chosen |
+| Stop while starting (31), "Show transcript" on the return bar (34) | Done |
+| No computer audio (30) | Said on the finished transcript |
+| 8 GB and priority (35, 36) | No automatic summary on 8 GB (Settings says so), and it waits while anything is captured. A chat answer already being written is still not paused |
+| Fixes | B-23; B-76 under [SCR-027](../../changes/SCR-027-session-progress-save.md); B-77's late bookmarks |
+| Closed without a change | B-28: no caller asks for unlabelled lanes any more. Items 32 and 37: the "Captured" row and the words after fan-out were already there |
+| Not done | Bookmarks as chapters (33): neither mock-up draws chapters, so the owner has to say what is meant. The rest of B-05 (E8) and of B-09 (E11) wait for hardware. The floating controls already carry the state actions; their "Switch source" popover is unchecked |
+
+Spikes S1 to S3 and S6 to S8, and gate GV, are still open.
 
 ### Gaps that needed no hardware
 

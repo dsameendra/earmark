@@ -694,25 +694,14 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
         if let fixed = ctx.fixedLanguage { languages.insert(fixed) }
         var usedSpeakers = ctx.speakers.keys.sorted().compactMap { ctx.speakers[$0] }
         if let you = ctx.you { usedSpeakers.insert(you, at: 0) }
-        var header = Transcript(
+        let header = Transcript(
             id: id, title: ctx.transcriptTitle, source: .liveCaptions, duration: ctx.clock.now, languages: languages,
             speakers: usedSpeakers, createdAt: ctx.createdAt, modifiedAt: options.now())
         do {
-            // The user may pin, file, rename or delete the transcript while it is still being written.
-            if let stored = try await transcripts.transcript(id) {
-                header.title = stored.title
-                // A meeting moves its draft's start back to the recording's.
-                header.createdAt = stored.createdAt
-                // A meeting marks its live transcript as its own; a later checkpoint must not take that back.
-                header.source = stored.source
-                header.meetingID = stored.meetingID
-                header.tags = stored.tags
-                header.folderID = stored.folderID
-                header.pinOrder = stored.pinOrder
-                header.deletedAt = stored.deletedAt
-            }
             if !batch.isEmpty { try await transcripts.upsertSegments(batch, for: id) }
-            try await transcripts.save(header)
+            // The user may pin, file, rename or delete the transcript, and a meeting marks it as its own, while it is
+            // still being written: only what this session owns is written (SCR-027).
+            try await transcripts.saveSessionProgress(header)
             for s in batch where ctx.finalIndex[s.id].map({ ctx.finals[$0] }) == s { ctx.dirty.remove(s.id) }
             return true
         } catch {

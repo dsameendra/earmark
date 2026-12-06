@@ -432,6 +432,13 @@ public actor MeetingFinalizer {
             try await deps.transcripts.save(transcript)
         }
         try await carryBookmarks(input, draft: draft, to: finalID)
+        // Carried: only bookmarks added on the draft from now on are left there for the page to hand over.
+        if let draft, transcript.revisionOf != nil {
+            for var bookmark in try await deps.transcripts.bookmarks(for: draft) {
+                bookmark.deletedAt = Date()
+                try await deps.transcripts.save(bookmark)
+            }
+        }
         meeting.transcriptID = finalID
         try await deps.meetings.save(meeting)
         return finalID

@@ -200,6 +200,7 @@ public final class WorkspaceModel {
                 try? await services.workspace.chat.save(moved)
             }
             if offset > 0 { await shift(leftLinks, by: offset) }
+            await carryBookmarks(to: final, offset: offset)
         } catch {
             // The draft keeps what it has; the final transcript says where it is.
             var notice = await finalizationNotice(of: final)
@@ -208,6 +209,24 @@ public final class WorkspaceModel {
             if staysIfUnmoved { return }
         }
         onSuperseded(final)
+    }
+
+    /// Bookmarks added on the draft after it was moved, on the recording's clock (B-77).
+    private func carryBookmarks(to final: TranscriptID, offset: TimeInterval) async {
+        let repository = services.transcripts
+        guard let late = try? await repository.bookmarks(for: transcriptID), !late.isEmpty,
+            let present = try? await repository.bookmarks(for: final)
+        else { return }
+        for var bookmark in late where bookmark.deletedAt == nil {
+            let time = bookmark.time + offset
+            if !present.contains(where: { $0.note == bookmark.note && abs($0.time - time) < 0.01 }) {
+                do { try await repository.save(TranscriptBookmark(transcriptID: final, time: time, note: bookmark.note)) } catch {
+                    continue
+                }
+            }
+            bookmark.deletedAt = Date()
+            try? await repository.save(bookmark)
+        }
     }
 
     private func slideLinks(of id: TranscriptID) async -> [AttachmentID: [SlideLink]] {

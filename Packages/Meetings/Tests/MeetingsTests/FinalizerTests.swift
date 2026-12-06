@@ -571,6 +571,7 @@ struct LiveCarryOverTests {
         #expect(bookmarks.first { $0.note == "from the page" }?.time == 7)
         #expect(bookmarks.first { $0.note == "hotkey" }?.time == 9)
         #expect(await slides.saved.map(\.time) == [8])
+        #expect(try await rig.transcripts.bookmarks(for: draft).isEmpty, "carried bookmarks leave the hidden draft")
 
         var again = input
         again.meeting = result.meeting

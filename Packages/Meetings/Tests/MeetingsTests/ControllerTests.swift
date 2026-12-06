@@ -161,7 +161,14 @@ private final class FakeRecorder: BookmarkingRecorder {
     let videoSwitches = Mutex<[Bool]>([])
     func setVideo(_ on: Bool) async { videoSwitches.withLock { $0.append(on) } }
     let gapCalls = Mutex<[String]>([])
-    func noteConnectionLost(at time: TimeInterval, reason: String) async { gapCalls.withLock { $0.append("lost:\(time):\(reason)") } }
+    /// Holds `noteConnectionLost` open; `lostEntered` opens once it has been called.
+    let lostHold = Mutex<Latch?>(nil)
+    let lostEntered = Latch()
+    func noteConnectionLost(at time: TimeInterval, reason: String) async {
+        gapCalls.withLock { $0.append("lost:\(time):\(reason)") }
+        await lostEntered.open()
+        await lostHold.withLock { $0 }?.wait()
+    }
     func noteConnectionResumed(at time: TimeInterval) async { gapCalls.withLock { $0.append("resumed:\(time)") } }
     let videoSources = Mutex<[VideoSource]>([])
     func setVideoSource(_ source: VideoSource) async { videoSources.withLock { $0.append(source) } }
@@ -1065,6 +1072,22 @@ struct ConnectionLossControllerTests {
         // It is still the same meeting: no second session was started.
         #expect(await rig.logRef.entries.filter { $0.hasPrefix("recorder.start") }.count == 1)
         #expect(await rig.controller.currentSession?.recordsVideo == true)
+    }
+
+    @Test("a call that returns while the loss is being noted leaves video on")
+    func resumeDuringTheLossKeepsVideoOn() async {
+        let rig = Rig()
+        await rig.setBehavior(.autoTranscribeAndRecord, video: true)
+        await rig.zoomStarted()
+        let hold = Latch()
+        rig.recorder.lostHold.withLock { $0 = hold }
+        let lost = Task { await rig.controller.connectionLost(reason: "networkDown") }
+        await rig.recorder.lostEntered.wait()
+        await rig.controller.connectionResumed()
+        await hold.open()
+        await lost.value
+        #expect(!(await rig.controller.isWaitingForConnection))
+        #expect(rig.recorder.videoSwitches.withLock { $0 } == [true])
     }
 
     @Test("video that was off stays off after the call returns")

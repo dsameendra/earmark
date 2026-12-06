@@ -866,7 +866,8 @@ public actor MeetingSessionController {
         active = state
         await state.recorder?.noteConnectionLost(at: time, reason: reason)
         // The window has nothing to show: video pauses and joins again when the call returns.
-        if videoWasOn { await state.recorder?.setVideo(false) }
+        // The call may have returned while noteConnectionLost was awaited: video was joined again then, so leave it on.
+        if videoWasOn, active?.gap?.start == time { await state.recorder?.setVideo(false) }
         broadcaster.send(.connectionLost(reason: reason))
     }
 

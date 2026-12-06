@@ -81,7 +81,7 @@ struct AIProviderList: View {
     }
 }
 
-private struct ProviderRow: View {
+struct ProviderRow: View {
     let ai: AIProvidersModel
     let apple: IntelligenceSettingsModel
     let row: AIProvidersModel.Row
@@ -305,7 +305,7 @@ struct ProviderDisclosure {
     }
 }
 
-private struct ConsentSheet: View {
+struct ConsentSheet: View {
     let ai: AIProvidersModel
     let provider: AIProviderID
     @Environment(\.openURL) private var openURL
@@ -362,7 +362,7 @@ private struct ConsentSheet: View {
     }
 }
 
-private struct AutomaticConsentSheet: View {
+struct AutomaticConsentSheet: View {
     let ai: AIProvidersModel
     let provider: AIProviderID
 
@@ -554,7 +554,9 @@ private struct ModelMenu: View {
 
     var body: some View {
         let chosen = ai.model(of: provider, for: purpose)
-        LabeledContent(title) {
+        HStack {
+            Text(verbatim: title)
+            Spacer(minLength: DSSpacing.sm)
             Menu {
                 ForEach(ai.choices(for: provider)) { model in
                     Button {
@@ -584,7 +586,7 @@ private struct ModelMenu: View {
 
 /// A command-line tool's sheet. The backends arrive in a later phase; this shows what the provider's status already carries
 /// (location, version, how it is signed in) so those phases only have to fill the status in.
-private struct CommandLineSheet: View {
+struct CommandLineSheet: View {
     let ai: AIProvidersModel
     let provider: AIProviderID
     @State private var choosing = false

@@ -135,7 +135,7 @@ public struct AIFailureBar: View {
                 }
                 .padding(.top, DSSpacing.xxs)
             }
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
             Button("Dismiss", systemImage: "xmark") { perform(.dismiss) }  // stock-chrome: dismiss
                 .labelStyle(.iconOnly).buttonStyle(.dsHoverIcon).help("Dismiss")
                 .accessibilityIdentifier("\(identifier).dismiss")

@@ -18,6 +18,29 @@ struct SSETests {
         }
         #expect(events == [SSEEvent(name: "a", data: "{\"t\":\"සිංහල ✓\"}"), SSEEvent(name: "", data: "one\ntwo")])
     }
+
+    @Test func anOversizedLineIsDroppedWithItsEventAndTheNextEventStillArrives() {
+        var parser = SSEParser()
+        let huge = String(repeating: "x", count: SSEParser.largestLine + 10)
+        let events = parser.consume(Data(("event: big\ndata: \(huge)\n\nevent: ok\ndata: fine\n\n").utf8))
+        #expect(events == [SSEEvent(name: "ok", data: "fine")])
+    }
+
+    @Test func manyDataLinesPastTheEventLimitAreDropped() {
+        var parser = SSEParser()
+        let line = "data: " + String(repeating: "y", count: 1_000_000) + "\n"
+        var events = parser.consume(Data(String(repeating: line, count: 20).utf8))
+        events += parser.consume(Data("\ndata: next\n\n".utf8))
+        #expect(events == [SSEEvent(name: "", data: "next")])
+    }
+
+    @Test func aPromptThatIsTooLongIsRecognisedWhateverTheWording() {
+        for text in ["prompt is too long: 250000 tokens > 200000 maximum", "Prompt Is Too Long", "input exceeds the token limit", "over the maximum context length"] {
+            #expect(AnthropicBackend.isTooLong(text), "\(text)")
+        }
+        #expect(!AnthropicBackend.isTooLong("max_tokens must be positive"))
+        #expect(!AnthropicBackend.isTooLong(nil))
+    }
 }
 
 private func claude(_ script: [ScriptedReply], model: String = "claude-sonnet-5-5") -> (AnthropicBackend, FakeTransport, Waits, UsageMeter) {

@@ -11,6 +11,7 @@ final class ClaudeCodeEventReader: @unchecked Sendable {
     /// Why the run failed, from the stream itself.
     private(set) var failure: IntelligenceError?
     private var streamed = ""
+    private var streamedCount = 0
     private var seenText = false
     private var skipped = 0
     private let textLimit: Int
@@ -74,8 +75,10 @@ final class ClaudeCodeEventReader: @unchecked Sendable {
 
     private func append(_ text: String) throws -> String {
         streamed += text
+        // Counted per delta: counting the whole string each time made a long answer quadratic.
+        streamedCount += text.count
         seenText = true
-        if streamed.count > textLimit { throw fail(.serviceError(code: "answer too large")) }
+        if streamedCount > textLimit { throw fail(.serviceError(code: "answer too large")) }
         return text
     }
 
@@ -124,8 +127,8 @@ final class ClaudeCodeEventReader: @unchecked Sendable {
         finished = true
         // The partial messages are the answer. When the CLI sent none, or fewer, the final text completes it.
         if !seenText { return try append(text) }
-        if text.hasPrefix(streamed), text.count > streamed.count {
-            return try append(String(text.dropFirst(streamed.count)))
+        if text.hasPrefix(streamed), text.count > streamedCount {
+            return try append(String(text.dropFirst(streamedCount)))
         }
         return nil
     }

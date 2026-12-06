@@ -309,7 +309,13 @@ public enum ExportPackPlanner {
         let large = full > policy.largeDeckBytes
         var choice = ExportLargeDeckChoice.keepFull
         if large {
-            if decided { choice = choices.largeDeck } else { choice = .reduce; issues.append(.largeDeck(item: item, slides: slides, bytes: full)) }
+            let reducible = sources.contains { $0.deck.kind != .pdf }
+            if decided {
+                choice = choices.largeDeck
+            } else {
+                choice = reducible ? .reduce : .keepFull
+                issues.append(.largeDeck(item: item, slides: slides, bytes: full, reducible: reducible))
+            }
         }
         if choice == .imagesOnly, let picturesFallback {
             files += picturesFallback()

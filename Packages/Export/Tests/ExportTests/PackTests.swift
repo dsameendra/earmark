@@ -312,6 +312,28 @@ private final class TaskBox: @unchecked Sendable {
         }
     }
 
+    @Test func reduceIsOnlyOfferedWhenSomeSlidesArePictures() async throws {
+        let root = try PackFixture.scratch()
+        var choices = ExportPackChoices()
+        choices.included = [.slidesAdded]
+        let policy = PackPolicy(largeDeckBytes: 100, splitPages: 2, calendar: PackFixture.calendar, now: PackFixture.now)
+        let pdf = PackFixture.pdfDeck(root, title: "Roadmap", pages: 3)
+        let pdfPlan = try await ExportPackPlanner.plan(meetings: [PackFixture.meeting(decks: [pdf])], choices: choices, policy: policy)
+        guard case .largeDeck(_, _, _, let pdfReducible)? = pdfPlan.largeDeck.first else {
+            Issue.record("the PDF deck was not flagged as large")
+            return
+        }
+        #expect(!pdfReducible)
+        #expect(pdfPlan.files.allSatisfy { if case .slidesPDF(_, let reduce) = $0.work { !reduce } else { true } })
+        let pictures = try PackFixture.imageDeck(root, origin: .added, title: "Photos", count: 5)
+        let picturePlan = try await ExportPackPlanner.plan(meetings: [PackFixture.meeting(decks: [pictures])], choices: choices, policy: policy)
+        guard case .largeDeck(_, _, _, let picturesReducible)? = picturePlan.largeDeck.first else {
+            Issue.record("the picture deck was not flagged as large")
+            return
+        }
+        #expect(picturesReducible)
+    }
+
     @Test func missingSlideFilesAreReportedAndTheRestPlanned() async throws {
         let root = try PackFixture.scratch()
         let deck = try PackFixture.imageDeck(root, origin: .added, title: "Budget", count: 4, skip: [1, 2])

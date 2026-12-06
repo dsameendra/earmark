@@ -142,7 +142,9 @@ struct SlideSource: Sendable {
 
 public enum PackIssue: Sendable, Equatable {
     /// A deck would make a PDF bigger than the limit.
-    case largeDeck(item: ExportPackItem, slides: Int, bytes: Int64)
+    /// `reducible`: some slides are pictures, which Reduce can scale down. A deck of PDF pages is never changed (its text stays
+    /// sharp), so Reduce would do nothing for it.
+    case largeDeck(item: ExportPackItem, slides: Int, bytes: Int64, reducible: Bool)
     /// Files of a deck that are gone from disk; the rest is exported.
     case missingFiles(deck: String, missing: Int, of: Int, names: [String])
 }

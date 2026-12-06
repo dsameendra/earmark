@@ -553,20 +553,26 @@ private struct Notice: View {
 
 private struct LargeDeckStep: View {
     @Bindable var model: ExportPackModel
-    @State private var pick = ExportLargeDeckChoice.reduce
+    @State private var pick: ExportLargeDeckChoice?
 
     var body: some View {
         let issue = model.plan?.largeDeck.first
+        let choices = Self.choices(for: issue)
+        let selected = pick ?? choices.first ?? .keepFull
         StepFrame(title: "Large deck", subtitle: model.subtitle) {
-            if case .largeDeck(_, let slides, let bytes) = issue {
+            if case .largeDeck(_, let slides, let bytes, _) = issue {
                 Notice(bold: "This is a large deck.", text: "\(slides) slides would make a PDF of about \(PackSize.text(bytes)).")
             }
+            if case .largeDeck(_, _, _, false) = issue {
+                Text("These slides are PDF pages, which are kept as they are so their text stays sharp, so there is no smaller version.")
+                    .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+            }
             VStack(spacing: 0) {
-                ForEach(ExportLargeDeckChoice.allCases, id: \.self) { choice in
+                ForEach(choices, id: \.self) { choice in
                     Button { pick = choice } label: {
                         HStack(spacing: DSSpacing.md) {
-                            Image(systemName: pick == choice ? "largecircle.fill.circle" : "circle")  // stock-chrome: radio
-                                .foregroundStyle(pick == choice ? DSColor.accent : DSColor.secondaryText)
+                            Image(systemName: selected == choice ? "largecircle.fill.circle" : "circle")  // stock-chrome: radio
+                                .foregroundStyle(selected == choice ? DSColor.accent : DSColor.secondaryText)
                             VStack(alignment: .leading, spacing: DSSpacing.xxs) {
                                 Text(ExportPackText.title(choice)).font(DSTypography.body.weight(.medium))
                                 if choice == .reduce { Text("Recommended. Text stays sharp.").font(DSTypography.caption).foregroundStyle(DSColor.secondaryText) }
@@ -576,7 +582,7 @@ private struct LargeDeckStep: View {
                         .padding(DSSpacing.md).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityAddTraits(pick == choice ? .isSelected : [])
+                    .accessibilityAddTraits(selected == choice ? .isSelected : [])
                     .accessibilityIdentifier("export.largeDeck.\(choice.rawValue)")
                 }
             }
@@ -585,9 +591,15 @@ private struct LargeDeckStep: View {
             Spacer()
             Button("Cancel", role: .cancel) { model.backToChoices() }.buttonStyle(.bordered).controlSize(.large)
                 .keyboardShortcut(.cancelAction).accessibilityIdentifier("export.largeDeck.cancel")
-            Button("Continue") { model.chooseLargeDeck(pick) }.dsProminentButton().tint(DSColor.accent).controlSize(.large)
+            Button("Continue") { model.chooseLargeDeck(selected) }.dsProminentButton().tint(DSColor.accent).controlSize(.large)
                 .keyboardShortcut(.defaultAction).accessibilityIdentifier("export.largeDeck.continue")
         }
+    }
+
+    /// What can be chosen: Reduce only when some slides are pictures that it can scale down.
+    static func choices(for issue: PackIssue?) -> [ExportLargeDeckChoice] {
+        if case .largeDeck(_, _, _, false) = issue { return ExportLargeDeckChoice.allCases.filter { $0 != .reduce } }
+        return ExportLargeDeckChoice.allCases
     }
 }
 

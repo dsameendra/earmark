@@ -13,7 +13,7 @@ struct AIProvidersTests {
 
     @Test func identifiersAreStableSettingValues() {
         let raw = AIProviderID.allCases.map(\.rawValue)
-        #expect(raw == ["apple", "claude-api", "openai-api", "claude-code", "codex"])
+        #expect(raw == ["apple", "claude-api", "openai-api", "claude-code", "codex", "chatgpt-plan"])
         #expect(AISettingsKey.route(.chat) == "intelligence.route.chat")
         #expect(AISettingsKey.model(.claudeAPI, .summaries) == "intelligence.model.claude-api.summaries")
         #expect(AISettingsKey.consent(.openAIAPI) == "intelligence.consent.openai-api")
@@ -30,9 +30,12 @@ struct AIProvidersTests {
     @Test func commandLineToolsAreOffUntilTheirGatePasses() {
         #expect(AIFeatures.releaseDefaults == AIFeatures.off)
         for provider in AIProviderID.allCases {
-            #expect(AIFeatures.off.allows(provider) == !provider.usesCommandLine)
+            #expect(AIFeatures.off.allows(provider) == !(provider.usesCommandLine || provider.usesSignIn))
         }
         #expect(AIFeatures(enabled: [.codex]).allows(.codex))
         #expect(!AIFeatures(enabled: [.codex]).allows(.claudeCode))
+        #expect(AIFeatures(enabled: [.chatGPTPlan]).allows(.chatGPTPlan))
+        #expect(!AIFeatures(enabled: [.codex]).allows(.chatGPTPlan))
+        #expect(AIProviderID.chatGPTPlan.usesSignIn && !AIProviderID.chatGPTPlan.usesAPIKey && !AIProviderID.chatGPTPlan.canReadImages && AIProviderID.claudeAPI.canReadImages && AIProviderID.openAIAPI.canReadImages && !AIProviderID.apple.canReadImages)
     }
 }

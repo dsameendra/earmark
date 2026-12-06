@@ -45,10 +45,17 @@ final class SystemMeetingPrompter: NSObject, MeetingPromptPresenting, UNUserNoti
             identifier: Self.endingCategory,
             actions: [UNNotificationAction(identifier: keep.identifier, title: keep.title(for: .zoom), options: [])],
             intentIdentifiers: [], options: [])
-        center.setNotificationCategories(Set(categories + [ending]))
+        let wait = MeetingPromptAction.keepWaiting
+        let lost = UNNotificationCategory(
+            identifier: Self.lostCategory,
+            actions: [UNNotificationAction(identifier: wait.identifier, title: wait.title(for: .zoom), options: [])],
+            intentIdentifiers: [], options: [])
+        center.setNotificationCategories(Set(categories + [ending, lost]))
     }
 
     private static let endingCategory = "earmark.meeting.ending"
+    private static let lostCategory = "earmark.meeting.connectionLost"
+    private static func connectionIdentifier(for app: MeetingApp) -> String { "\(lostCategory).\(app.rawValue)" }
     private static func endingIdentifier(for app: MeetingApp) -> String { "\(endingCategory).\(app.rawValue)" }
     private static func category(for app: MeetingApp) -> String { "\(MeetingPrompt.categoryPrefix).\(app.rawValue)" }
 
@@ -102,7 +109,7 @@ final class SystemMeetingPrompter: NSObject, MeetingPromptPresenting, UNUserNoti
 
     func withdraw(app: MeetingApp) async {
         let center = UNUserNotificationCenter.current()
-        let ids = [MeetingPrompt.identifier(for: app), Self.endingIdentifier(for: app)]
+        let ids = [MeetingPrompt.identifier(for: app), Self.endingIdentifier(for: app), Self.connectionIdentifier(for: app)]
         center.removeDeliveredNotifications(withIdentifiers: ids)
         center.removePendingNotificationRequests(withIdentifiers: ids)
     }
@@ -119,6 +126,25 @@ final class SystemMeetingPrompter: NSObject, MeetingPromptPresenting, UNUserNoti
         content.userInfo = ["app": app.rawValue]
         content.sound = .default
         await add(UNNotificationRequest(identifier: Self.endingIdentifier(for: app), content: content, trigger: nil))
+    }
+
+    func announceConnectionLost(app: MeetingApp, minutes: Int) async {
+        guard await authorized() else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "Connection lost, waiting to resume"
+        content.body = "Earmark is keeping this meeting for up to \(minutes) minutes. Your microphone is still recording."
+        content.categoryIdentifier = Self.lostCategory
+        content.userInfo = ["app": app.rawValue]
+        await add(UNNotificationRequest(identifier: Self.connectionIdentifier(for: app), content: content, trigger: nil))
+    }
+
+    func announceResumed(app: MeetingApp, seconds: Int) async {
+        guard await authorized() else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "Back in the call"
+        content.body = "Same meeting resumed. " + ConnectionResumeText.notRecorded(seconds: seconds)
+        content.userInfo = ["app": app.rawValue]
+        await add(UNNotificationRequest(identifier: Self.connectionIdentifier(for: app), content: content, trigger: nil))
     }
 
     func remindConsent(app: MeetingApp) async { await remindConsent(app: app, video: false) }
@@ -151,7 +177,7 @@ final class SystemMeetingPrompter: NSObject, MeetingPromptPresenting, UNUserNoti
         let content = response.notification.request.content
         let actionIdentifier = response.actionIdentifier
         let app = (content.userInfo["app"] as? String).flatMap(MeetingApp.init(rawValue:))
-        if content.categoryIdentifier.hasPrefix(MeetingPrompt.categoryPrefix) || content.categoryIdentifier == Self.endingCategory,
+        if content.categoryIdentifier.hasPrefix(MeetingPrompt.categoryPrefix) || content.categoryIdentifier == Self.endingCategory || content.categoryIdentifier == Self.lostCategory,
             let app {
             switch actionIdentifier {
             case UNNotificationDefaultActionIdentifier: bus.send(MeetingPromptResponse(app: app, action: nil))

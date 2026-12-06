@@ -150,7 +150,7 @@ struct ChatView: View {
                     if chat.messages.isEmpty && !chat.isAnswering { starter }
                     ForEach(chat.messages) { message in
                         if let notice = chat.switchNotice(before: message) { SwitchNotice(text: notice) }
-                        Bubble(message: message, route: chat.route(of: message), workspace: workspace).id(message.id)
+                        Bubble(message: message, route: chat.route(of: message), workspace: workspace, note: chat.pictureNotes[message.id]).id(message.id)
                             .transition(.asymmetric(
                                 insertion: .opacity.combined(with: .offset(y: 10)).combined(with: .scale(scale: 0.98, anchor: .bottom)),
                                 removal: .opacity))
@@ -198,33 +198,48 @@ struct ChatView: View {
     }
 
     private var composer: some View {
-        HStack(alignment: .bottom, spacing: DSSpacing.sm) {
-            @Bindable var chat = chat
-            TextField(workspace.isLive ? "Ask about the meeting so far…" : "Ask about this recording…", text: $chat.draft, axis: .vertical)
-                .textFieldStyle(.plain).lineLimit(1...4).focused($inputFocused)
-                .onSubmit { chat.send() }
-                .padding(DSSpacing.sm)
-                .background(DSColor.paper, in: RoundedRectangle(cornerRadius: DSRadius.medium))
-                .accessibilityIdentifier("chat.input")
-            Button("Send", systemImage: "arrow.up") { chat.send() }  // stock-chrome: send glyph
-                .labelStyle(.iconOnly).dsProminentButton().buttonBorderShape(.circle)
-                .disabled(!chat.canSend).keyboardShortcut(.return, modifiers: .command)
-                .accessibilityIdentifier("chat.send")
+        VStack(alignment: .leading, spacing: DSSpacing.xs) {
+            PicturePreviewChip(chat: chat)
+            HStack(alignment: .bottom, spacing: DSSpacing.sm) {
+                @Bindable var chat = chat
+                TextField(workspace.isLive ? "Ask about the meeting so far…" : "Ask about this recording…", text: $chat.draft, axis: .vertical)
+                    .textFieldStyle(.plain).lineLimit(1...4).focused($inputFocused)
+                    .onSubmit { chat.send() }
+                    .padding(DSSpacing.sm)
+                    .background(DSColor.paper, in: RoundedRectangle(cornerRadius: DSRadius.medium))
+                    .accessibilityIdentifier("chat.input")
+                AttachPictureButton(workspace: workspace)
+                Button("Send", systemImage: "arrow.up") { chat.send() }  // stock-chrome: send glyph
+                    .labelStyle(.iconOnly).dsProminentButton().buttonBorderShape(.circle)
+                    .disabled(!chat.canSend).keyboardShortcut(.return, modifiers: .command)
+                    .accessibilityIdentifier("chat.send")
+            }
+            AttachReason(workspace: workspace)
         }
         .padding(DSSpacing.md)
+        .sheet(item: Binding(get: { chat.pictureConsentFor.map(PictureConsentRequest.init) }, set: { if $0 == nil { chat.cancelPictureConsent() } })) { request in
+            PictureConsentSheet(chat: chat, provider: request.provider)
+        }
     }
 
     private func clock(_ time: TimeInterval) -> String { NotesModel.timestamp(time).trimmingCharacters(in: CharacterSet(charactersIn: "[]")) }
+}
+
+private struct PictureConsentRequest: Identifiable {
+    let provider: AIProviderID
+    var id: String { provider.rawValue }
 }
 
 private struct Bubble: View {
     let message: ChatMessage
     let route: AIRoute?
     let workspace: WorkspaceModel
+    let note: ChatPictureNote?
 
     var body: some View {
         let isUser = message.role == .user
         VStack(alignment: isUser ? .trailing : .leading, spacing: DSSpacing.xs) {
+            if isUser, let note { SentPicture(chat: workspace.chat, message: message, note: note) }
             Text(message.text)
                 .font(DSTypography.body).textSelection(.enabled)
                 .foregroundStyle(isUser ? DSColor.onAccent : DSColor.primaryText)

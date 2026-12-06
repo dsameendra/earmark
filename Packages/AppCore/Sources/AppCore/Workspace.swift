@@ -373,10 +373,16 @@ public protocol AttachmentFileManaging: Sendable {
     /// Adds a PNG as the last page of the image deck `deck`, or starts a new slide deck titled `title` when `deck` is nil
     /// or is not an image deck of this transcript. Returns the deck as saved (SCR-024).
     func appendImage(_ png: Data, to deck: AttachmentID?, title: String, transcript: TranscriptID) async throws -> Attachment
+    /// Removes page `index` (zero-based) of the image deck `deck`: later pages move up one place, in the folder and in the saved
+    /// page texts. Returns the deck as saved, or nil when the deck has no such page. Links are the caller's (SCR-030).
+    func removePage(_ index: Int, of deck: AttachmentID, transcript: TranscriptID) async throws -> Attachment?
 }
 
 extension AttachmentFileManaging {
     public func appendImage(_ png: Data, to deck: AttachmentID?, title: String, transcript: TranscriptID) async throws -> Attachment {
+        throw AppError.other("Captured slides are not supported here.")
+    }
+    public func removePage(_ index: Int, of deck: AttachmentID, transcript: TranscriptID) async throws -> Attachment? {
         throw AppError.other("Captured slides are not supported here.")
     }
 }

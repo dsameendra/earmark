@@ -160,7 +160,7 @@ struct BookmarksPanel: View {
             List {
                 ForEach(model.bookmarks) { bookmark in
                     NoteRow(
-                        icon: "bookmark.fill", time: bookmark.time, note: bookmark.note,
+                        icon: ConnectionResumeText.isGapNote(bookmark.note) ? "wifi.slash" : "bookmark.fill", time: bookmark.time, note: bookmark.note,
                         onOpen: { model.go(to: bookmark) }, onNote: { model.updateBookmark(bookmark.id, note: $0) },
                         onDelete: { model.removeBookmark(bookmark.id) })
                 }
@@ -270,7 +270,8 @@ struct ViewOptionsPanel: View {
     }
 }
 
-/// Export sheet: format, options, presets, copy and share.
+/// The single-file export sheet of 1.2.3 (format chips, options, presets, copy and share). Export now opens ``ExportPackSheet``; this stays
+/// compiled and render-tested until the old sheet is retired.
 struct ExportSheet: View {
     @Bindable var export: EditorExportModel
     var onClose: () -> Void

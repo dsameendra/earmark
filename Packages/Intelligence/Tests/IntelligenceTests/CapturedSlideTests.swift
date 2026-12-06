@@ -32,4 +32,46 @@ struct CapturedSlideTests {
         let unknown = try await files.appendImage(png, to: AttachmentID(), title: "Captured slides", transcript: transcript)
         #expect(unknown.id != first.id && unknown.pageCount == 1)
     }
+
+    @Test("removing a page closes the gap in files and texts (SCR-030)")
+    func removesAPage() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("captured-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = FakeAttachments()
+        let files = AttachmentFiles(root: { root }, repository: repository)
+        let transcript = TranscriptID()
+        var deck = try await files.appendImage(png + Data([1]), to: nil, title: "Captured automatically", transcript: transcript)
+        for tag in 2...4 { deck = try await files.appendImage(png + Data([UInt8(tag)]), to: deck.id, title: "x", transcript: transcript) }
+        let folder = await files.location(of: deck)
+        func tags() throws -> [UInt8] {
+            try ["0001", "0002", "0003", "0004"].compactMap { try? Data(contentsOf: folder.appendingPathComponent("\($0).png")).last }
+        }
+        #expect(try tags() == [1, 2, 3, 4])
+
+        let middle = try await files.removePage(1, of: deck.id, transcript: transcript)
+        #expect(middle?.pageCount == 3)
+        #expect(try tags() == [1, 3, 4])
+        #expect(try await repository.pages(for: deck.id).map(\.index) == [0, 1, 2])
+        let first = try await files.removePage(0, of: deck.id, transcript: transcript)
+        #expect(first?.pageCount == 2)
+        #expect(try tags() == [3, 4])
+        let last = try await files.removePage(1, of: deck.id, transcript: transcript)
+        #expect(last?.pageCount == 1)
+        #expect(try tags() == [3])
+        #expect(try await files.removePage(5, of: deck.id, transcript: transcript) == nil)
+        #expect(try await files.removePage(0, of: AttachmentID(), transcript: transcript) == nil)
+        #expect(try await files.removePage(0, of: deck.id, transcript: TranscriptID()) == nil)
+        let stored = try await repository.attachments(for: transcript).first
+        #expect(stored?.pageCount == 1)
+    }
+
+    @Test("a conformer without its own page removal refuses (SCR-030)")
+    func defaultRefuses() async {
+        struct Bare: AttachmentFileManaging {
+            func attach(_ urls: [URL], role: AppCore.Attachment.Role, to transcript: TranscriptID) async throws -> [AppCore.Attachment] { [] }
+            func location(of attachment: AppCore.Attachment) async -> URL { URL(fileURLWithPath: "/") }
+            func remove(_ attachment: AppCore.Attachment) async throws {}
+        }
+        await #expect(throws: AppError.self) { _ = try await Bare().removePage(0, of: AttachmentID(), transcript: TranscriptID()) }
+    }
 }

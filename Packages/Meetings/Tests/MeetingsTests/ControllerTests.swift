@@ -160,6 +160,9 @@ private final class FakeRecorder: BookmarkingRecorder {
     func setVideoTarget(_ bundleID: String) async { videoTargets.withLock { $0.append(bundleID) } }
     let videoSwitches = Mutex<[Bool]>([])
     func setVideo(_ on: Bool) async { videoSwitches.withLock { $0.append(on) } }
+    let gapCalls = Mutex<[String]>([])
+    func noteConnectionLost(at time: TimeInterval, reason: String) async { gapCalls.withLock { $0.append("lost:\(time):\(reason)") } }
+    func noteConnectionResumed(at time: TimeInterval) async { gapCalls.withLock { $0.append("resumed:\(time)") } }
     let videoSources = Mutex<[VideoSource]>([])
     func setVideoSource(_ source: VideoSource) async { videoSources.withLock { $0.append(source) } }
 }
@@ -1028,5 +1031,86 @@ struct StopAndCaptureTests {
                 == CapturedAudioInfo(microphone: true, computerAudio: .allApps))
         _ = await rig.controller.stopSession()
         #expect(try await rig.meetings.meetings().first?.capturedAudio != nil)
+    }
+}
+
+@Suite("Meeting session controller: connection loss (N5)", .timeLimit(.minutes(1)))
+struct ConnectionLossControllerTests {
+    @Test("a lost connection keeps the meeting, notes the gap, pauses video; resuming joins it again and marks the gap")
+    func lostAndResumed() async {
+        let rig = Rig()
+        await rig.setBehavior(.autoTranscribeAndRecord, video: true)
+        await rig.zoomStarted()
+        rig.clock.advance(by: 120)
+        await rig.controller.connectionLost(reason: "networkDown")
+        #expect(await rig.controller.currentSession != nil)
+        #expect(await rig.controller.isWaitingForConnection)
+        #expect(rig.recorder.gapCalls.withLock { $0 } == ["lost:120.0:networkDown"])
+        #expect(rig.recorder.videoSwitches.withLock { $0 } == [false])
+        // A second loss while waiting changes nothing.
+        await rig.controller.connectionLost(reason: "sleep")
+        #expect(rig.recorder.gapCalls.withLock { $0 }.count == 1)
+        rig.clock.advance(by: 184)
+        await rig.controller.connectionResumed()
+        #expect(!(await rig.controller.isWaitingForConnection))
+        #expect(rig.recorder.gapCalls.withLock { $0 }.last == "resumed:304.0")
+        #expect(rig.recorder.videoSwitches.withLock { $0 } == [false, true])
+        let marks = rig.recorder.state.withLock { $0.bookmarks }
+        #expect(marks.count == 1)
+        #expect(marks.first?.0 == 120)
+        #expect(marks.first?.1 == "Connection lost, 3:04 not recorded")
+        let events = await rig.sessionEvents.settled()
+        #expect(events.contains(.connectionLost(reason: "networkDown")))
+        #expect(events.contains(.connectionResumed(seconds: 184)))
+        // It is still the same meeting: no second session was started.
+        #expect(await rig.logRef.entries.filter { $0.hasPrefix("recorder.start") }.count == 1)
+        #expect(await rig.controller.currentSession?.recordsVideo == true)
+    }
+
+    @Test("video that was off stays off after the call returns")
+    func videoStaysOff() async {
+        let rig = Rig()
+        await rig.setBehavior(.autoTranscribeAndRecord)
+        await rig.zoomStarted()
+        await rig.controller.connectionLost(reason: "sleep")
+        await rig.controller.connectionResumed()
+        #expect(rig.recorder.videoSwitches.withLock { $0 }.isEmpty)
+    }
+
+    @Test("stopping while waiting saves the meeting and queues finalization")
+    func stopWhileWaiting() async {
+        let rig = Rig()
+        await rig.setBehavior(.autoTranscribeAndRecord)
+        await rig.zoomStarted()
+        await rig.controller.connectionLost(reason: "networkDown")
+        rig.clock.advance(by: 30)
+        let job = await rig.controller.stopSession()
+        #expect(job != nil)
+        #expect(await rig.controller.currentSession == nil)
+        #expect(await rig.sessionEvents.settled().contains { if case .sessionEnded = $0 { true } else { false } })
+    }
+
+    @Test("a transcribe-only meeting stopped while waiting keeps the gap on its transcript")
+    func transcribeOnlyStopWhileWaiting() async {
+        let rig = Rig()
+        await rig.setBehavior(.autoTranscribe)
+        await rig.zoomStarted()
+        rig.clock.advance(by: 60)
+        await rig.controller.connectionLost(reason: "appReconnecting")
+        rig.clock.advance(by: 45)
+        _ = await rig.controller.stopSession()
+        let saved = await rig.transcripts.bookmarkStore
+        #expect(saved.map(\.note) == ["Connection lost, 0:45 not recorded"])
+        #expect(saved.first?.time == 60)
+    }
+
+    @Test("resuming when nothing is waiting does nothing")
+    func resumeWithoutLoss() async {
+        let rig = Rig()
+        await rig.setBehavior(.autoTranscribeAndRecord)
+        await rig.zoomStarted()
+        await rig.controller.connectionResumed()
+        #expect(rig.recorder.gapCalls.withLock { $0 }.isEmpty)
+        #expect(rig.recorder.state.withLock { $0.bookmarks }.isEmpty)
     }
 }

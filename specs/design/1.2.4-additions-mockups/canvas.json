@@ -1,0 +1,233 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-06T14:20:00Z"
+ },
+ "title": "Earmark 1.2.4 additions: divider, attach, movable controls, slide capture, connection loss",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": 260,
+   "w": 1440,
+   "h": 900,
+   "title": "N1 \u00b7 Divider while dragging"
+  },
+  "DividerStates.dc.html": {
+   "x": 1520,
+   "y": 260,
+   "w": 1380,
+   "h": 640,
+   "title": "N1 \u00b7 Divider states"
+  },
+  "ChatAttachStates.dc.html": {
+   "x": 0,
+   "y": 1520,
+   "w": 1700,
+   "h": 760,
+   "title": "N2 \u00b7 Attach button states"
+  },
+  "ChatAttachRunning.dc.html": {
+   "x": 1780,
+   "y": 1520,
+   "w": 1440,
+   "h": 900,
+   "title": "N2 \u00b7 In the running meeting"
+  },
+  "ChatAttachSent.dc.html": {
+   "x": 3300,
+   "y": 1520,
+   "w": 1260,
+   "h": 1010,
+   "title": "N2 \u00b7 What was sent, per AI"
+  },
+  "ChatAttachTranscript.dc.html": {
+   "x": 4640,
+   "y": 1520,
+   "w": 1440,
+   "h": 900,
+   "title": "N2 \u00b7 In the transcript view"
+  },
+  "FloatingMove.dc.html": {
+   "x": 0,
+   "y": 2890,
+   "w": 1440,
+   "h": 900,
+   "title": "N3 \u00b7 Moving the floating controls"
+  },
+  "FloatingMoveDark.dc.html": {
+   "x": 1520,
+   "y": 2890,
+   "w": 1440,
+   "h": 900,
+   "title": "N3 \u00b7 Dark"
+  },
+  "FloatingStates.dc.html": {
+   "x": 3040,
+   "y": 2890,
+   "w": 1380,
+   "h": 830,
+   "title": "N3 \u00b7 Handle, snap and positions"
+  },
+  "AutoCaptureRunning.dc.html": {
+   "x": 0,
+   "y": 4150,
+   "w": 1440,
+   "h": 900,
+   "title": "N4 \u00b7 Automatic capture while recording"
+  },
+  "AutoCaptureDark.dc.html": {
+   "x": 1520,
+   "y": 4150,
+   "w": 1440,
+   "h": 900,
+   "title": "N4 \u00b7 Dark"
+  },
+  "AutoCaptureStates.dc.html": {
+   "x": 3040,
+   "y": 4150,
+   "w": 1540,
+   "h": 1020,
+   "title": "N4 \u00b7 Arriving, delete and undo, sensitivity"
+  },
+  "AutoCaptureSettings.dc.html": {
+   "x": 4660,
+   "y": 4150,
+   "w": 960,
+   "h": 820,
+   "title": "N4 \u00b7 Settings row"
+  },
+  "ConnectionLostWaiting.dc.html": {
+   "x": 0,
+   "y": 5530,
+   "w": 1440,
+   "h": 900,
+   "title": "N5 \u00b7 Connection lost, waiting to resume"
+  },
+  "ConnectionLostDark.dc.html": {
+   "x": 1520,
+   "y": 5530,
+   "w": 1440,
+   "h": 900,
+   "title": "N5 \u00b7 Dark"
+  },
+  "ConnectionStates.dc.html": {
+   "x": 3040,
+   "y": 5530,
+   "w": 1160,
+   "h": 1300,
+   "title": "N5 \u00b7 Every state, light and dark"
+  },
+  "ConnectionGap.dc.html": {
+   "x": 4280,
+   "y": 5530,
+   "w": 1440,
+   "h": 900,
+   "title": "N5 \u00b7 The gap in the transcript and on the timeline"
+  },
+  "ConnectionMenus.dc.html": {
+   "x": 5800,
+   "y": 5530,
+   "w": 1300,
+   "h": 830,
+   "title": "N5 \u00b7 Menu bar, floating controls, notifications"
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "DividerStates.dc.html",
+  "ChatAttachStates.dc.html",
+  "ChatAttachRunning.dc.html",
+  "ChatAttachSent.dc.html",
+  "ChatAttachTranscript.dc.html",
+  "FloatingMove.dc.html",
+  "FloatingMoveDark.dc.html",
+  "FloatingStates.dc.html",
+  "AutoCaptureRunning.dc.html",
+  "AutoCaptureDark.dc.html",
+  "AutoCaptureStates.dc.html",
+  "AutoCaptureSettings.dc.html",
+  "ConnectionLostWaiting.dc.html",
+  "ConnectionLostDark.dc.html",
+  "ConnectionStates.dc.html",
+  "ConnectionGap.dc.html",
+  "ConnectionMenus.dc.html"
+ ],
+ "notes": {
+  "t1": {
+   "x": 0,
+   "y": 20,
+   "text": "N1 \u00b7 Resize the meeting panels",
+   "kind": "title1",
+   "w": 240,
+   "maxW": 3000
+  },
+  "t2": {
+   "x": 0,
+   "y": 1280,
+   "text": "N2 \u00b7 Attach the screen or a slide to a chat message",
+   "kind": "title1",
+   "w": 240,
+   "maxW": 3000
+  },
+  "t3": {
+   "x": 0,
+   "y": 2650,
+   "text": "N3 \u00b7 Move the floating controls",
+   "kind": "title1",
+   "w": 240,
+   "maxW": 3000
+  },
+  "t4": {
+   "x": 0,
+   "y": 3910,
+   "text": "N4 \u00b7 Automatic slide capture",
+   "kind": "title1",
+   "w": 240,
+   "maxW": 3000
+  },
+  "t5": {
+   "x": 0,
+   "y": 5290,
+   "text": "N5 \u00b7 Connection loss is not the end of the meeting",
+   "kind": "title1",
+   "w": 240,
+   "maxW": 3000
+  },
+  "s1": {
+   "x": 0,
+   "y": 70,
+   "w": 1100,
+   "text": "Recommended: the 12 pt gap stays quiet, gains a handle and the resize cursor on hover, an ember line and a width readout on drag, and one trackpad tick when it snaps to the default. Notes keep 420 pt, the panel 300 pt. Double-click or Home resets; the width is remembered. No new glass."
+  },
+  "s2": {
+   "x": 0,
+   "y": 1330,
+   "w": 1100,
+   "text": "Blocker: the approved consent says slide images and video never leave this Mac. Attaching a picture makes that false, so the consent is amended and existing users are asked again at their first attach (needs a change request). Nothing is attached automatically; the picture is previewed and leaves only on Send. Claude Code and Codex are drawn as text read from the image until image input is proven safe. Apple Intelligence is text only and says so before sending."
+  },
+  "s3": {
+   "x": 0,
+   "y": 2700,
+   "w": 1100,
+   "text": "The whole panel drags, with a visible six-dot grip. It snaps to eight places 16 pt from the display edge (default top right), with one haptic tick at the snap and none otherwise. Position is remembered per display and falls back to top right of the main display. Keyboard: Option-arrow. One glass layer, solid with Reduce Transparency."
+  },
+  "s4": {
+   "x": 0,
+   "y": 3960,
+   "w": 1100,
+   "text": "To confirm: capture defaults to on whenever video is recorded, Balanced sensitivity, limit 200. Delete is immediate with a 10 second Undo. Pictures stay on this Mac unless one is attached to a chat. Motion is a 150 ms fade and glide, a cut with Reduce Motion; no sound, no haptic."
+  },
+  "s5": {
+   "x": 0,
+   "y": 5340,
+   "w": 1100,
+   "text": "To confirm: during a drop the gap is kept as silence so times stay aligned (as in the approved Reconnecting state), the microphone keeps recording, computer audio waits and video pauses then rejoins. Amber means lost connection; red stays for recording. Default wait 10 minutes. Notifications only when Earmark is not in front."
+  }
+ },
+ "designSystems": []
+}

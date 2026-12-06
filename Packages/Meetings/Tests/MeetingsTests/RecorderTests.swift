@@ -699,9 +699,12 @@ struct VideoControlTests {
         await rec.setVideo(true)
         #expect(await saw(events, .videoStarted))
         #expect(await rec.latestFrame() == Data("frame".utf8))
+        #expect(await rec.latestFrameGrid()?.cells.count == 64 * 36)
         await rec.setVideo(false)
         #expect(await saw(events, .videoStopped))
         #expect(await rec.latestFrame() == nil)
+        // The small grey grid for automatic slides follows the same rule.
+        #expect(await rec.latestFrameGrid() == nil)
         mic.finish()
         _ = try await rec.stop()
     }

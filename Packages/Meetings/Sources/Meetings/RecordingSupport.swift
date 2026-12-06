@@ -24,6 +24,40 @@ public struct RecordingManifest: Codable, Sendable, Equatable {
         }
     }
 
+    /// A stretch where the call was away (N5). Times are seconds on the recording's timeline. `end` is nil while the
+    /// meeting is still waiting; a crash or quit closes it at the recording's length.
+    public struct ConnectionGapMark: Codable, Sendable, Equatable {
+        public var start: TimeInterval
+        public var end: TimeInterval?
+        /// `ConnectionLossReason.rawValue`; text so older readers and later reasons never fail to decode.
+        public var reason: String
+        public init(start: TimeInterval, end: TimeInterval? = nil, reason: String) {
+            self.start = start
+            self.end = end
+            self.reason = reason
+        }
+        public func duration(upTo total: TimeInterval) -> TimeInterval { max(0, (end ?? total) - start) }
+    }
+
+    /// The note the transcript and the timeline show for a gap. The interface recognises it by this prefix.
+    public static let gapNotePrefix = "Connection lost"
+    public static func gapNote(seconds: TimeInterval) -> String {
+        let total = Int(seconds.rounded())
+        return "\(gapNotePrefix), \(total / 60):\(String(format: "%02d", total % 60)) not recorded"
+    }
+
+    /// The bookmarks of the meeting plus one at the start of each gap the user has not got one for yet (a crash while
+    /// waiting, or a meeting finalised from its manifest alone). Gaps still open end at `duration`.
+    public var bookmarksIncludingGaps: [Bookmark] {
+        var all = bookmarks
+        for gap in connectionGaps ?? [] {
+            let note = Self.gapNote(seconds: gap.duration(upTo: duration))
+            if all.contains(where: { $0.note.hasPrefix(Self.gapNotePrefix) && abs($0.time - gap.start) < 0.5 }) { continue }
+            all.append(Bookmark(time: gap.start, note: note))
+        }
+        return all
+    }
+
     public static let fileName = "meeting.json"
 
     public var version: Int
@@ -59,6 +93,9 @@ public struct RecordingManifest: Codable, Sendable, Equatable {
     public var liveStartOffset: TimeInterval? = nil
     /// The spoken language chosen for this meeting, so the transcript made afterwards uses it too. Nil follows Settings.
     public var languageMode: LanguageMode? = nil
+    /// Where the call was away during the meeting; the computer track is silence there and the times stay aligned. Nil in
+    /// older recordings and when the connection never dropped.
+    public var connectionGaps: [ConnectionGapMark]? = nil
 
     public func write(to directory: URL) throws {
         let encoder = JSONEncoder()
@@ -181,6 +218,9 @@ public protocol MeetingVideoRecording: Sendable {
     func stop() async throws
     /// The newest picture of the window as PNG; nil when there is none.
     func latestFrame() async -> Data?
+    /// The newest picture as a small grey grid for automatic slide capture; nil when there is none. Cheap: no encoding, and
+    /// no picture is kept.
+    func latestFrameGrid() async -> VideoFrameGrid?
     /// Host-clock time of the first recorded frame, in seconds; nil before one arrives.
     func firstFrameHostSeconds() async -> Double?
     /// What happens to the video after it starts. A `stop()` call is not an event. Each call returns a new stream, so
@@ -199,6 +239,7 @@ extension MeetingVideoRecording {
     public func start(app: MeetingApp, targetBundleID: String?, to url: URL) async throws { try await start(app: app, to: url) }
     public func firstFrameHostSeconds() async -> Double? { nil }
     public func latestFrame() async -> Data? { nil }
+    public func latestFrameGrid() async -> VideoFrameGrid? { nil }
     public func events() -> AsyncStream<VideoStreamEvent> { AsyncStream { $0.finish() } }
     public func reserveBytes() async -> Int64 { 0 }
 }

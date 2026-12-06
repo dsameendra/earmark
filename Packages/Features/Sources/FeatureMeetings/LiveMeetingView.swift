@@ -43,7 +43,8 @@ struct MeetingWarnings: View {
     let model: MeetingsModel
 
     var body: some View {
-        if let ending = model.ending { endingNotice(ending) }
+        ConnectionBanner(model: model)
+        if let ending = model.ending, !model.waitExpired { endingNotice(ending) }
         if let hint = model.headphoneHint {
             Text(hint).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -341,7 +342,9 @@ struct OverlayToggle: View {
 struct LiveMeetingView: View {
     let model: MeetingsModel
     let onOpenTranscript: (TranscriptID) -> Void
-    @State private var width: CGFloat = 1000
+    /// Remembered across launches and windows (1.2.4 N1).
+    @AppStorage(MeetingPanelWidth.storageKey) private var panelWidth = Double(MeetingPanelWidth.defaultWidth)
+    @State private var rowWidth: CGFloat = 1000
 
     var body: some View {
         VStack(alignment: .leading, spacing: DSSpacing.md) {
@@ -352,13 +355,16 @@ struct LiveMeetingView: View {
                 MeetingMessages(model: model)
                 LiveMeetingSources(model: model, current: current)
                 MeetingWarnings(model: model)
-                HStack(alignment: .top, spacing: DSSpacing.md) {
+                HStack(alignment: .top, spacing: 0) {
                     MeetingNotesColumn(model: model)
                         .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
+                    MeetingPanelDivider(storedWidth: $panelWidth, container: rowWidth, label: "\(model.inspectorTab.title) panel")
+                        .frame(maxHeight: .infinity)
                     MeetingInspector(model: model)
                         .frame(width: inspectorWidth)
                         .frame(maxHeight: .infinity)
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
                 .frame(minHeight: 280, maxHeight: .infinity)
             }
         }
@@ -369,11 +375,13 @@ struct LiveMeetingView: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Current meeting")
         .accessibilityIdentifier("meetings.current")
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 
-    /// Notes stay central: the inspector gives way first in a narrow window.
-    private var inspectorWidth: CGFloat { width < 900 ? 270 : 340 }
+    /// The panel's width: the remembered one, kept inside its limits for this window. Notes keep 420 points while the
+    /// window allows it; in a narrow window the panel gives way to its 300 point minimum and the notes shrink after.
+    private var inspectorWidth: CGFloat {
+        MeetingPanelWidth.resolve(stored: panelWidth, container: rowWidth, gap: DSSpacing.md)
+    }
 
     private func openTranscript() async {
         await model.workspace?.notes.flush()
@@ -664,7 +672,7 @@ struct MeetingInspector: View {
                 WorkspaceLiveSlidesPage(
                     workspace: workspace, add: { model.addSlides($0) },
                     capture: model.canCaptureSlide ? { await model.captureSlide() } : nil,
-                    captureMessage: model.captureSlideMessage)
+                    captureMessage: model.captureSlideMessage, videoIsOn: model.videoState == .recording)
             } else {
                 unavailable("Slides")
             }
@@ -729,9 +737,12 @@ public struct MeetingReturnBar: View {
     }
 
     private func state(_ mode: MeetingCaptureMode, _ since: Date) -> some View {
-        HStack(spacing: DSSpacing.sm) {
-            MeetingStateLabel(mode: mode, video: model.isRecordingVideo)
-            MeetingTimer(since: since)
+        VStack(alignment: .leading, spacing: DSSpacing.xxs) {
+            HStack(spacing: DSSpacing.sm) {
+                MeetingStateLabel(mode: mode, video: model.isRecordingVideo)
+                MeetingTimer(since: since)
+            }
+            if let workspace = model.workspace { AutoSlidesChip(workspace: workspace, videoIsOn: model.videoState == .recording) }
         }
     }
 

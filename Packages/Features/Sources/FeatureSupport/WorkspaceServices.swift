@@ -66,6 +66,8 @@ public struct WorkspaceServices: Sendable {
     public var files: (any AttachmentFileManaging)?
     public let events: WorkspaceEvents
     public let sessions = WorkspaceSessions()
+    /// The pictures attached to chat questions, kept with the chat (SCR-028); `nil` where nothing is kept on disk (previews).
+    public var chatPictures: ChatPictureStore?
     /// Deletes attached files when a transcript is permanently deleted; `nil` where there are no files on disk.
     public var attachmentPurge: AttachmentPurge?
     /// Whether live transcription is falling behind, starting with the current answer. Chat waits while it is, so
@@ -187,6 +189,8 @@ public struct ScriptedIntelligence: IntelligenceServicing {
     public var failure: IntelligenceError?
     /// The estimate shown for a request that is not run by Apple Intelligence.
     public var estimatedDollars: Double? = 0.08
+    /// Called with every chat request, so a test can see what a question carried (pictures included).
+    public var onAnswer: (@Sendable (ChatRequest) -> Void)?
 
     public init(
         state: IntelligenceAvailability = .available,
@@ -212,6 +216,7 @@ public struct ScriptedIntelligence: IntelligenceServicing {
         switch provider {
         case .claudeAPI: "claude-sonnet-5-5"
         case .openAIAPI: "gpt-6.2-sol"
+        case .chatGPTPlan: "gpt-6.2-sol"
         case .apple, .claudeCode, .codex: nil
         }
     }
@@ -271,6 +276,7 @@ public struct ScriptedIntelligence: IntelligenceServicing {
     public func answer(_ request: ChatRequest) -> AsyncThrowingStream<ChatEvent, any Error> {
         let (text, sources, route) = (answer, answerSources, resolved(request.providerOverride))
         let failure = route.provider == .apple ? nil : failure
+        onAnswer?(request)
         return AsyncThrowingStream { continuation in
             continuation.yield(.started(route))
             if let failure {

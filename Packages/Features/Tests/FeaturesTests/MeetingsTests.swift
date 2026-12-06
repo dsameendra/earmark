@@ -1,4 +1,7 @@
 import AppCore
+import SwiftUI
+import DesignSystem
+import AppKit
 import FeatureLive
 @testable import FeatureMeetings
 import FeatureSettings
@@ -24,6 +27,10 @@ final class FakeCapture: MeetingCapturing {
     private let targetLock = OSAllocatedUnfairLock<[String?]>(initialState: [])
     /// The source passed with each start (nil when none was chosen).
     var targets: [String?] { targetLock.withLock { $0 } }
+
+    let connectionLog = OSAllocatedUnfairLock<[String]>(initialState: [])
+    func connectionLost(reason: ConnectionLossReason) async { connectionLog.withLock { $0.append("lost:\(reason.rawValue)") } }
+    func connectionResumed() async { connectionLog.withLock { $0.append("resumed") } }
 
     func start(app: MeetingApp, mode: MeetingCaptureMode, targetBundleID: String?) async throws {
         targetLock.withLock { $0.append(targetBundleID) }
@@ -60,7 +67,7 @@ final class FakeCapture: MeetingCapturing {
     }
     func report(_ notices: [String]) { noticeBus.send(notices) }
     private let ownsLive = OSAllocatedUnfairLock(initialState: false)
-    private let stops = OSAllocatedUnfairLock(initialState: 0)
+    let stops = OSAllocatedUnfairLock(initialState: 0)
     var stopCount: Int { stops.withLock { $0 } }
     func setOwnsLive(_ value: Bool) { ownsLive.withLock { $0 = value } }
     func ownsLiveSession() async -> Bool { ownsLive.withLock { $0 } }
@@ -82,6 +89,9 @@ final class FakePrompter: MeetingPromptPresenting {
     func present(_ prompt: MeetingPrompt) async { log.withLock { $0.presented.append(prompt) } }
     func withdraw(app: MeetingApp) async { log.withLock { $0.withdrawn.append(app) } }
     func remindConsent(app: MeetingApp) async { log.withLock { $0.reminders.append(app) } }
+    let connectionNotices = OSAllocatedUnfairLock<[String]>(initialState: [])
+    func announceConnectionLost(app: MeetingApp, minutes: Int) async { connectionNotices.withLock { $0.append("lost:\(minutes)") } }
+    func announceResumed(app: MeetingApp, seconds: Int) async { connectionNotices.withLock { $0.append("resumed:\(seconds)") } }
     func responses() -> AsyncStream<MeetingPromptResponse> {
         responseSubscriptions.hit()
         return bus.stream()
@@ -708,6 +718,224 @@ private final class ManualSleep: Sendable {
         await model.stopCapture()
         #expect(model.ending == nil)
         #expect(model.captureState == .idle)
+    }
+}
+
+private final class TestClock: Sendable {
+    private let value = OSAllocatedUnfairLock(initialState: Date(timeIntervalSince1970: 1_700_000_000))
+    func now() -> Date { value.withLock { $0 } }
+    func advance(_ seconds: TimeInterval) { value.withLock { $0 = $0.addingTimeInterval(seconds) } }
+}
+
+@Suite @MainActor struct MeetingConnectionLossTests {
+    private struct Rig {
+        let model: MeetingsModel
+        let capture: FakeCapture
+        let prompter: FakePrompter
+        let sleep: ManualSleep
+        let signals: ScriptedConnectionSignals
+        let clock: TestClock
+    }
+
+    private func rig(minutes: Int? = nil) async -> Rig {
+        let capture = FakeCapture()
+        let prompter = FakePrompter()
+        let sleep = ManualSleep()
+        let signals = ScriptedConnectionSignals()
+        let clock = TestClock()
+        var services = AppServices.preview()
+        let settings = InMemorySettingsStore()
+        if let minutes { await settings.set(minutes, for: SettingsKey.meetingResumeMinutes) }
+        services.settings = settings
+        services.meetingCapture = capture
+        services.meetingPrompts = prompter
+        services.connectionSignals = signals
+        let model = MeetingsModel(services: services, clock: { clock.now() }, sleep: { _ in try await sleep.sleep() })
+        model.start()
+        _ = await following(capture: capture, prompter: prompter)
+        await model.handle(started())
+        await model.startCapture(.zoom, mode: .transcribeOnly)
+        _ = await eventually { if case .capturing = model.captureState { true } else { false } }
+        _ = await eventually { signals.openStreams == 1 }
+        // The watcher has read the setting once it takes the first signal.
+        signals.send(.appAudio(active: true))
+        _ = await eventually { model.resumeFacts.appAudioActive }
+        return Rig(model: model, capture: capture, prompter: prompter, sleep: sleep, signals: signals, clock: clock)
+    }
+
+    @Test func networkDownWhenTheCallEndsWaitsInsteadOfCountingDown() async {
+        let r = await rig()
+        r.signals.send(.network(up: false))
+        _ = await eventually { !r.model.resumeFacts.networkUp }
+        await r.model.handle(ended())
+        #expect(await eventually { r.model.connection?.reason == .networkDown })
+        #expect(r.model.ending == nil)
+        #expect(r.model.captureState.isActive)
+        #expect(r.capture.connectionLog.withLock { $0 } == ["lost:networkDown"])
+        #expect(await eventually { r.prompter.connectionNotices.withLock { $0 } == ["lost:10"] })
+    }
+
+    @Test func aRealEndStillCountsDown() async {
+        let r = await rig()
+        await r.model.handle(ended())
+        #expect(r.model.connection == nil)
+        #expect(r.model.ending?.app == .zoom)
+        #expect(r.capture.connectionLog.withLock { $0 }.isEmpty)
+    }
+
+    @Test func theCallReturningResumesTheSameMeeting() async {
+        let r = await rig()
+        let prompts = r.prompter.presented.count
+        r.signals.send(.network(up: false))
+        _ = await eventually { !r.model.resumeFacts.networkUp }
+        await r.model.handle(ended())
+        #expect(await eventually { r.model.connection != nil })
+        r.clock.advance(184)
+        await r.model.handle(started())
+        #expect(r.model.connection == nil)
+        #expect(r.model.resumeNotice?.seconds == 184)
+        #expect(r.capture.connectionLog.withLock { $0 } == ["lost:networkDown", "resumed"])
+        #expect(r.capture.starts.count == 1)
+        #expect(r.prompter.presented.count == prompts)
+        #expect(r.model.captureState.isActive)
+        #expect(r.model.ending == nil)
+    }
+
+    @Test func audioReturningWhileTheAppIsAliveResumes() async {
+        let r = await rig()
+        r.signals.send(.network(up: false))
+        _ = await eventually { !r.model.resumeFacts.networkUp }
+        await r.model.handle(ended())
+        #expect(await eventually { r.model.connection != nil })
+        r.signals.send(.appAudio(active: true))
+        #expect(await eventually { r.model.connection == nil })
+        #expect(await eventually { r.capture.connectionLog.withLock { $0 } == ["lost:networkDown", "resumed"] })
+    }
+
+    @Test func theWaitRunningOutStartsTheUsualCountdown() async {
+        let r = await rig()
+        r.signals.send(.network(up: false))
+        _ = await eventually { !r.model.resumeFacts.networkUp }
+        await r.model.handle(ended())
+        #expect(await eventually { r.sleep.count >= 1 })
+        r.clock.advance(601)
+        r.sleep.fire()
+        #expect(await eventually { r.model.ending?.app == .zoom })
+        #expect(r.model.waitExpired)
+        #expect(r.model.connection == nil)
+        // Waiting more cancels the countdown and waits again.
+        await r.model.keepWaitingForCall()
+        #expect(r.model.connection != nil)
+        #expect(r.model.ending == nil)
+        #expect(!r.model.waitExpired)
+    }
+
+    @Test func theWindowFollowsTheSetting() async {
+        let r = await rig(minutes: 3)
+        r.signals.send(.network(up: false))
+        _ = await eventually { !r.model.resumeFacts.networkUp }
+        await r.model.handle(ended())
+        #expect(await eventually { r.model.connection != nil })
+        #expect(r.model.connection?.window == 180)
+    }
+
+    @Test func stopAndSaveWhileWaitingStopsAtOnce() async {
+        let r = await rig()
+        r.signals.send(.network(up: false))
+        _ = await eventually { !r.model.resumeFacts.networkUp }
+        await r.model.handle(ended())
+        #expect(await eventually { r.model.connection != nil })
+        await r.model.stopCapture()
+        #expect(r.model.captureState == .idle)
+        #expect(r.model.connection == nil)
+        #expect(r.model.finishedTranscriptID != nil)
+    }
+
+    @Test func aCrashWhileSoundFlowedWaitsAndResumesOnRelaunch() async {
+        let r = await rig()
+        r.signals.send(.appPresent(false))
+        #expect(await eventually { r.model.connection?.reason == .appRestarting })
+        await r.model.handle(ended())
+        #expect(r.model.connection != nil)
+        r.signals.send(.appPresent(true))
+        r.signals.send(.appAudio(active: true))
+        #expect(await eventually { r.model.connection == nil })
+        #expect(r.capture.connectionLog.withLock { $0 } == ["lost:appRestarting", "resumed"])
+    }
+
+    @Test func sleepWaitsAndTheEndAfterWakeStopsAfterTheCountdown() async {
+        let r = await rig()
+        r.signals.send(.willSleep)
+        #expect(await eventually { r.model.connection?.reason == .sleep })
+        r.clock.advance(3600)
+        r.signals.send(.didWake)
+        #expect(await eventually { r.model.connection?.asleep == false })
+        await r.model.handle(ended())
+        #expect(r.model.connection == nil)
+        #expect(r.model.ending?.app == .zoom)
+    }
+
+    @Test func quittingWhileWaitingLosesNothing() async {
+        let r = await rig()
+        r.signals.send(.network(up: false))
+        _ = await eventually { !r.model.resumeFacts.networkUp }
+        await r.model.handle(ended())
+        #expect(await eventually { r.model.connection != nil })
+        // Quitting stops the capture the usual way: the transcript is returned and the meeting is saved.
+        await r.model.stopCapture()
+        #expect(r.capture.stops.withLock { $0 } == 1)
+        #expect(r.model.finishedTranscriptID == r.capture.transcriptID)
+    }
+
+    /// Written only when EARMARK_RENDER_DIR is set, for review against the mock-ups.
+    private func render<V: View>(_ view: V, name: String, dark: Bool) throws {
+        guard let directory = ProcessInfo.processInfo.environment["EARMARK_RENDER_DIR"] else { return }
+        let size = CGSize(width: 900, height: 120)
+        let host = NSHostingView(rootView: view.padding(16).frame(width: size.width, height: size.height).background(DSColor.paper))
+        host.frame = CGRect(origin: .zero, size: size)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        let data = try #require(rep.representation(using: .png, properties: [:]))
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        try data.write(to: URL(fileURLWithPath: directory).appending(path: "\(name)-\(dark ? "dark" : "light").png"))
+    }
+
+    @Test func theBannerRendersEachState() async throws {
+        for dark in [false, true] {
+            let r = await rig()
+            r.signals.send(.network(up: false))
+            _ = await eventually { !r.model.resumeFacts.networkUp }
+            await r.model.handle(ended())
+            _ = await eventually { r.model.connection != nil }
+            try render(ConnectionBanner(model: r.model), name: "connection-waiting", dark: dark)
+            #expect(r.model.connection != nil)
+            r.clock.advance(601)
+            r.sleep.fire()
+            _ = await eventually { r.model.waitExpired }
+            try render(ConnectionBanner(model: r.model), name: "connection-expired", dark: dark)
+            #expect(r.model.waitExpired)
+            r.clock.advance(5)
+            await r.model.handle(started())
+            _ = await eventually { r.model.resumeNotice != nil }
+            try render(ConnectionBanner(model: r.model), name: "connection-resumed", dark: dark)
+            #expect(r.model.resumeNotice != nil)
+        }
+    }
+
+    @Test func keepWaitingFromTheNotificationRestartsTheWindow() async {
+        let r = await rig()
+        r.signals.send(.network(up: false))
+        _ = await eventually { !r.model.resumeFacts.networkUp }
+        await r.model.handle(ended())
+        #expect(await eventually { r.model.connection != nil })
+        r.clock.advance(400)
+        await r.model.handle(MeetingPromptResponse(app: .zoom, action: .keepWaiting))
+        #expect(r.model.connection?.remaining(at: r.clock.now()) == 600)
     }
 }
 

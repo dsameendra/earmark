@@ -29,6 +29,21 @@ final class SlideSource {
 
     private var imageFiles: [URL] { imageFileList }
 
+    /// The page as encoded picture bytes for a chat question: an image file as it is, a PDF page rendered at screen size.
+    func pictureData(at index: Int) -> Data? {
+        if attachment.kind != .pdf {
+            let files = imageFiles
+            return files.indices.contains(index) ? try? Data(contentsOf: files[index]) : nil
+        }
+        guard let page = document?.page(at: index) else { return nil }
+        let box = page.bounds(for: .cropBox)
+        guard box.width > 0, box.height > 0 else { return nil }
+        let scale = min(2.0, 1568 / max(box.width, box.height))
+        let image = page.thumbnail(of: CGSize(width: box.width * scale, height: box.height * scale), for: .cropBox)
+        guard let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff) else { return nil }
+        return bitmap.representation(using: .png, properties: [:])
+    }
+
     /// A rendered page no larger than `size` (points), cached per page.
     func image(at index: Int, size: CGSize) -> NSImage? {
         let isThumbnail = size.width <= 400

@@ -270,11 +270,30 @@ public final class MeetingsModel {
     @ObservationIgnored private var isEnteringCapture = false
     @ObservationIgnored private let sleep: @Sendable (TimeInterval) async throws -> Void
 
+    // MARK: Connection loss (N5)
+
+    /// The call went away and the meeting waits for it to come back; nil when the connection is fine.
+    public private(set) var connection: ConnectionWaiting?
+    /// The wait ran out: the usual stop countdown runs and "Wait more" is offered.
+    public private(set) var waitExpired = false
+    /// "Back in the call": the same meeting resumed; seconds not recorded. Dismissed by the user or the next loss.
+    public struct ResumeNotice: Equatable, Sendable {
+        public var seconds: TimeInterval
+    }
+    public private(set) var resumeNotice: ResumeNotice?
+    @ObservationIgnored private var resumeMachine = ConnectionResumeMachine()
+    @ObservationIgnored private let connectionSignals: (any ConnectionSignaling)?
+    @ObservationIgnored private var signalTask: Task<Void, Never>?
+    @ObservationIgnored private var tickTask: Task<Void, Never>?
+    /// The capture whose signals are being followed, so a second `.capturing` does not start another watcher.
+    @ObservationIgnored private var watchedApp: MeetingApp?
+
     public init(
         services: AppServices, clock: @escaping @Sendable () -> Date = { Date() }, calendar: Calendar = .current,
         sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
     ) {
         self.sleep = sleep
+        connectionSignals = services.connectionSignals
         repository = services.meetings
         transcripts = services.transcripts
         detector = services.meetingDetector
@@ -799,9 +818,33 @@ public final class MeetingsModel {
         page.currentTime = { [clock] in began.map { max(0, clock().timeIntervalSince($0)) } }
         page.hasClock = { began != nil }
         page.onOpenSource = { [weak self] source in self?.show(source) }
+        // A picture for chat comes from the video of the recorded window only, and only while it is recording.
+        page.screenUnavailableReason = { [weak self] in
+            self?.videoState == .recording ? nil : "Video is off for this meeting."
+        }
+        page.screenFrame = { [weak self] in
+            guard let self, videoState == .recording else { return nil }
+            return await capture?.videoFrame()
+        }
+        await startAutoSlides(on: page)
         await page.start()
+        await page.autoSlides.start()
         // The meeting ended while the page was loading.
         if workspace !== page { await page.stop() }
+    }
+
+    /// Automatic slide capture reads this meeting's choices from Settings (on, Balanced, 200 by default) and then watches the
+    /// video only while it is recording.
+    private func startAutoSlides(on page: WorkspaceModel) async {
+        let settings = services.settings
+        let enabled = await settings.value(for: SettingsKey.autoSlidesEnabled, as: Bool.self) ?? true
+        let level = await settings.value(for: SettingsKey.autoSlidesSensitivity, as: SlideCaptureSensitivity.self) ?? .balanced
+        let maximum = await settings.value(for: SettingsKey.autoSlidesMaximum, as: Int.self) ?? SlideCaptureTuning.defaultMaximum
+        let auto = page.autoSlides
+        auto.configure(enabled: enabled, sensitivity: level, maximum: maximum)
+        auto.isRecordingVideo = { [weak self] in self?.videoState == .recording }
+        auto.gridSource = { [weak self] in await self?.capture?.videoGrid() }
+        auto.pictureSource = { [weak self] in await self?.capture?.videoFrame() }
     }
 
     private func closeWorkspace() {
@@ -872,6 +915,8 @@ public final class MeetingsModel {
     /// A still from the meeting's video, or nil (no video, file gone or unreadable): the card then shows its glyph.
     func thumbnail(for row: MeetingRowInfo) async -> CGImage? {
         guard let path = row.videoPath else { return nil }
+        // "Show thumbnails" off (screen sharing): no still is read or kept.
+        guard await services.settings.value(for: SettingsKey.libraryShowThumbnails, as: Bool.self) ?? true else { return nil }
         let roots = await services.mediaRoots()
         guard let url = MediaFiles.resolve(path, roots: roots) else { return nil }
         let key = url.path as NSString
@@ -1036,12 +1081,14 @@ public final class MeetingsModel {
         if next != .starting { startingApp = nil }
         if case .capturing(let app, _, _) = next {
             lastApp = app
+            watchConnection(of: app)
             // The call ended while capture was still starting: count down as soon as there is something to stop.
             if endedWhileStarting == app {
                 endedWhileStarting = nil
                 beginEnding(app)
             }
         }
+        if next == .idle || next.isFailed { stopWatchingConnection() }
         if next == .idle {
             lines = []
             usesLiveFallback = false
@@ -1108,6 +1155,117 @@ public final class MeetingsModel {
         cancelEnding()
     }
 
+    // MARK: Connection loss and resume (N5)
+
+    private func watchConnection(of app: MeetingApp) {
+        guard watchedApp != app else { return }
+        stopWatchingConnection()
+        watchedApp = app
+        let signals = connectionSignals
+        let settings = settings
+        signalTask = Task { [weak self] in
+            let minutes = await settings.value(for: SettingsKey.meetingResumeMinutes, as: Int.self)
+            self?.configureResume(minutes: minutes)
+            guard let signals else { return }
+            for await signal in signals.signals(for: app) {
+                if Task.isCancelled { return }
+                await self?.receive(signal.input)
+            }
+        }
+    }
+
+    /// What the decision code knows now (tests wait on it after sending a signal).
+    var resumeFacts: ConnectionResumeMachine { resumeMachine }
+
+    private func configureResume(minutes: Int?) {
+        resumeMachine.windowMinutes = minutes ?? ConnectionResumeMachine.defaultWindowMinutes
+    }
+
+    private func stopWatchingConnection() {
+        signalTask?.cancel()
+        signalTask = nil
+        tickTask?.cancel()
+        tickTask = nil
+        watchedApp = nil
+        resumeMachine = ConnectionResumeMachine()
+        connection = nil
+        waitExpired = false
+        resumeNotice = nil
+    }
+
+    /// Feeds one fact or event to the decision code and carries out what it says.
+    func receive(_ input: ConnectionResumeMachine.Input) async {
+        guard case .capturing(let app, _, _) = captureState else { return }
+        let effects = resumeMachine.apply(input, at: clock())
+        await perform(effects, app: app)
+    }
+
+    private func perform(_ effects: [ConnectionResumeMachine.Effect], app: MeetingApp) async {
+        for effect in effects {
+            switch effect {
+            case .enteredWaiting(let waiting):
+                connection = waiting
+                waitExpired = false
+                resumeNotice = nil
+                cancelEnding()
+                scheduleTick()
+                await capture?.connectionLost(reason: waiting.origin)
+                let minutes = Int(waiting.window / 60)
+                Task { [prompter] in await prompter?.announceConnectionLost(app: app, minutes: minutes) }
+            case .waitingChanged(let waiting):
+                connection = waiting
+                scheduleTick()
+            case .reentered(let waiting):
+                connection = waiting
+                waitExpired = false
+                cancelEnding()
+                scheduleTick()
+            case .resumed(let gap):
+                connection = nil
+                waitExpired = false
+                tickTask?.cancel()
+                cancelEnding()
+                await capture?.connectionResumed()
+                let seconds = gap.duration(at: clock())
+                resumeNotice = ResumeNotice(seconds: seconds)
+                Task { [prompter] in
+                    await prompter?.withdraw(app: app)
+                    await prompter?.announceResumed(app: app, seconds: Int(seconds.rounded()))
+                }
+            case .beginStopCountdown(let gap):
+                connection = nil
+                waitExpired = gap != nil
+                tickTask?.cancel()
+                beginEnding(app)
+            case .stopNow:
+                connection = nil
+                tickTask?.cancel()
+                await stopCapture()
+            }
+        }
+    }
+
+    private func scheduleTick() {
+        tickTask?.cancel()
+        tickTask = nil
+        guard let waiting = connection, !waiting.asleep else { return }
+        let remaining = waiting.remaining(at: clock())
+        let sleep = sleep
+        tickTask = Task { [weak self] in
+            do { try await sleep(remaining) } catch { return }
+            guard !Task.isCancelled else { return }
+            await self?.receive(.tick)
+        }
+    }
+
+    /// "Keep waiting" / "Wait 10 more minutes": a fresh wait, as long as the first.
+    public func keepWaitingForCall() async { await receive(.keepWaiting) }
+
+    /// Minutes of waiting this capture was given.
+    public var resumeWindowMinutes: Int { resumeMachine.windowMinutes }
+
+    public func dismissResumeNotice() { resumeNotice = nil }
+
     // MARK: Detector events and policy
 
     /// Handles one detector event (MTG-AC-01..06). Repeated `.started` for an active app is ignored; `.ended` clears only
@@ -1117,6 +1275,7 @@ public final class MeetingsModel {
         case .started(let app, let date):
             // The call came back: it had not ended after all.
             if ending?.app == app { cancelEnding() }
+            if case .capturing(let current, _, _) = captureState, current == app { await receive(.callStarted) }
             if endedWhileStarting == app { endedWhileStarting = nil }
             guard detections[app] == nil else { return }
             if isPlanExpired(app, at: date) { plannedTitles[app] = nil }
@@ -1146,7 +1305,7 @@ public final class MeetingsModel {
             if pendingRecording?.app == app { pendingRecording = nil }
             await prompter?.withdraw(app: app)
             switch captureState {
-            case .capturing(let current, _, _) where current == app: beginEnding(app)
+            case .capturing(let current, _, _) where current == app: await receive(.callEnded)
             case .starting where startingApp == app: endedWhileStarting = app
             default: break
             }
@@ -1166,6 +1325,7 @@ public final class MeetingsModel {
         case .transcribeOnly, .alwaysForApp: await startCapture(app, mode: .transcribeOnly)
         case .ignoreThisMeeting, .neverForApp: await dismissDetection(app)
         case .keepRecording: keepRecordingAfterEnd()
+        case .keepWaiting: await keepWaitingForCall()
         }
     }
 
@@ -1256,6 +1416,8 @@ public final class MeetingsModel {
             return
         }
         guard case .capturing = captureState else { return }
+        _ = resumeMachine.apply(.userStop, at: clock())
+        connection = nil
         // The name first, while the state still allows it.
         rename(titleDraft)
         captureState = .stopping

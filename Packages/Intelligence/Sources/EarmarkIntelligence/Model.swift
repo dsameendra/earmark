@@ -95,11 +95,30 @@ public protocol GenerativeModel: Sendable {
     func compose(style: SummaryStyle, material: String, notes: String, files: String, outputLanguage: String?) async throws -> SummaryDraft
     /// Answers from the excerpts only; each yield is the whole answer so far.
     func answer(question: String, excerpts: String, history: [ChatMessage]) -> AsyncThrowingStream<String, any Error>
+    /// The same, with what the question carries from the screen (SCR-028): a picture, for a model that can read one, or text read
+    /// from it on this Mac. A model that cannot read pictures must throw rather than drop one.
+    func answer(
+        question: String, excerpts: String, history: [ChatMessage], pictures: ChatPictures
+    ) -> AsyncThrowingStream<String, any Error>
     /// A short summary of one attached file's text (key points, one line per page for slides).
     func summarizeDocument(text: String, perPage: Bool, outputLanguage: String?) async throws -> String
 }
 
 extension GenerativeModel {
+    /// Text read from the screen goes in with the excerpts, labelled. A picture is refused: the model cannot read one.
+    public func answer(
+        question: String, excerpts: String, history: [ChatMessage], pictures: ChatPictures
+    ) -> AsyncThrowingStream<String, any Error> {
+        guard pictures.images.isEmpty else {
+            return AsyncThrowingStream { $0.finish(throwing: IntelligenceError.failed("This model cannot read pictures, so nothing was sent.")) }
+        }
+        var material = excerpts
+        for read in pictures.readTexts {
+            material += (material.isEmpty ? "" : "\n\n") + "[Text read from the screen: \(read.label)] \(read.text)"
+        }
+        return answer(question: question, excerpts: material, history: history)
+    }
+
     public var summaryInputLimit: Int? { nil }
     public var chatInputLimit: Int? { nil }
     public var runsOnDevice: Bool { true }

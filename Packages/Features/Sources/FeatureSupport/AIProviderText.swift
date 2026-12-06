@@ -27,7 +27,7 @@ extension IntelligenceCopy {
         switch provider {
         case .apple: "Apple"
         case .claudeAPI, .claudeCode: "Anthropic"
-        case .openAIAPI, .codex: "OpenAI"
+        case .openAIAPI, .codex, .chatGPTPlan: "OpenAI"
         }
     }
 
@@ -39,6 +39,7 @@ extension IntelligenceCopy {
         case .openAIAPI: "OpenAI"
         case .claudeCode: "Claude Code"
         case .codex: "Codex"
+        case .chatGPTPlan: "ChatGPT plan"
         }
     }
 
@@ -50,6 +51,7 @@ extension IntelligenceCopy {
         case .openAIAPI: "Sends text to OpenAI"
         case .claudeCode: "Sends text to Anthropic through Claude Code"
         case .codex: "Sends text to OpenAI through Codex"
+        case .chatGPTPlan: "Sends text to OpenAI with your ChatGPT sign-in"
         }
     }
 
@@ -80,7 +82,7 @@ extension IntelligenceCopy {
 
     /// "about US$0.08 (estimate)", or the plan wording for a command-line tool.
     public static func estimateLine(_ estimate: AIEstimate) -> String? {
-        if estimate.route.provider.usesCommandLine { return "Counts against your plan limits" }
+        if estimate.route.provider.usesCommandLine || estimate.route.provider.usesSignIn { return "Counts against your plan limits" }
         guard let dollars = estimate.dollars else { return "about \(estimate.inputTokens.formatted()) tokens (no price known)" }
         return "about \(price(dollars)) (estimate)"
     }
@@ -96,8 +98,8 @@ extension IntelligenceCopy {
 }
 
 extension IntelligenceCopy {
-    /// What the consent sheet lists under "Leaves this Mac". Images are listed only for a provider that could be sent one, so the
-    /// list is true today (no backend reads images) and stays true when a later batch adds them.
+    /// What the consent sheet lists under "Leaves this Mac". The picture line appears only for a provider that is sent pictures
+    /// (SCR-028); the others are sent text read from the picture on this Mac, which the transcript line already covers.
     public static func leavesMacLines(for provider: AIProviderID) -> [String] {
         var lines = [
             "Transcript text and speaker names",
@@ -105,15 +107,28 @@ extension IntelligenceCopy {
             "Chat questions, earlier answers and the summary",
             "Earmark\u{2019}s instructions to the model",
         ]
-        if provider.canReadImages { lines.append("Screens or slides you attach to a chat question, as images") }
+        if provider.canReadImages { lines.append("A picture of the recorded window or a slide, only when you attach one") }
         return lines
     }
 
-    /// What never leaves: images are named here only while no backend can send one.
+    /// The picture consent sheet's first line; the host is named here, where provider hosts may be written.
+    public static func pictureConsentHeadline(_ provider: AIProviderID) -> String {
+        let host = provider == .claudeAPI ? "api.anthropic.com" : "api.openai.com"
+        return "Sends the picture to \(host) with your question"
+    }
+
+    /// What never leaves. For a provider sent pictures this is the amended list (SCR-028).
     public static func neverLeavesLine(for provider: AIProviderID) -> String {
         provider.canReadImages
-            ? "Audio, video and your other recordings. Attached files stay on this Mac except the text read from them."
-            : "Audio, video, slide images and attached files themselves. Your other recordings."
+            ? "Audio and video recordings. Anything outside the recorded window, such as the rest of your display. Pictures you did not attach."
+            : "Audio, video, slide images and attached files themselves. Your other recordings. A screen or slide you attach to a question stays here: only the text read from it is sent."
+    }
+
+    /// Said on the consent sheet of a provider that reads pictures: this replaces what earlier versions said.
+    public static func amendedConsentNote(for provider: AIProviderID) -> String? {
+        provider.canReadImages
+            ? "Earlier approval covered text only. The first time you attach a picture, Earmark asks again. This replaces \u{201C}slide images and attached files never leave this Mac\u{201D}."
+            : nil
     }
 }
 
@@ -146,7 +161,7 @@ extension IntelligenceCopy {
         switch provider {
         case .claudeAPI: "api.anthropic.com"
         case .openAIAPI: "api.openai.com"
-        case .apple, .claudeCode, .codex: nil
+        case .apple, .claudeCode, .codex, .chatGPTPlan: nil
         }
     }
 }

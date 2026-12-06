@@ -192,7 +192,7 @@ public actor MeetingFinalizer {
         return try await finalize(
             FinalizationInput(
                 meeting: meeting, recordingDirectory: directory, recording: published,
-                live: LiveContext(transcriptID: queued.transcriptID), bookmarks: manifest.bookmarks,
+                live: LiveContext(transcriptID: queued.transcriptID), bookmarks: manifest.bookmarksIncludingGaps,
                 liveStartOffset: manifest.liveStartOffset ?? 0),
             jobID: queued.id)
     }

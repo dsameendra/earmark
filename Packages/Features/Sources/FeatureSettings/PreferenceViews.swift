@@ -239,6 +239,20 @@ struct MeetingsSettingsView: View {
                 Text("Video")
             }
             Section {
+                AutoSlidesSettingsRows(model: model)
+            } header: {
+                Text("Slides from the recording")
+            } footer: {
+                Text("Captured pictures stay on this Mac. One goes to a cloud AI only if you attach it to a chat message.")
+            }
+            Section {
+                ResumeWindowRow(model: model)
+            } header: {
+                Text("Connection loss")
+            } footer: {
+                Text("If the call drops, Earmark keeps the meeting and its microphone recording, and picks the same meeting up when the call returns. After this long it stops as usual.")
+            }
+            Section {
                 Toggle("Show a one-time recording consent notice", isOn: model.consentNotice.binding)
                     .accessibilityIdentifier("settings.meetings.consent")
                 LabeledContent("Recordings folder") {
@@ -257,6 +271,56 @@ struct MeetingsSettingsView: View {
             await model.load()
             await model.observe()
         }
+    }
+}
+
+/// How long a meeting waits for its call to come back (N5).
+private struct ResumeWindowRow: View {
+    let model: MeetingsSettingsModel
+
+    var body: some View {
+        Picker("Wait for the call to return", selection: model.resumeMinutes.binding) {
+            ForEach(Self.choices(including: model.resumeMinutes.value), id: \.self) { Text("\($0) minutes").tag($0) }
+        }
+        .accessibilityIdentifier("settings.meetings.resumeMinutes")
+    }
+
+    static func choices(including stored: Int) -> [Int] {
+        let range = ConnectionResumeMachine.windowMinutes
+        let clamped = Swift.min(Swift.max(stored, range.lowerBound), range.upperBound)
+        return Array(Set([2, 5, 10, 15, 30, 60, clamped])).sorted()
+    }
+}
+
+/// Automatic slide capture: on or off, how eager, and the most per meeting. Its own view so the rows follow the choices.
+private struct AutoSlidesSettingsRows: View {
+    let model: MeetingsSettingsModel
+
+    var body: some View {
+        Toggle("Capture slides automatically", isOn: model.autoSlides.binding)
+            .accessibilityIdentifier("settings.meetings.autoSlides")
+        Text("While video is recorded, Earmark saves a slide when the picture changes and holds still. It ignores the cursor, speaker highlights and gallery tiles.")
+            .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+            .fixedSize(horizontal: false, vertical: true)
+        Picker("Sensitivity", selection: model.autoSlidesSensitivity.binding) {
+            ForEach(SlideCaptureSensitivity.allCases, id: \.self) { Text($0.title).tag($0) }
+        }
+        .disabled(!model.autoSlides.value)
+        .accessibilityIdentifier("settings.meetings.autoSlides.sensitivity")
+        Text("Low saves only new slides. High also saves smaller changes.")
+            .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+        Picker("Most captures in one meeting", selection: model.autoSlidesMaximum.binding) {
+            ForEach(Self.maximums(including: model.autoSlidesMaximum.value), id: \.self) { Text("\($0)").tag($0) }
+        }
+        .disabled(!model.autoSlides.value)
+        .accessibilityIdentifier("settings.meetings.autoSlides.maximum")
+        Text("Capture pauses at the limit. Nothing is deleted.")
+            .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+    }
+
+    /// The offered limits, plus a stored value that is not one of them.
+    static func maximums(including stored: Int) -> [Int] {
+        Array(Set([25, 50, 100, 200, 500, stored])).sorted()
     }
 }
 
@@ -662,6 +726,20 @@ struct ExportDefaultsView: View {
                     "Include ignored segments",
                     isOn: Binding(get: { options.includeIgnored }, set: { value in model.mutateOptions { $0.includeIgnored = value } }))
             }
+            Section("Export sheet") {
+                Toggle("Remember my last export choices", isOn: model.rememberPack.binding)
+                    .accessibilityIdentifier("settings.export.remember")
+                Text("The sheet opens the way you left it. Names and places are never remembered.")
+                    .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                if let remembered = model.rememberedPack, model.rememberPack.value {
+                    LabeledContent("Included") { Text(ExportPackText.includedSummary(remembered)).multilineTextAlignment(.trailing) }
+                        .accessibilityIdentifier("settings.export.rememberedIncluded")
+                    LabeledContent("Formats") { Text(ExportPackText.formatsSummary(remembered)) }
+                    LabeledContent("Several files") { Text(remembered.container == .zip ? "Zip" : "Folder") }
+                }
+                Button("Reset to Defaults") { Task { await model.forgetRememberedPack() } }
+                    .disabled(model.rememberedPack == nil).accessibilityIdentifier("settings.export.resetRemembered")
+            }
             Section("Presets") {
                 ForEach(model.presets) { preset in
                     HStack {
@@ -739,6 +817,7 @@ struct StorageSettingsView: View {
                     Text(notice).font(DSTypography.caption).accessibilityIdentifier("settings.storage.movedNotice")
                 }
             }
+            if model.hasThumbnails { thumbnailsSection }
             Section("Recently Deleted") {
                 Picker("Keep deleted items for", selection: model.retentionDays.binding) {
                     ForEach(StorageSettingsModel.retentionChoices, id: \.self) { Text("\($0) days").tag($0) }
@@ -752,7 +831,10 @@ struct StorageSettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .task { await model.load() }
+        .task {
+            await model.load()
+            await model.refreshThumbnailBytes()
+        }
         .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
             guard case .success(let url) = result else { return }
             Task { await model.proposeLocation(url) }
@@ -769,6 +851,37 @@ struct StorageSettingsView: View {
             Text(
                 "Earmark will move \(ModelFormat.bytes(pending.plan.bytes)) to \(pending.plan.destination.path). Don't quit Earmark or record a meeting until it finishes."
             )
+        }
+    }
+}
+
+extension StorageSettingsView {
+    /// Thumbnails: on or off, the size of a recording's picture, what they take on disk, and Clear thumbnails.
+    var thumbnailsSection: some View {
+        Section("Thumbnails") {
+            Toggle("Show thumbnails", isOn: model.showThumbnails.binding)
+                .accessibilityIdentifier("settings.thumbnails.show")
+            Text("Turn off before sharing your screen. Cards show a type glyph instead, and nothing is made while it is off.")
+                .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+            Picker("Grid size", selection: model.thumbnailGridSize.binding) {
+                Text("Comfortable").tag("comfortable")
+                Text("Compact").tag("compact")
+            }
+            .accessibilityIdentifier("settings.thumbnails.gridSize")
+            Picker("Recordings with slides", selection: model.prefersVideoFrame.binding) {
+                Text("First slide").tag(false)
+                Text("Video frame").tag(true)
+            }
+            .accessibilityIdentifier("settings.thumbnails.slides")
+            LabeledContent("Thumbnail storage") {
+                Text("\(ModelFormat.bytes(model.thumbnailBytes ?? 0)) used, limit \(ModelFormat.bytes(model.thumbnailLimit))")
+                    .foregroundStyle(DSColor.secondaryText)
+                    .accessibilityIdentifier("settings.thumbnails.size")
+            }
+            Button("Clear thumbnails") { Task { await model.clearThumbnails() } }
+                .accessibilityIdentifier("settings.thumbnails.clear")
+            Text("Kept on this Mac only. Removed with the transcript and when the library is moved. Made again when missing.")
+                .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
         }
     }
 }

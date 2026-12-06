@@ -439,6 +439,36 @@ struct FinalizerTests {
         #expect(await rig.meetings.saved.count == 1)
     }
 
+    @Test("a meeting with a connection gap finalises with the gap marked once, even when it was still open")
+    func gapsReachTheTranscript() async throws {
+        let rig = Rig()
+        var manifest = RecordingManifest(
+            version: 1, meetingID: rig.meeting.id, app: .zoom, startedAt: rig.meeting.startedAt, state: .finalized,
+            tracks: rig.recording.tracks,
+            includesVideo: false, wantsMix: true, keepSeparateTracks: true, duration: 10,
+            bookmarks: [RecordingManifest.Bookmark(time: 2, note: "Connection lost, 0:03 not recorded")], haltedReason: nil,
+            relativeDirectory: "Meetings/x")
+        manifest.connectionGaps = [
+            RecordingManifest.ConnectionGapMark(start: 2, end: 5, reason: "networkDown"),
+            RecordingManifest.ConnectionGapMark(start: 7, end: nil, reason: "sleep"),
+        ]
+        try manifest.write(to: rig.dir)
+        try await rig.meetings.save(Meeting(id: rig.meeting.id, app: .zoom, startedAt: rig.meeting.startedAt, recording: rig.recording))
+        let job = MeetingFinalizer.makeJob(directory: rig.dir, liveTranscriptID: nil)
+        _ = try await rig.finalizer(diarizer: FakeDiarizer(log: rig.log, result: .success(twoTurns))).run(job: job)
+        let notes = await rig.transcripts.bookmarkStore.map(\.note).sorted()
+        #expect(notes == ["Connection lost, 0:03 not recorded", "Connection lost, 0:03 not recorded"])
+        let times = await rig.transcripts.bookmarkStore.map(\.time).sorted()
+        #expect(times == [2, 7])
+    }
+
+    @Test("gap notes are worded as minutes and seconds")
+    func gapNoteWords() {
+        #expect(RecordingManifest.gapNotePrefix == "Connection lost")
+        #expect(RecordingManifest.gapNote(seconds: 184) == "Connection lost, 3:04 not recorded")
+        #expect(RecordingManifest.gapNote(seconds: 9) == "Connection lost, 0:09 not recorded")
+    }
+
     @Test("a job without an input folder is rejected")
     func jobWithoutInput() async throws {
         let rig = Rig()

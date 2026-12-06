@@ -73,6 +73,41 @@ public struct AttachmentFiles: AttachmentFileManaging {
         return attachment
     }
 
+    /// Takes page `index` out of an image deck and closes the gap (SCR-030). Files are numbered `0001.png`, so each later page
+    /// is renamed one down, in order; the saved texts follow.
+    public func removePage(_ index: Int, of deck: AttachmentID, transcript: TranscriptID) async throws -> Attachment? {
+        let base = await root()
+        guard var attachment = try await repository.attachments(for: transcript).first(where: { $0.id == deck && $0.kind == .images }),
+            index >= 0, index < attachment.pageCount
+        else { return nil }
+        let folder = base.appendingPathComponent(attachment.relativePath, isDirectory: true)
+        let fm = FileManager.default
+        let count = attachment.pageCount
+        func file(_ number: Int) -> URL { folder.appendingPathComponent(String(format: "%04d.png", number)) }
+        try? fm.removeItem(at: file(index + 1))
+        if index + 1 < count {
+            for number in (index + 2)...count where fm.fileExists(atPath: file(number).path) {
+                try fm.moveItem(at: file(number), to: file(number - 1))
+            }
+        }
+        var pages = try await repository.pages(for: deck)
+        let removed = pages.first { $0.index == index }
+        pages.removeAll { $0.index == index }
+        pages = pages.map { page in
+            var moved = page
+            if page.index > index { moved.index -= 1 }
+            return moved
+        }
+        pages.sort { $0.index < $1.index }
+        attachment.pageCount = count - 1
+        if let removed, !removed.text.isEmpty { attachment.recognizedPageCount = max(0, attachment.recognizedPageCount - 1) }
+        attachment.summary = nil
+        attachment.summarizedAt = nil
+        try await repository.save(attachment)
+        try await repository.replacePages(pages, for: deck)
+        return attachment
+    }
+
     // MARK: Adding
 
     private func addPDF(_ url: URL, role: Attachment.Role, transcript: TranscriptID, base: URL) async throws -> Attachment {

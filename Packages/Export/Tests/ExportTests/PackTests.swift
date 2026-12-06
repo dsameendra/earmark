@@ -494,6 +494,58 @@ private final class TaskBox: @unchecked Sendable {
         #expect(result.skipped.contains { $0.path == "Budget" })
     }
 
+    @Test func everyPageUnreadableMakesNoEmptyFileOrFolder() async throws {
+        let root = try PackFixture.scratch()
+        let out = try PackFixture.scratch()
+        let deck = try PackFixture.imageDeck(root, origin: .added, title: "Budget", count: 2)
+        var choices = ExportPackChoices()
+        choices.included = [.slidesAdded]
+        let plan = try await ExportPackPlanner.plan(meetings: [PackFixture.meeting(decks: [deck])], choices: choices, policy: PackFixture.policy)
+        for page in 0..<2 { try FileManager.default.removeItem(at: deck.pictureURL(page)) }
+        do {
+            _ = try await runner().run(plan, into: out)
+            Issue.record("expected a failure")
+        } catch { #expect(error as? PackError == .nothingReadable) }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: out.path).isEmpty)
+    }
+
+    @Test func staleStagingFromACrashedRunIsSweptButARecentOneIsKept() async throws {
+        let out = try PackFixture.scratch()
+        let fm = FileManager.default
+        let stale = out.appendingPathComponent(".Earmark export OLD", isDirectory: true)
+        let staleZip = out.appendingPathComponent(".Earmark export OLD.zip")
+        let recent = out.appendingPathComponent(".Earmark export NEW", isDirectory: true)
+        let mine = out.appendingPathComponent("Keep me", isDirectory: true)
+        for url in [stale, recent, mine] { try fm.createDirectory(at: url, withIntermediateDirectories: true) }
+        try Data([1]).write(to: staleZip)
+        let old = PackFixture.now.addingTimeInterval(-2 * 24 * 3600)
+        for url in [stale, staleZip] { try fm.setAttributes([.modificationDate: old], ofItemAtPath: url.path) }
+        try fm.setAttributes([.modificationDate: PackFixture.now], ofItemAtPath: recent.path)
+        let plan = try await ExportPackPlanner.plan(meetings: [PackFixture.meeting()], choices: ExportPackChoices(), policy: PackFixture.policy)
+        _ = try await runner().run(plan, into: out)
+        #expect(!fm.fileExists(atPath: stale.path) && !fm.fileExists(atPath: staleZip.path))
+        #expect(fm.fileExists(atPath: recent.path) && fm.fileExists(atPath: mine.path))
+    }
+
+    @Test func aMissingChatPictureIsNotNamedInTheChat() async throws {
+        let root = try PackFixture.scratch()
+        let out = try PackFixture.scratch()
+        let pictureURL = root.appendingPathComponent("gone.jpg")
+        try PackFixture.png(pictureURL)
+        var meeting = PackFixture.meeting()
+        let id = meeting.document.transcript.id
+        meeting.chat = PackFixture.chat([(.user, "What is on this slide?"), (.assistant, "A roadmap.")], transcript: id, picture: PackPicture(url: pictureURL, label: "Slide 3"))
+        var choices = ExportPackChoices()
+        choices.included = [.chat]
+        choices.chatIncludePictures = true
+        let plan = try await ExportPackPlanner.plan(meetings: [meeting], choices: choices, policy: PackFixture.policy)
+        try FileManager.default.removeItem(at: pictureURL)
+        let result = try await runner().run(plan, into: out)
+        let chat = try String(contentsOf: result.location.appendingPathComponent("Chat.md"), encoding: .utf8)
+        #expect(!chat.contains("Slide 3"))
+        #expect(!result.files.contains { $0.hasPrefix("Chat pictures") })
+    }
+
     @Test func notEnoughRoomWritesNothing() async throws {
         let out = try PackFixture.scratch()
         let plan = try await ExportPackPlanner.plan(meetings: [PackFixture.meeting()], choices: ExportPackChoices(), policy: PackFixture.policy)

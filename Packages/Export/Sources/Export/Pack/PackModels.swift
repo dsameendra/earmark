@@ -203,6 +203,8 @@ public struct PackResult: Sendable {
 
 public enum PackError: Error, Equatable, LocalizedError {
     case nothingToExport
+    /// Every chosen file was unreadable: no empty folder or archive is made.
+    case nothingReadable
     case notEnoughRoom(needed: Int64, available: Int64, volume: String)
     case cannotWrite(String)
 
@@ -210,6 +212,8 @@ public enum PackError: Error, Equatable, LocalizedError {
         switch self {
         case .nothingToExport:
             "There is nothing to export. Choose at least one item."
+        case .nothingReadable:
+            "Nothing could be read for this export, so nothing was saved. The slides or pictures may have been moved or deleted."
         case .notEnoughRoom(let needed, let available, let volume):
             "Not enough room to save. The pack needs about \(PackSize.text(needed)) and \(volume) has \(PackSize.text(available)) free. Nothing was written, and nothing was left behind."
         case .cannotWrite(let reason):

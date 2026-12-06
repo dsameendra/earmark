@@ -94,6 +94,10 @@ public enum MeetingSessionEvent: Sendable, Equatable {
     /// The recording runs without a live transcript (the user's own captions already have the session).
     case liveTranscriptUnavailable(message: String)
     case recorder(RecorderEvent)
+    /// The call went away (N5): the meeting is kept and waits. `reason` is a `ConnectionLossReason` raw value.
+    case connectionLost(reason: String)
+    /// The call came back and the same meeting goes on; `seconds` were not recorded.
+    case connectionResumed(seconds: TimeInterval)
     /// A bookmark was added at `time` seconds on the recording / live transcript timeline (MTG-AC-14).
     case bookmarkAdded(time: TimeInterval, note: String)
     case sessionEnded(meetingID: MeetingID, finalizationJob: JobID?)
@@ -135,6 +139,14 @@ public actor MeetingSessionController {
         var videoAwaitsBrowser = false
         var liveTranscriptID: TranscriptID?
         var bookmarks: [RecordingManifest.Bookmark] = []
+        /// The call is away (N5): when it went, on the recording's timeline, and whether video has to come back.
+        var gap: OpenGap?
+    }
+
+    private struct OpenGap {
+        var start: TimeInterval
+        var reason: String
+        var videoWasOn: Bool
     }
 
     public typealias RecorderFactory = @Sendable (RecordingSession) -> any BookmarkingRecorder
@@ -735,6 +747,12 @@ public actor MeetingSessionController {
             stops -= 1
             if stops == 0 { stopping = nil }
         }
+        // Stopped while waiting: the gap runs to now, and the transcript says so like any other.
+        if let gap = state.gap {
+            let end = max(gap.start, clock.now().timeIntervalSince(state.timelineStart))
+            state.bookmarks.append(RecordingManifest.Bookmark(time: gap.start, note: RecordingManifest.gapNote(seconds: end - gap.start)))
+            state.gap = nil
+        }
         state.micWatcher?.cancel()
         state.remoteWatcher?.cancel()
         await state.mic?.stop()
@@ -834,6 +852,38 @@ public actor MeetingSessionController {
         active?.info.recordsVideo = true
         await recorder.setVideoSource(source)
     }
+
+    /// The call went away but the meeting did not end (N5). Everything stays open; the microphone keeps recording, video
+    /// pauses and the gap is noted so the computer track stays aligned. Does nothing when already waiting.
+    public func connectionLost(reason: String) async {
+        guard var state = active, state.gap == nil else { return }
+        let time = max(0, clock.now().timeIntervalSince(state.timelineStart))
+        let videoWasOn = state.info.recordsVideo
+        state.gap = OpenGap(start: time, reason: reason, videoWasOn: videoWasOn)
+        active = state
+        await state.recorder?.noteConnectionLost(at: time, reason: reason)
+        // The window has nothing to show: video pauses and joins again when the call returns.
+        if videoWasOn { await state.recorder?.setVideo(false) }
+        broadcaster.send(.connectionLost(reason: reason))
+    }
+
+    /// The call returned within the wait: the same meeting goes on, with video joined again.
+    public func connectionResumed() async {
+        guard var state = active, let gap = state.gap else { return }
+        let time = max(gap.start, clock.now().timeIntervalSince(state.timelineStart))
+        state.gap = nil
+        let note = RecordingManifest.gapNote(seconds: time - gap.start)
+        state.bookmarks.append(RecordingManifest.Bookmark(time: gap.start, note: note))
+        active = state
+        await state.recorder?.noteConnectionResumed(at: time)
+        await state.recorder?.addBookmark(at: gap.start, note: note)
+        if gap.videoWasOn, active?.info.meetingID == state.info.meetingID { await state.recorder?.setVideo(true) }
+        broadcaster.send(.bookmarkAdded(time: gap.start, note: note))
+        broadcaster.send(.connectionResumed(seconds: time - gap.start))
+    }
+
+    /// Whether the running meeting is waiting for its call.
+    public var isWaitingForConnection: Bool { active?.gap != nil }
 
     public func levels() async -> TrackLevels? { await active?.recorder?.levels() }
 

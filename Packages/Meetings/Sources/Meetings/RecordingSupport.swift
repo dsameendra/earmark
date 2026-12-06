@@ -39,6 +39,25 @@ public struct RecordingManifest: Codable, Sendable, Equatable {
         public func duration(upTo total: TimeInterval) -> TimeInterval { max(0, (end ?? total) - start) }
     }
 
+    /// The note the transcript and the timeline show for a gap. The interface recognises it by this prefix.
+    public static let gapNotePrefix = "Connection lost"
+    public static func gapNote(seconds: TimeInterval) -> String {
+        let total = Int(seconds.rounded())
+        return "\(gapNotePrefix), \(total / 60):\(String(format: "%02d", total % 60)) not recorded"
+    }
+
+    /// The bookmarks of the meeting plus one at the start of each gap the user has not got one for yet (a crash while
+    /// waiting, or a meeting finalised from its manifest alone). Gaps still open end at `duration`.
+    public var bookmarksIncludingGaps: [Bookmark] {
+        var all = bookmarks
+        for gap in connectionGaps ?? [] {
+            let note = Self.gapNote(seconds: gap.duration(upTo: duration))
+            if all.contains(where: { $0.note.hasPrefix(Self.gapNotePrefix) && abs($0.time - gap.start) < 0.5 }) { continue }
+            all.append(Bookmark(time: gap.start, note: note))
+        }
+        return all
+    }
+
     public static let fileName = "meeting.json"
 
     public var version: Int

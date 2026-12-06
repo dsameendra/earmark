@@ -97,7 +97,9 @@ public final class ThumbnailService {
 
     private func finish(key: String, token: UUID, transcript: TranscriptID, preferVideoFrame: Bool, result: Thumbnail?) {
         // A flight that was cancelled and replaced is not this one: its result must not end the new flight.
-        if flights[key]?.token == token { flights[key] = nil }
+        // Not this flight any more (clearAll or remove dropped it): its picture must not come back into memory.
+        guard flights[key]?.token == token else { return }
+        flights[key] = nil
         guard let result else { return }
         remember(result, for: transcript, preferVideoFrame: preferVideoFrame)
     }

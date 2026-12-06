@@ -323,6 +323,27 @@ struct ThumbnailServiceTests {
         #expect(a != nil && b != nil && generator.callCount == 1 && service.pendingWork == 0)
     }
 
+    @Test func aJobThatClearAllDroppedDoesNotPutItsPictureBackInMemory() async throws {
+        let folder = try ThumbnailFixtures.tempFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let item = Transcript(title: "Dropped", source: .meeting)
+        let resolver = FakeResolver()
+        resolver.set(video(item.id, "d"), for: item.id)
+        let generator = FakeGenerator()
+        let hold = FakeGenerator.Gate()
+        generator.hold(hold)
+        let service = make(folder: folder, resolver: resolver, generator: generator)
+        let loading = Task { await service.load(item, preferVideoFrame: false) }
+        while generator.callCount == 0 { await Task.yield() }
+        await service.clearAll()
+        await hold.release()
+        _ = await loading.value
+        while generator.inFlight > 0 { await Task.yield() }
+        for _ in 0..<200 { await Task.yield() }
+        #expect(service.memoryCount == 0)
+        #expect(service.cached(item.id, preferVideoFrame: false) == nil)
+    }
+
     @Test func aCardThatScrollsAwayCancelsItsWaitingJob() async throws {
         let folder = try ThumbnailFixtures.tempFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -418,12 +439,30 @@ struct LibraryThumbnailSettingTests {
         #expect(resolver.planRequests == 1)
         #expect(await store.value(for: SettingsKey.libraryShowThumbnails, as: Bool.self) == false)
         await library.setShowsThumbnails(true)
-        #expect(library.cachedThumbnail(for: item) != nil)
+        // Hiding removed the saved pictures; the card makes it again.
+        #expect(library.cachedThumbnail(for: item) == nil)
+        #expect(await library.loadThumbnail(for: item) != nil)
         // A new Library reads the saved choice.
         await store.set(false, for: SettingsKey.libraryShowThumbnails)
         let reopened = model(store: store, service: service, items: [item])
         await reopened.start()
         #expect(!reopened.showsThumbnails)
+    }
+
+    @Test func hidingThumbnailsInTheLibraryRemovesTheSavedPictures() async throws {
+        let folder = try ThumbnailFixtures.tempFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let item = Transcript(title: "Talk", source: .meeting)
+        let resolver = FakeResolver()
+        resolver.set(
+            ThumbnailPlan(kind: .videoFrame, input: .video(URL(fileURLWithPath: "/tmp/v.mov")), fingerprint: "k"), for: item.id)
+        let service = ThumbnailService(resolver: resolver, generator: FakeGenerator(), cache: ThumbnailDiskCache(directory: folder))
+        let library = model(store: InMemorySettingsStore(), service: service, items: [item])
+        _ = await service.load(item, preferVideoFrame: false)
+        #expect(await service.cacheBytes() > 0)
+        await library.setShowsThumbnails(false)
+        #expect(await service.cacheBytes() == 0)
+        #expect(service.memoryCount == 0)
     }
 
     @Test func densityAndPictureChoiceAreSavedAndSwitchingRefreshesTheCards() async throws {

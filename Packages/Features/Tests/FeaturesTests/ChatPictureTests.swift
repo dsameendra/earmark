@@ -91,6 +91,25 @@ struct ChatPictureStoreTests {
         #expect(await store.notes(for: final)[message] != nil)
     }
 
+    @Test func aPictureThatCouldNotMoveStaysInTheDraftUntilItCan() async throws {
+        let root = tempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ChatPictureStore(root: { root })
+        let (draft, final) = (TranscriptID(), TranscriptID())
+        let message = ChatMessageID()
+        try await store.save(picture(), note: note(), message: message, transcript: draft)
+        // The final transcript's chat folder cannot be written to.
+        let target = ChatPictureStore.folder(in: root, of: final)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: target.path)
+        await store.move(from: draft, to: final)
+        #expect(await store.data(of: message, in: draft) == picture().png)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: target.path)
+        await store.move(from: draft, to: final)
+        #expect(await store.data(of: message, in: final) == picture().png)
+        #expect(await store.data(of: message, in: draft) == nil)
+    }
+
     @Test func aMissingFileIsNilSoTheBubbleCanSayPictureRemoved() async {
         let store = ChatPictureStore(root: { tempRoot() })
         #expect(await store.data(of: ChatMessageID(), in: TranscriptID()) == nil)

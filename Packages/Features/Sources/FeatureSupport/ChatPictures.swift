@@ -136,12 +136,14 @@ public struct ChatPictureStore: Sendable {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: source.path), !names.isEmpty else { return }
         let target = await folder(of: final)
         try? FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        var movedAll = true
         for name in names where !name.hasPrefix(".") {
             let destination = target.appending(path: name)
             if FileManager.default.fileExists(atPath: destination.path) { continue }
-            try? FileManager.default.moveItem(at: source.appending(path: name), to: destination)
+            do { try FileManager.default.moveItem(at: source.appending(path: name), to: destination) } catch { movedAll = false }
         }
-        await clear(draft)
+        // The draft's folder is the only copy of what did not move: keep it, so a later run can try again.
+        if movedAll { await clear(draft) }
     }
 
     private func removeEmptyParent(of transcript: TranscriptID) async {

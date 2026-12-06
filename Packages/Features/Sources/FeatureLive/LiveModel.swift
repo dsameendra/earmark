@@ -273,7 +273,13 @@ public final class LiveModel {
 
     /// One stored choice: a source picked in the menu bar shows here too (B-26).
     public func watchStoredSource() async {
-        for await _ in settings.changes(for: SettingsKey.liveSource) { await reloadStoredSource() }
+        let streams = [SettingsKey.liveSource, SettingsKey.liveSourceSelection, SettingsKey.liveInputDeviceUID]
+            .map { settings.changes(for: $0) }
+        await withTaskGroup(of: Void.self) { group in
+            for stream in streams {
+                group.addTask { for await _ in stream { await self.reloadStoredSource() } }
+            }
+        }
     }
 
     func reloadStoredSource() async {

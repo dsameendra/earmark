@@ -127,7 +127,7 @@ struct LiveSourcesCard: View {
             } else if info?.isPlaying == true {
                 PlayingMark()
             } else if info?.isRunning == true {
-                note("Quiet")
+                note("\(name) is quiet")
             } else {
                 note("Not running")
             }

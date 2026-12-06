@@ -159,7 +159,6 @@ public struct MenuBarContentView: View {
     private var controls: some View {
         VStack(alignment: .leading, spacing: DSSpacing.md) {
             statusCard.dsEntrance()
-            if !model.isLiveRunning && !model.isMeetingActive { sourceRow }
             captureActions
             if let hint = model.headphoneHint {
                 Text(hint).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
@@ -242,6 +241,7 @@ public struct MenuBarContentView: View {
                 Label("Transcribe a file…", symbol: .waveform).frame(maxWidth: .infinity)
             }
             .buttonStyle(EmberButtonStyle()).accessibilityIdentifier("menuBar.transcribe")
+            if !model.isLiveRunning && !model.isMeetingActive { sourceRow }
             HStack(spacing: DSSpacing.sm) {
                 if model.isMeetingActive {
                     Button("Stop meeting", systemImage: "stop.fill") { Task { await model.stopMeeting() } }

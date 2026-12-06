@@ -1,6 +1,6 @@
 # ADR-011: optional AI providers for summaries and chat
 
-Status: **accepted 2026-12-06** (decisions in the plan; D2 changed the same day: Claude Code on a subscription is a user-switchable option). Implemented so far: the Claude and OpenAI API providers and the foundation under them (phases A0-A2, see the plan's progress section). Command-line providers and the interface are not.
+Status: **accepted 2026-12-06** (decisions in the plan; D2 changed the same day: Claude Code on a subscription is a user-switchable option). Implemented so far: the Claude and OpenAI API providers and the foundation under them (phases A0-A2), the interface (A3) and the Claude Code backend (A4, tested only against a fake executable; its live gate is open). Codex is not.
 
 ## Context
 

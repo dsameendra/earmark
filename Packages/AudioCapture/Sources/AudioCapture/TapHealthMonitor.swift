@@ -40,6 +40,9 @@ struct TapHealthMonitor: Sendable {
     private var triedForZeros = false
     private var lastRebuild: Duration?
 
+    /// Written out: with private stored properties, Swift 6.3 keeps the memberwise initialiser private to this file.
+    init(thresholds: Thresholds = Thresholds()) { self.thresholds = thresholds }
+
     mutating func step(_ sample: Sample, at now: Duration) -> Verdict {
         if since == nil {
             since = now

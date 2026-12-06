@@ -2,6 +2,12 @@ import AppCore
 
 /// `SettingsStore` keys shared by the shell, menu bar and Settings scene.
 public enum SettingsKey {
+    /// `Bool`; show thumbnails in the Library and on the Meetings home (default `true`). Off for screen sharing.
+    public static let libraryShowThumbnails = "library.showThumbnails"
+    /// `String`; the Library grid density, `comfortable` or `compact`.
+    public static let libraryGridDensity = "library.gridDensity"
+    /// `Bool`; a recording that has both slides and video shows a video frame instead of the first slide (default `false`).
+    public static let libraryThumbnailPrefersVideo = "library.thumbnailPrefersVideo"
     /// `Bool`; the one-time headphone hint has been shown (AUD-AC-12).
     public static let headphoneHintShown = "capture.headphoneHintShown"
     /// `String` raw value of the last selected sidebar section (NAV-AC-15).

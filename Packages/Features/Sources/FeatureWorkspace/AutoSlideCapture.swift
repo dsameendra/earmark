@@ -22,7 +22,7 @@ public final class AutoSlideCapture {
     }
 
     /// The deck automatic captures go to. A separate deck from "Captured slides", so they stay identifiable as automatic.
-    public static let deckTitle = "Captured automatically"
+    public static let deckTitle = SlideDeckNames.automatic
     public static let undoSeconds = 10
 
     public private(set) var items: [Item] = []

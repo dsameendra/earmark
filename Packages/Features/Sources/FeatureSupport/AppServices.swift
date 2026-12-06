@@ -47,6 +47,8 @@ public struct AppServices: Sendable {
     public var connectionSignals: (any ConnectionSignaling)?
     /// Folders, pins, notes, attachments, summaries and chat (SCR-018 to SCR-021).
     public var workspace: WorkspaceServices = .inMemory()
+    /// Library thumbnails (N7); `nil` where there are none (previews), and cards then show a type glyph.
+    public var thumbnails: ThumbnailService?
 
     public init(
         jobQueue: any JobQueue, transcripts: any TranscriptRepository, meetings: any MeetingRepository, models: any ModelManaging,

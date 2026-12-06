@@ -915,6 +915,8 @@ public final class MeetingsModel {
     /// A still from the meeting's video, or nil (no video, file gone or unreadable): the card then shows its glyph.
     func thumbnail(for row: MeetingRowInfo) async -> CGImage? {
         guard let path = row.videoPath else { return nil }
+        // "Show thumbnails" off (screen sharing): no still is read or kept.
+        guard await services.settings.value(for: SettingsKey.libraryShowThumbnails, as: Bool.self) ?? true else { return nil }
         let roots = await services.mediaRoots()
         guard let url = MediaFiles.resolve(path, roots: roots) else { return nil }
         let key = url.path as NSString

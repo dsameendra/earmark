@@ -61,6 +61,11 @@ public struct MeetingRowInfo: Identifiable, Equatable, Sendable {
     }
 
     public var isRecorded: Bool { meeting.recording != nil }
+    /// A saved video that was never joined to the audio, as recordings made before 1.2.4 have.
+    public var hasSilentVideo: Bool {
+        guard !isInProgress, meeting.transcriptID != nil, let path = videoPath else { return false }
+        return (path as NSString).lastPathComponent != "meeting.mov"
+    }
     /// The saved video's path, relative to the recordings folder.
     var videoPath: String? { meeting.recording?.tracks.first { $0.role == .video }?.relativePath }
 }
@@ -172,6 +177,7 @@ public final class MeetingsModel {
     public private(set) var videoQuality = MeetingVideoQuality.suggested()
     /// What the system picker returned for the next capture of an app. It is used once and not saved.
     public private(set) var videoPicks: [MeetingApp: MeetingVideoPick] = [:]
+    public private(set) var attachingVideo: MeetingID?
     /// What the running video shows.
     public private(set) var videoDetail = MeetingVideoDetail()
     /// Free space where recordings go, read with the source choices; `nil` when unknown.
@@ -573,6 +579,19 @@ public final class MeetingsModel {
 
     /// The system picker is offered: it is wired and its flag is on.
     public var canPickVideo: Bool { services.videoPicker != nil && services.captureFeatures[.systemContentPicker] }
+
+    /// The meeting whose video is being attached.
+    public func attachVideo(_ row: MeetingRowInfo) async {
+        guard row.hasSilentVideo, attachingVideo == nil, let capture else { return }
+        attachingVideo = row.id
+        defer { attachingVideo = nil }
+        do {
+            try await capture.attachVideo(to: row.id)
+        } catch {
+            actionError = "The video could not be added. Its file is kept with the recording."
+        }
+        await load()
+    }
 
     private func pickVideoContent() async -> MeetingVideoPick? {
         guard canPickVideo, let picker = services.videoPicker else { return nil }

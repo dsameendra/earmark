@@ -318,6 +318,8 @@ public protocol MeetingCapturing: Sendable {
     func setVideoSource(_ choice: MeetingVideoChoice) async
     /// What the running video shows; the current value, then every change.
     func videoDetails() -> AsyncStream<MeetingVideoDetail>
+    /// Attaches the saved video of an earlier meeting to its transcript.
+    func attachVideo(to meeting: MeetingID) async throws
     /// `nil` when levels are not known (nothing is being recorded).
     func levels() async -> MeetingLevels?
     /// The newest picture of the video being recorded, as PNG; `nil` unless video is recording.
@@ -343,6 +345,9 @@ extension MeetingCapturing {
     public func setTitle(_ title: String?) async {}
     public func videoStates() -> AsyncStream<MeetingVideoState> { AsyncStream { $0.finish() } }
     public func setVideo(_ on: Bool) async {}
+    public func attachVideo(to meeting: MeetingID) async throws {
+        throw AppError.other("The video cannot be added here.")
+    }
     public func setNextVideo(_ choice: MeetingVideoChoice) async {}
     public func setVideoSource(_ choice: MeetingVideoChoice) async { await setVideo(choice.isOn) }
     public func videoDetails() -> AsyncStream<MeetingVideoDetail> { AsyncStream { $0.finish() } }

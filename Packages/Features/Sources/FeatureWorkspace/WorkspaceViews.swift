@@ -282,6 +282,9 @@ public struct WorkspaceNoticeBanner: View {
                 if notice.notesLeftOn != nil {
                     message("Notes, files and chat could not be moved here. They are still on the live draft in the Library.")
                 }
+                if let missing = notice.missingAudio {
+                    message(missing)
+                }
                 if notice.videoNotAttached {
                     message("All or part of the video could not be added. Its file is kept with the recording.")
                 }

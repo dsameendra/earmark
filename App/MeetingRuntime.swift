@@ -62,7 +62,8 @@ enum MeetingRuntimeFactory {
         let videoPicker = features[.systemContentPicker] ? SystemVideoPicker() : nil
         let capture = MeetingCaptureAdapter(
             videoPicker: videoPicker, controller: controller, policies: policies, meetings: database.meetings, live: live, prompts: prompts, targets: targets,
-            permissions: permissions, settings: settings, recordingsRoot: root, models: models)
+            permissions: permissions, settings: settings, recordingsRoot: root, models: models,
+            transcripts: database.transcripts, media: database.media)
         return MeetingRuntime(
             detector: detector, controller: controller, capture: capture, recordingsRoot: root, videoPicker: videoPicker)
     }
@@ -276,6 +277,8 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
     private let settings: any SettingsStore
     private let recordingsRoot: @Sendable () async -> URL
     private let models: any ModelManaging
+    private let transcripts: any TranscriptRepository
+    private let media: any MediaRepository
     private let microphoneOff = OSAllocatedUnfairLock(initialState: false)
     /// This meeting started without knowing the browser, so no window of it can be picked either.
     private let browserUnknown = OSAllocatedUnfairLock(initialState: false)
@@ -297,8 +300,11 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
         videoPicker: SystemVideoPicker?, controller: MeetingSessionController, policies: MeetingPolicyStore, meetings: any MeetingRepository,
         live: LiveSessionOrchestrator, prompts: (any MeetingPromptPresenting)?, targets: MeetingCaptureTargets,
         permissions: any PermissionsServicing, settings: any SettingsStore,
-        recordingsRoot: @escaping @Sendable () async -> URL, models: any ModelManaging
+        recordingsRoot: @escaping @Sendable () async -> URL, models: any ModelManaging,
+        transcripts: any TranscriptRepository, media: any MediaRepository
     ) {
+        self.transcripts = transcripts
+        self.media = media
         self.videoPicker = videoPicker
         self.models = models
         self.recordingsRoot = recordingsRoot
@@ -484,6 +490,12 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
         guard !needsBrowser(choice) else { return }
         updateDetail { $0 = MeetingVideoDetail(source: choice, bytes: $0.bytes) }
         await controller.setVideoSource(source)
+    }
+
+    func attachVideo(to meeting: MeetingID) async throws {
+        try await VideoAttachment.attachSaved(
+            meetingID: meeting, recordingsRoot: await recordingsRoot(), meetings: meetings, transcripts: transcripts,
+            media: media)
     }
 
     func videoDetails() -> AsyncStream<MeetingVideoDetail> { detailBus.stream(initial: detail.withLock { $0 }) }
@@ -689,6 +701,8 @@ struct MeetingFinalization: Sendable {
     let diarizer: any Diarizer
     let embeddings: any SpeakerEmbeddingProvider
     let router: any EngineRouter
+    /// Whether anything is being captured, which an automatic summary waits for.
+    let isCapturing: @Sendable () async -> Bool
 
     var handler: JobHandler {
         { context in
@@ -730,7 +744,7 @@ struct MeetingFinalization: Sendable {
 
     /// The finished transcript shows what could not be done (a later pass that succeeds clears it).
     private func keepNotice(of result: FinalizationResult, draft: TranscriptID?) async {
-        var notice = MeetingFinalizationNotice()
+        var notice = MeetingFinalizationNotice(missingAudio: MeetingFinalizationNotice.missingAudio(of: result.meeting))
         for warning in result.warnings {
             switch warning {
             case .notesNotMoved: notice.notesLeftOn = draft
@@ -762,7 +776,10 @@ struct MeetingFinalization: Sendable {
     /// "Summarise automatically when a meeting finishes" (off by default): writes the summary into the notes, keeping whatever
     /// was on the page as a version. Quietly does nothing when Apple Intelligence or the language is not available.
     private func autoSummarize(_ id: TranscriptID, draft: TranscriptID?) async {
-        guard await settings.value(for: SettingsKey.intelligenceAutoSummarize, as: Bool.self) == true else { return }
+        guard await settings.value(for: SettingsKey.intelligenceAutoSummarize, as: Bool.self) == true,
+            BackgroundGeneration.isAllowed()
+        else { return }
+        guard (try? await BackgroundGeneration.waitForQuiet(isCapturing: isCapturing)) != nil else { return }
         let service = IntelligenceService(transcripts: database.transcripts, attachments: database.attachments)
         guard await service.availability().isAvailable else { return }
         let existing = try? await database.notes.notes(for: id)

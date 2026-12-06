@@ -50,7 +50,14 @@
             let processing = Meeting(
                 app: .teams, startedAt: Date(timeIntervalSinceNow: -3600), endedAt: Date(timeIntervalSinceNow: -3029),
                 transcriptID: standup.id)
-            services.meetings = InMemoryMeetings(items: [recorded, processing])
+            let silent = Transcript(title: "Old recording", source: .meeting, duration: 300)
+            transcripts.append(silent)
+            var old = Meeting(app: .zoom, startedAt: Date(timeIntervalSinceNow: -86_400), transcriptID: silent.id)
+            old.recording = Recording(
+                tracks: [
+                    RecordingTrack(role: .mix, relativePath: "mock/old.m4a"), RecordingTrack(role: .video, relativePath: "mock/video.mov"),
+                ], duration: 300)
+            services.meetings = InMemoryMeetings(items: [recorded, processing, old])
             services.jobQueue = PlaceholderJobQueue(seed: [
                 Job(
                     kind: .finalizeMeeting, state: .running, input: URL(fileURLWithPath: "/tmp/earmark-mock-meeting"),

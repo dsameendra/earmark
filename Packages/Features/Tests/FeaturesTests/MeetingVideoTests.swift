@@ -177,3 +177,45 @@ struct MenuMeetingTests {
         #expect(model.menuSetup == nil)
     }
 }
+
+@Suite("Meeting leftovers")
+struct MeetingLeftoverTests {
+    @Test("computer audio that was asked for and never kept is said")
+    func missingAudio() {
+        var meeting = Meeting(app: .zoom, startedAt: Date())
+        meeting.capturedAudio = CapturedAudioInfo(
+            microphone: true, computerAudio: .chosen([CapturedApp(bundleID: "us.zoom.xos", name: "Zoom")]))
+        meeting.recording = Recording(tracks: [RecordingTrack(role: .mic, relativePath: "mic.caf")])
+        #expect(MeetingFinalizationNotice.missingAudio(of: meeting) == "No audio from Zoom was captured.")
+        meeting.capturedAudio?.computerAudio = .allApps
+        #expect(MeetingFinalizationNotice.missingAudio(of: meeting) == "No computer audio was captured.")
+        meeting.recording?.tracks.append(RecordingTrack(role: .remote, relativePath: "remote.caf"))
+        #expect(MeetingFinalizationNotice.missingAudio(of: meeting) == nil)
+    }
+
+    @Test("a video not yet joined to the audio can be attached")
+    @MainActor func silentVideo() {
+        var meeting = Meeting(app: .zoom, startedAt: Date(), transcriptID: TranscriptID())
+        meeting.recording = Recording(tracks: [RecordingTrack(role: .video, relativePath: "a/video.mov")])
+        #expect(MeetingRowInfo(meeting: meeting, title: "x").hasSilentVideo)
+        meeting.recording = Recording(tracks: [RecordingTrack(role: .video, relativePath: "a/meeting.mov")])
+        #expect(!MeetingRowInfo(meeting: meeting, title: "x").hasSilentVideo)
+    }
+
+    @Test("no background generation on 8 GB, and none while capturing")
+    func background() async throws {
+        #expect(!BackgroundGeneration.isAllowed(physicalMemory: 8 * 1_073_741_824))
+        #expect(BackgroundGeneration.isAllowed(physicalMemory: 16 * 1_073_741_824))
+        let looks = OSAllocatedUnfairLock(initialState: 0)
+        let pauses = OSAllocatedUnfairLock(initialState: 0)
+        try await BackgroundGeneration.waitForQuiet(
+            isCapturing: {
+                looks.withLock {
+                    $0 += 1
+                    return $0 < 3
+                }
+            },
+            pause: { pauses.withLock { $0 += 1 } })
+        #expect(pauses.withLock { $0 } == 2)
+    }
+}

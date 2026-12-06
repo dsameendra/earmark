@@ -6,11 +6,24 @@ public struct MeetingFinalizationNotice: Codable, Sendable, Equatable {
     /// The live draft that still holds the notes, files and chat, when they could not be moved.
     public var notesLeftOn: TranscriptID?
     public var videoNotAttached: Bool
-    public init(notesLeftOn: TranscriptID? = nil, videoNotAttached: Bool = false) {
+    /// Computer audio was asked for and none arrived: the sentence to show.
+    public var missingAudio: String?
+    public init(notesLeftOn: TranscriptID? = nil, videoNotAttached: Bool = false, missingAudio: String? = nil) {
+        self.missingAudio = missingAudio
         self.notesLeftOn = notesLeftOn
         self.videoNotAttached = videoNotAttached
     }
-    public var isEmpty: Bool { notesLeftOn == nil && !videoNotAttached }
+    public var isEmpty: Bool { notesLeftOn == nil && !videoNotAttached && missingAudio == nil }
+
+    /// "No audio from Zoom was captured." for a recording that asked for computer audio and kept no track of it.
+    public static func missingAudio(of meeting: Meeting) -> String? {
+        guard let recording = meeting.recording, let asked = meeting.capturedAudio?.computerAudio,
+            !recording.tracks.contains(where: { $0.role == .remote })
+        else { return nil }
+        let name = CaptureStateText.name(of: asked)
+        guard name != CaptureStateText.computerAudio, name != "the chosen app" else { return "No computer audio was captured." }
+        return "No audio from \(name) was captured."
+    }
 }
 
 /// Moves times written on a live draft onto the recording's clock, as the finalizer does for what it moves itself.

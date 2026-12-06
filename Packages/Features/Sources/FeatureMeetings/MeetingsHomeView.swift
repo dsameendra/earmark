@@ -141,6 +141,7 @@ struct MeetingHeroCard: View {
     let model: MeetingsModel
     let hero: MeetingHero
     let onOpenTranscript: (TranscriptID) -> Void
+    @Environment(\.exportTranscripts) private var exportTranscripts
 
     var body: some View {
         switch hero {
@@ -190,6 +191,8 @@ struct MeetingHeroCard: View {
                 if let id = model.finishedTranscriptID {
                     Button("Open last transcript", symbol: MeetingsSymbol.openTranscript) { onOpenTranscript(id) }
                         .accessibilityIdentifier("meetings.current.openTranscript")
+                    Button("Export…", systemImage: "square.and.arrow.up") { exportTranscripts([id]) }  // stock-chrome: export glyph
+                        .accessibilityIdentifier("meetings.current.export")
                 }
                 Button("Transcribe") { Task { await model.startCapture(current.app, mode: .transcribeOnly) } }
                     .accessibilityIdentifier("meetings.current.transcribe")
@@ -249,6 +252,8 @@ struct MeetingHeroCard: View {
             if let id = model.finishedTranscriptID {
                 Button("Open last transcript", symbol: MeetingsSymbol.openTranscript) { onOpenTranscript(id) }
                     .accessibilityIdentifier("meetings.current.openTranscript")
+                Button("Export…", systemImage: "square.and.arrow.up") { exportTranscripts([id]) }  // stock-chrome: export glyph
+                    .accessibilityIdentifier("meetings.idle.export")
             }
         }
     }

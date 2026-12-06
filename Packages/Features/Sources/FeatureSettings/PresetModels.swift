@@ -106,18 +106,27 @@ public final class CaptionPresetsModel {
 @MainActor @Observable
 public final class ExportDefaultsModel {
     public let defaultOptions: Pref<ExportOptions>
+    /// The Export sheet opens the way it was left (N6). Names and places are never remembered.
+    public let rememberPack: Pref<Bool>
+    /// What would be restored now; nil when nothing is remembered.
+    public private(set) var rememberedPack: ExportPackChoices?
     public private(set) var presets: [ExportPreset] = []
     public var errorMessage: String?
 
     @ObservationIgnored private let repository: any PresetRepository
+    @ObservationIgnored private let store: any SettingsStore
 
     public init(repository: any PresetRepository, store: any SettingsStore) {
         self.repository = repository
+        self.store = store
+        rememberPack = Pref(SettingsKey.exportPackRemember, default: true, store: store)
         defaultOptions = Pref(SettingsKey.exportDefaultOptions, default: ExportOptions(format: .txt), store: store)
     }
 
     public func load() async {
         await defaultOptions.load()
+        await rememberPack.load()
+        rememberedPack = await store.value(for: SettingsKey.exportPackChoices, as: ExportPackChoices.self)
         presets = ((try? await repository.exportPresets()) ?? []).filter { $0.deletedAt == nil }
     }
 
@@ -145,6 +154,12 @@ public final class ExportDefaultsModel {
     }
 
     public func apply(_ preset: ExportPreset) async { await defaultOptions.set(preset.options) }
+
+    /// Reset to Defaults: the Export sheet opens with everything included, Markdown and PDF decks.
+    public func forgetRememberedPack() async {
+        await store.set(ExportPackChoices?.none, for: SettingsKey.exportPackChoices)
+        rememberedPack = nil
+    }
 
     public func delete(_ id: PresetID) async {
         do {

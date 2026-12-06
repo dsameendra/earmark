@@ -726,6 +726,20 @@ struct ExportDefaultsView: View {
                     "Include ignored segments",
                     isOn: Binding(get: { options.includeIgnored }, set: { value in model.mutateOptions { $0.includeIgnored = value } }))
             }
+            Section("Export sheet") {
+                Toggle("Remember my last export choices", isOn: model.rememberPack.binding)
+                    .accessibilityIdentifier("settings.export.remember")
+                Text("The sheet opens the way you left it. Names and places are never remembered.")
+                    .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                if let remembered = model.rememberedPack, model.rememberPack.value {
+                    LabeledContent("Included") { Text(ExportPackText.includedSummary(remembered)).multilineTextAlignment(.trailing) }
+                        .accessibilityIdentifier("settings.export.rememberedIncluded")
+                    LabeledContent("Formats") { Text(ExportPackText.formatsSummary(remembered)) }
+                    LabeledContent("Several files") { Text(remembered.container == .zip ? "Zip" : "Folder") }
+                }
+                Button("Reset to Defaults") { Task { await model.forgetRememberedPack() } }
+                    .disabled(model.rememberedPack == nil).accessibilityIdentifier("settings.export.resetRemembered")
+            }
             Section("Presets") {
                 ForEach(model.presets) { preset in
                     HStack {

@@ -10,6 +10,7 @@ public struct LibraryView: View {
     private let searchFocusToken: Int
     @FocusState private var searchFocused: Bool
     @Environment(\.shellLayout) private var shell
+    @Environment(\.exportTranscripts) private var exportTranscripts
     private let onOpenTranscript: (TranscriptID) -> Void
 
     @State private var confirmPurge = false
@@ -266,6 +267,7 @@ public struct LibraryView: View {
             Button(item.pinOrder == nil ? "Pin to Sidebar" : "Unpin from Sidebar", systemImage: item.pinOrder == nil ? "pin" : "pin.slash") {
                 Task { await model.togglePin(transcript: item.id) }
             }
+            Button("Export…", systemImage: "square.and.arrow.up") { exportTranscripts(ids) }  // stock-chrome: export glyph
             Button("Duplicate", systemImage: "plus.square.on.square") { Task { await model.duplicate(item.id) } }
             Menu("Move to Folder", symbol: .folder) {
                 Button("Library Root") { Task { await model.move(ids, to: nil) } }
@@ -403,6 +405,7 @@ extension LibraryView {
 /// are not observation-tracked.
 struct LibrarySelectToolbar: View {
     let model: LibraryModel
+    @Environment(\.exportTranscripts) private var exportTranscripts
     @Binding var confirmPurge: Bool
 
     var body: some View {
@@ -432,6 +435,11 @@ struct LibrarySelectToolbar: View {
             } label: { DSToolbarLabel("Move to folder", symbol: .folder, iconOnly: true) }
                 .labelStyle(.iconOnly).dsToolbarControl().help("Move the selected transcripts to a folder")
                 .accessibilityIdentifier("library.moveSelection")
+            Button { exportTranscripts(Array(model.selection)) } label: {
+                DSToolbarLabel("Export", symbol: .export, iconOnly: true)
+            }
+            .labelStyle(.iconOnly).dsToolbarControl().help("Export the selected transcripts")
+            .accessibilityIdentifier("library.exportSelection")
             Button { Task { await model.pinSelected() } } label: {
                 DSToolbarLabel(model.selectionIsPinned ? "Unpin" : "Pin", systemImage: model.selectionIsPinned ? "pin.slash" : "pin", iconOnly: true)  // stock-chrome: pin
             }

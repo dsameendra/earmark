@@ -67,6 +67,7 @@ public struct ShellView: View {
             model.updateWindowWidth($0)
         }
         .environment(\.shellLayout, model.layout)
+        .environment(\.exportTranscripts) { ids in model.requestExport(ids) }
         .dropDestination(for: URL.self) { urls, _ in model.handleDrop(urls) }
         .fileImporter(
             isPresented: $model.isImporterPresented, allowedContentTypes: [.audiovisualContent, .folder], allowsMultipleSelection: true
@@ -75,6 +76,9 @@ public struct ShellView: View {
         }
         .sheet(item: Bindable(model.queue).batch) { batch in
             BatchSettingsSheet(model: batch, onCancel: { model.cancelAdd() }, onAdd: { Task { await model.confirmAdd() } })
+        }
+        .sheet(isPresented: Binding(get: { model.exportPack != nil }, set: { if !$0 { model.exportPack = nil } })) {
+            if let pack = model.exportPack { ExportPackSheet(model: pack) { model.exportPack = nil }.dsEntrance() }
         }
         .task { await model.restore() }
         .task { await model.sidebar.run() }

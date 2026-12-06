@@ -81,7 +81,13 @@ actor FakeAttachments: AttachmentRepository {
     }
     func softDelete(_ id: AttachmentID) async throws { items.removeAll { $0.id == id } }
     func pages(for attachment: AttachmentID) async throws -> [AttachmentPage] { pageStore[attachment] ?? [] }
-    func replacePages(_ pages: [AttachmentPage], for attachment: AttachmentID) async throws { pageStore[attachment] = pages }
+    /// Set to make `replacePages` fail, after the attachment was saved.
+    var failReplacePages = false
+    func failPages(_ value: Bool) { failReplacePages = value }
+    func replacePages(_ pages: [AttachmentPage], for attachment: AttachmentID) async throws {
+        if failReplacePages { throw AppError.persistence(reason: "pages") }
+        pageStore[attachment] = pages
+    }
     func links(for attachment: AttachmentID) async throws -> [SlideLink] { [] }
     func replaceLinks(_ links: [SlideLink], for attachment: AttachmentID) async throws {}
 }

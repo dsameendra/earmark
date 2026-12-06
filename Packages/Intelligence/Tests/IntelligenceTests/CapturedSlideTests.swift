@@ -65,6 +65,25 @@ struct CapturedSlideTests {
         #expect(stored?.pageCount == 1)
     }
 
+    @Test("a removal that fails part way puts every file and the deck back (SCR-030)")
+    func failedRemovalChangesNothing() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("captured-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = FakeAttachments()
+        let files = AttachmentFiles(root: { root }, repository: repository)
+        let transcript = TranscriptID()
+        var deck = try await files.appendImage(png + Data([1]), to: nil, title: "Captured automatically", transcript: transcript)
+        for tag in 2...3 { deck = try await files.appendImage(png + Data([UInt8(tag)]), to: deck.id, title: "x", transcript: transcript) }
+        let folder = await files.location(of: deck)
+        await repository.failPages(true)
+        await #expect(throws: (any Error).self) { _ = try await files.removePage(0, of: deck.id, transcript: transcript) }
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+        #expect(names == ["0001.png", "0002.png", "0003.png"])
+        let tags = try names.map { try Data(contentsOf: folder.appendingPathComponent($0)).last }
+        #expect(tags == [1, 2, 3])
+        #expect(try await repository.attachments(for: transcript).first?.pageCount == 3)
+    }
+
     @Test("a conformer without its own page removal refuses (SCR-030)")
     func defaultRefuses() async {
         struct Bare: AttachmentFileManaging {

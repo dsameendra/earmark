@@ -73,10 +73,15 @@ public final class FilesModel {
     /// Removes one page of an image deck (SCR-030). Returns the deck as saved, or nil.
     func removePage(_ index: Int, of deck: AttachmentID) async -> Attachment? {
         guard let files = services.workspace.files else { return nil }
-        let saved = try? await files.removePage(index, of: deck, transcript: transcriptID)
+        var saved: Attachment?
+        do {
+            saved = try await files.removePage(index, of: deck, transcript: transcriptID)
+        } catch {
+            errorMessage = "The slide could not be deleted. Nothing was changed. \(error.localizedDescription)"
+        }
         await load()
         services.workspace.events.send(.attachmentsChanged(transcriptID))
-        return saved ?? nil
+        return saved
     }
 
     public func remove(_ attachment: Attachment) async {

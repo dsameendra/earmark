@@ -198,6 +198,12 @@ public final class AutoSlideCapture {
             if await workspace.removeSlidePage(index, of: deck.id) {
                 items.remove(at: index)
                 clearUndo(if: id)
+            } else if let again = items.firstIndex(where: { $0.id == id }) {
+                // The files stayed as they were: the slide is back, not hidden for good.
+                items[again].removed = false
+                clearUndo(if: id)
+                detector.setCount(count)
+                announcement = "The slide could not be deleted and was kept"
             }
         }
     }

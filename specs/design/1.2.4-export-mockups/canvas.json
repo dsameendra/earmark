@@ -1,0 +1,155 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-06T15:40:00Z"
+ },
+ "title": "Earmark 1.2.4 N6: better export",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": 260,
+   "w": 1440,
+   "h": 1040,
+   "title": "N6 \u00b7 A \u00b7 One-column sheet, light"
+  },
+  "ASheetDark.dc.html": {
+   "x": 1520,
+   "y": 260,
+   "w": 1440,
+   "h": 1040,
+   "title": "N6 \u00b7 A \u00b7 Dark, zip and slides only"
+  },
+  "AOptions.dc.html": {
+   "x": 3040,
+   "y": 260,
+   "w": 1440,
+   "h": 1160,
+   "title": "N6 \u00b7 A \u00b7 Options, formats, remembered choices and names"
+  },
+  "BSheet.dc.html": {
+   "x": 0,
+   "y": 1780,
+   "w": 1440,
+   "h": 1000,
+   "title": "N6 \u00b7 B \u00b7 Two-pane sheet with live preview, light"
+  },
+  "Narrow.dc.html": {
+   "x": 1520,
+   "y": 1780,
+   "w": 1440,
+   "h": 1000,
+   "title": "N6 \u00b7 A and B in a narrow window, light and dark"
+  },
+  "EntryPoints.dc.html": {
+   "x": 0,
+   "y": 3140,
+   "w": 1440,
+   "h": 860,
+   "title": "N6 \u00b7 Where Export starts"
+  },
+  "Unavailable.dc.html": {
+   "x": 1520,
+   "y": 3140,
+   "w": 1440,
+   "h": 900,
+   "title": "N6 \u00b7 Disabled with a reason, light and dark"
+  },
+  "MultiExport.dc.html": {
+   "x": 3040,
+   "y": 3140,
+   "w": 1440,
+   "h": 1130,
+   "title": "N6 \u00b7 Several transcripts at once, light and dark"
+  },
+  "ProgressSuccess.dc.html": {
+   "x": 0,
+   "y": 4630,
+   "w": 1440,
+   "h": 980,
+   "title": "N6 \u00b7 Progress, success and a partial result"
+  },
+  "Trouble.dc.html": {
+   "x": 1520,
+   "y": 4630,
+   "w": 1440,
+   "h": 1000,
+   "title": "N6 \u00b7 Large deck, not enough room, missing files"
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "ASheetDark.dc.html",
+  "AOptions.dc.html",
+  "BSheet.dc.html",
+  "Narrow.dc.html",
+  "EntryPoints.dc.html",
+  "Unavailable.dc.html",
+  "MultiExport.dc.html",
+  "ProgressSuccess.dc.html",
+  "Trouble.dc.html"
+ ],
+ "notes": {
+  "t1": {
+   "x": 0,
+   "y": 20,
+   "text": "N6 \u00b7 A \u00b7 One-column sheet, the recommended layout",
+   "kind": "title1",
+   "w": 240,
+   "maxW": 3000
+  },
+  "s1": {
+   "x": 0,
+   "y": 70,
+   "w": 1100,
+   "text": "Recommended: layout A, the one-column sheet. It works at every window width without reflow, matches the existing editor sheet (title, Presets, options, footer), and the file list under Save as is the preview that matters: names, sizes, folder or zip. Layout B adds a wide text preview but must fold away at narrow widths, so it ends up as A plus a second code path."
+  },
+  "t2": {
+   "x": 0,
+   "y": 1540,
+   "text": "N6 \u00b7 B \u00b7 Two-pane sheet, the alternative",
+   "kind": "title1",
+   "w": 240,
+   "maxW": 3000
+  },
+  "s2": {
+   "x": 0,
+   "y": 1590,
+   "w": 1100,
+   "text": "B is the alternative: controls left, a live pack tree and the first transcript lines right (the existing text preview). Better for people who tune subtitle options often; costs about 1100 pt of width, so it folds to A below that."
+  },
+  "t3": {
+   "x": 0,
+   "y": 2900,
+   "text": "N6 \u00b7 Entry points, several transcripts and what is unavailable",
+   "kind": "title1",
+   "w": 240,
+   "maxW": 3000
+  },
+  "s3": {
+   "x": 0,
+   "y": 2950,
+   "w": 1100,
+   "text": "Entry points: the Export button in the transcript view and finished meeting opens one sheet; Library multi-select opens it for several. Items without data stay visible but disabled, with the reason in words. Size is an estimate (text exact, pictures sampled) and says so. Nothing leaves the Mac."
+  },
+  "t4": {
+   "x": 0,
+   "y": 4390,
+   "text": "N6 \u00b7 Progress, success and what can go wrong",
+   "kind": "title1",
+   "w": 240,
+   "maxW": 3000
+  },
+  "s4": {
+   "x": 0,
+   "y": 4440,
+   "w": 1100,
+   "text": "Needs SCR-029 (next free number): ExportOptions gains the meeting items, a pack destination and remembered state, and it lives in AppCore. Last choices are remembered, names and places are not. A deck over 500 MB asks before building, an export carries on if the sheet is hidden, and a failure leaves no partial files."
+  }
+ },
+ "designSystems": []
+}

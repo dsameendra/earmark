@@ -817,6 +817,7 @@ struct StorageSettingsView: View {
                     Text(notice).font(DSTypography.caption).accessibilityIdentifier("settings.storage.movedNotice")
                 }
             }
+            if model.hasThumbnails { thumbnailsSection }
             Section("Recently Deleted") {
                 Picker("Keep deleted items for", selection: model.retentionDays.binding) {
                     ForEach(StorageSettingsModel.retentionChoices, id: \.self) { Text("\($0) days").tag($0) }
@@ -830,7 +831,10 @@ struct StorageSettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .task { await model.load() }
+        .task {
+            await model.load()
+            await model.refreshThumbnailBytes()
+        }
         .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
             guard case .success(let url) = result else { return }
             Task { await model.proposeLocation(url) }
@@ -847,6 +851,37 @@ struct StorageSettingsView: View {
             Text(
                 "Earmark will move \(ModelFormat.bytes(pending.plan.bytes)) to \(pending.plan.destination.path). Don't quit Earmark or record a meeting until it finishes."
             )
+        }
+    }
+}
+
+extension StorageSettingsView {
+    /// Thumbnails: on or off, the size of a recording's picture, what they take on disk, and Clear thumbnails.
+    var thumbnailsSection: some View {
+        Section("Thumbnails") {
+            Toggle("Show thumbnails", isOn: model.showThumbnails.binding)
+                .accessibilityIdentifier("settings.thumbnails.show")
+            Text("Turn off before sharing your screen. Cards show a type glyph instead, and nothing is made while it is off.")
+                .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+            Picker("Grid size", selection: model.thumbnailGridSize.binding) {
+                Text("Comfortable").tag("comfortable")
+                Text("Compact").tag("compact")
+            }
+            .accessibilityIdentifier("settings.thumbnails.gridSize")
+            Picker("Recordings with slides", selection: model.prefersVideoFrame.binding) {
+                Text("First slide").tag(false)
+                Text("Video frame").tag(true)
+            }
+            .accessibilityIdentifier("settings.thumbnails.slides")
+            LabeledContent("Thumbnail storage") {
+                Text("\(ModelFormat.bytes(model.thumbnailBytes ?? 0)) used, limit \(ModelFormat.bytes(model.thumbnailLimit))")
+                    .foregroundStyle(DSColor.secondaryText)
+                    .accessibilityIdentifier("settings.thumbnails.size")
+            }
+            Button("Clear thumbnails") { Task { await model.clearThumbnails() } }
+                .accessibilityIdentifier("settings.thumbnails.clear")
+            Text("Kept on this Mac only. Removed with the transcript and when the library is moved. Made again when missing.")
+                .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
         }
     }
 }

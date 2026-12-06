@@ -416,6 +416,37 @@ struct ClaudeCodeRunTests {
 /// The prompt-injection gate, as far as it can be proved without a real prompt: the argument list the app builds gives the model
 /// no way to act, the run fails closed if the stream shows an action anyway, and a hostile transcript is only ever text on
 /// standard input. The live part of the gate (a real prompt, costing plan usage) is the owner's checklist in the plan.
+@Suite("Run gate")
+struct RunGateTests {
+    @Test func aCancelledWaiterLeavesTheQueueAndTheNextOneGetsTheTurn() async throws {
+        let gate = ClaudeCodeRunGate()
+        try await gate.acquire()
+        let cancelled = Task { try await gate.acquire() }
+        while await gate.queued < 1 { await Task.yield() }
+        let second = Task { try await gate.acquire() }
+        while await gate.queued < 2 { await Task.yield() }
+        cancelled.cancel()
+        await #expect(throws: CancellationError.self) { try await cancelled.value }
+        #expect(await gate.queued == 1)
+        await gate.release()
+        try await second.value
+        await gate.release()
+        try await gate.acquire()
+        await gate.release()
+    }
+
+    @Test func aRequestAlreadyCancelledNeverTakesTheGate() async throws {
+        let gate = ClaudeCodeRunGate()
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await gate.acquire()
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+        try await gate.acquire()
+        await gate.release()
+    }
+}
+
 @Suite("Claude Code: the injection gate against a fake executable")
 struct ClaudeCodeGateTests {
     @Test func theArgumentListGrantsNothing() {

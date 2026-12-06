@@ -206,7 +206,7 @@ struct ClaudeCodeBackend: TextBackend {
         if let model, !ClaudeCodeArguments.isPlainModelName(model) {
             throw IntelligenceError.unavailable(.provider(.claudeCode, .modelUnavailable(String(model.prefix(40)))))
         }
-        await runtime.gate.acquire()
+        try await runtime.gate.acquire()
         do {
             try await runLocked(request, system: system, yield: yield)
             await runtime.gate.release()

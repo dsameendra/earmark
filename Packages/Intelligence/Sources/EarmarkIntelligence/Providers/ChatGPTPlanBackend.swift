@@ -15,6 +15,7 @@ struct ChatGPTPlanBackend: TextBackend {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
+                    try Self.refuseImages(request, provider: .chatGPTPlan)
                     let token = try await auth.accessToken()
                     let inner = OpenAIBackend(
                         model: model, key: token, exchange: exchange, meter: meter, host: host, outputCap: nil)

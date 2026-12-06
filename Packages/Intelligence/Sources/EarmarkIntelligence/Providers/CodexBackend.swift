@@ -120,6 +120,7 @@ struct CodexBackend: TextBackend {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
+                    try Self.refuseImages(request, provider: .codex)
                     try await run(request) { continuation.yield($0) }
                     continuation.finish()
                 } catch {

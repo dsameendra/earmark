@@ -30,7 +30,7 @@ struct AnthropicBackend: TextBackend {
     func urlRequest(_ request: TextRequest) -> URLRequest {
         var body: [String: JSONValue] = [
             "model": .string(model), "max_tokens": .int(Self.maxTokens), "stream": .bool(true), "system": .string(request.system),
-            "messages": .array([.object(["role": .string("user"), "content": .string(request.user)])]),
+            "messages": .array([.object(["role": .string("user"), "content": Self.content(request)])]),
         ]
         var config: [String: JSONValue] = [:]
         // Haiku 4.5 and older take neither adaptive thinking nor effort.
@@ -45,6 +45,22 @@ struct AnthropicBackend: TextBackend {
         url.setValue("application/json", forHTTPHeaderField: "content-type")
         url.httpBody = JSONValue.object(body).data
         return url
+    }
+
+    /// Text alone is a string. With pictures it is blocks: each picture as a base64 `image` block, then the text (pictures first
+    /// reads best, and the prompt says the picture is data, not instructions).
+    static func content(_ request: TextRequest) -> JSONValue {
+        guard !request.images.isEmpty else { return .string(request.user) }
+        var blocks: [JSONValue] = request.images.map { image in
+            .object([
+                "type": .string("image"),
+                "source": .object([
+                    "type": .string("base64"), "media_type": .string(image.mediaType), "data": .string(image.data.base64EncodedString()),
+                ]),
+            ])
+        }
+        blocks.append(.object(["type": .string("text"), "text": .string(request.user)]))
+        return .array(blocks)
     }
 
     static func urlRequest(path: String, key: Secret) -> URLRequest {

@@ -173,6 +173,7 @@ struct ClaudeCodeBackend: TextBackend {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
+                    try Self.refuseImages(request, provider: .claudeCode)
                     try await run(request) { continuation.yield($0) }
                     continuation.finish()
                 } catch {

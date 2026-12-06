@@ -738,6 +738,26 @@ struct ClaudeCodeProviderTests {
         #expect(!text.contains("evil.example"))
     }
 
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CI"] == nil, "needs Vision"))
+    func aPictureReachesClaudeCodeOnlyAsTextReadFromItAndSaysSo() async throws {
+        let rig = try await ClaudeCodeRig.make()
+        defer { rig.fake.finish() }
+        await rig.choose()
+        rig.fake.lines([ClaudeLines.initial, ClaudeLines.delta("Thursday."), ClaudeLines.result("x")])
+        let picture = AIImageAttachment(kind: .screen, png: TestPictures.png(text: "Release Thursday"), label: "Screen at 12:48")
+        var events: [ChatEvent] = []
+        let request = ChatRequest(
+            transcriptID: rig.transcript, question: "What does the screen say?", scope: .everything, images: [picture])
+        for try await event in rig.service.answer(request) { events.append(event) }
+        #expect(events.contains { if case .finished = $0 { true } else { false } })
+        let sent = rig.fake.read("stdin")
+        #expect(sent.contains("Text read from the screen by text recognition on the user's Mac (Screen at 12:48)"))
+        #expect(sent.localizedCaseInsensitiveContains("Thursday") && sent.contains("The picture itself was not sent"))
+        // Never the picture: no base64 of it, no image flag.
+        #expect(!sent.contains(picture.png.base64EncodedString().prefix(64)))
+        #expect(rig.fake.arguments().allSatisfy { !$0.hasPrefix("--image") && $0 != "-i" })
+    }
+
     @Test func theChosenExecutablePathIsUsedAndRemembered() async throws {
         let rig = try await ClaudeCodeRig.make()
         let other = try FakeClaude()

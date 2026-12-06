@@ -10,6 +10,9 @@ struct TextRequest: Sendable {
     /// A JSON schema the whole answer must follow.
     var schema: JSONValue?
     var effort: Effort
+    /// Pictures sent with the question. Only the Claude API and OpenAI API backends send them; every other backend throws
+    /// `imagesNotSupported` if it is ever given one, so a picture is never silently dropped.
+    var images: [PreparedImage] = []
 }
 
 /// A provider under `PromptedModel`.
@@ -20,6 +23,11 @@ protocol TextBackend: Sendable {
 }
 
 extension TextBackend {
+    /// The failure for a backend with no image input.
+    static func refuseImages(_ request: TextRequest, provider: AIProviderID) throws {
+        if !request.images.isEmpty { throw IntelligenceError.unavailable(.provider(provider, .imagesNotSupported)) }
+    }
+
     func complete(_ request: TextRequest) async throws -> String {
         var text = ""
         for try await delta in deltas(request) { text += delta }

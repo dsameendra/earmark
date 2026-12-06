@@ -39,7 +39,7 @@ struct OpenAIBackend: TextBackend {
         var body: [String: JSONValue] = [
             "model": .string(model), "store": .bool(false), "stream": .bool(true),
             "instructions": .string(request.system),
-            "input": .array([.object(["role": .string("user"), "content": .string(request.user)])]),
+            "input": .array([.object(["role": .string("user"), "content": Self.content(request)])]),
         ]
         if let outputCap { body["max_output_tokens"] = .int(outputCap) }
         if let schema = request.schema {
@@ -53,6 +53,20 @@ struct OpenAIBackend: TextBackend {
         url.setValue("application/json", forHTTPHeaderField: "content-type")
         url.httpBody = JSONValue.object(body).data
         return url
+    }
+
+    /// Text alone is a string. With pictures it is parts: each picture as an `input_image` data URL, then the text.
+    /// NOT verified against OpenAI's documentation (check before the first live run): the part names and `image_url` as a data URL.
+    static func content(_ request: TextRequest) -> JSONValue {
+        guard !request.images.isEmpty else { return .string(request.user) }
+        var parts: [JSONValue] = request.images.map { image in
+            .object([
+                "type": .string("input_image"),
+                "image_url": .string("data:\(image.mediaType);base64,\(image.data.base64EncodedString())"),
+            ])
+        }
+        parts.append(.object(["type": .string("input_text"), "text": .string(request.user)]))
+        return .array(parts)
     }
 
     static func urlRequest(path: String, key: Secret, host: String = OpenAIBackend.host) -> URLRequest {

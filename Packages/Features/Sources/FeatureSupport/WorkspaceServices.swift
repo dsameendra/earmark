@@ -212,6 +212,7 @@ public struct ScriptedIntelligence: IntelligenceServicing {
         switch provider {
         case .claudeAPI: "claude-sonnet-5-5"
         case .openAIAPI: "gpt-6.2-sol"
+        case .chatGPTPlan: "gpt-6.2-sol"
         case .apple, .claudeCode, .codex: nil
         }
     }

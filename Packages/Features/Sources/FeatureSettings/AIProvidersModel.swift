@@ -30,12 +30,9 @@ public final class AIProvidersModel {
     /// One line of the provider list.
     public enum Row: Hashable, Sendable, Identifiable {
         case provider(AIProviderID)
-        /// OpenAI's sign-in with a ChatGPT plan (decision D4, not decided): shown as not available.
-        case chatGPTPlan
         public var id: String {
             switch self {
             case .provider(let provider): provider.rawValue
-            case .chatGPTPlan: "chatgpt-plan"
             }
         }
     }
@@ -74,6 +71,10 @@ public final class AIProvidersModel {
     /// The provider whose set-up sheet is open (key, models, consent).
     public var setup: AIProviderID?
     public private(set) var keyTests: [AIProviderID: KeyTest] = [:]
+    /// The provider whose browser sign-in is open, if any.
+    public private(set) var signingIn: AIProviderID?
+    /// Why the last sign-in did not work, other than the user closing it.
+    public private(set) var signInProblems: [AIProviderID: AIProviderIssue] = [:]
     /// In Earmark's words; never text from a provider.
     public private(set) var notice: String?
     public private(set) var isWorking = false
@@ -204,9 +205,7 @@ public final class AIProvidersModel {
 
     /// Every provider Earmark knows, in the order of the list. Those this build cannot offer are marked as not available yet.
     public var rows: [Row] {
-        var list: [Row] = AIProviderID.allCases.map { .provider($0) }
-        list.append(.chatGPTPlan)
-        return list
+        AIProviderID.allCases.map { .provider($0) }
     }
 
     public func isOffered(_ row: Row) -> Bool {
@@ -224,7 +223,10 @@ public final class AIProvidersModel {
         }
         let status = status(of: provider)
         switch status.issue {
-        case nil: return RowStatus(text: status.keyHint.map { "Key ends \($0)" } ?? "Ready", tone: .good)
+        case nil:
+            var ready = "Ready"
+            if provider.usesSignIn { ready = "Signed in" }
+            return RowStatus(text: status.keyHint.map { "Key ends \($0)" } ?? ready, tone: .good)
         case .consentNeeded?: return RowStatus(text: "Review what is sent", tone: .caution)
         case .missingKey?: return RowStatus(text: "No key", tone: .neutral)
         case .keyRejected?: return RowStatus(text: "Key not accepted", tone: .caution)
@@ -233,6 +235,7 @@ public final class AIProvidersModel {
         case .notInstalled?: return RowStatus(text: "Not installed", tone: .neutral)
         case .unsupportedVersion?: return RowStatus(text: "Update needed", tone: .caution)
         case .unsafe?: return RowStatus(text: "Stopped for safety", tone: .caution)
+        case .needsApproval?: return RowStatus(text: "Needs OpenAI approval", tone: .neutral)
         default: return RowStatus(text: "Needs attention", tone: .caution)
         }
     }
@@ -241,7 +244,9 @@ public final class AIProvidersModel {
     public func actionTitle(_ row: Row) -> String? {
         guard case .provider(let provider) = row, provider != .apple, providers.contains(provider) else { return nil }
         let status = status(of: provider)
-        if provider.usesCommandLine { return status.consent != nil ? "Manage…" : "Set Up…" }
+        // Nothing can be set up until OpenAI has approved Earmark.
+        if status.issue == .needsApproval { return nil }
+        if provider.usesCommandLine || provider.usesSignIn { return status.consent != nil ? "Manage…" : "Set Up…" }
         return status.issue == nil || (status.keyHint != nil && status.issue != .keychainUnreadable) ? "Manage…" : "Set Up…"
     }
 
@@ -275,8 +280,10 @@ public final class AIProvidersModel {
                 routeAfterKey = pending
                 setup = provider
             case .notInstalled, .signedOut, .unsupportedVersion, .unsafe:
-                // A command-line tool: its sheet says what to do. Earmark never signs in for the user.
-                if provider.usesCommandLine { setup = provider } else { notice = IntelligenceCopy.explain(issue, of: provider) }
+                // A command-line tool: its sheet says what to do. Earmark never signs in for the user. Sign in with ChatGPT: its
+                // sheet has the button, and the route is chosen once the sign-in has worked.
+                if provider.usesSignIn { routeAfterKey = pending }
+                if provider.usesCommandLine || provider.usesSignIn { setup = provider } else { notice = IntelligenceCopy.explain(issue, of: provider) }
             default:
                 notice = IntelligenceCopy.explain(issue, of: provider)
             }
@@ -451,6 +458,36 @@ public final class AIProvidersModel {
     }
 
     public func dismissNotice() { notice = nil }
+
+    // MARK: Sign in with ChatGPT
+
+    /// Opens the browser sign-in and waits for it. Only for a provider with a browser sign-in.
+    public func signIn(_ provider: AIProviderID) async {
+        guard provider.usesSignIn, let manager, signingIn == nil else { return }
+        notice = nil
+        signInProblems[provider] = nil
+        signingIn = provider
+        let status = await manager.signIn(provider)
+        signingIn = nil
+        statuses[provider] = status
+        if let issue = status.issue {
+            // Still signed out with no other issue: the user closed or denied the sign-in. Nothing is wrong.
+            if issue != .signedOut { signInProblems[provider] = issue }
+            return
+        }
+        if let pending = routeAfterKey, pending.provider == provider, let purpose = pending.purpose {
+            routeAfterKey = nil
+            choose(provider, for: purpose)
+        }
+    }
+
+    public func signOut(_ provider: AIProviderID) async {
+        guard provider.usesSignIn, let manager else { return }
+        await manager.signOut(provider)
+        signInProblems[provider] = nil
+        await refreshStatuses()
+        // A route that used it stays: the next request says "signed out" and offers Apple once. Nothing switches by itself.
+    }
 
     /// Sets a command-line tool the user chose (nil returns to automatic detection).
     public func setExecutable(_ url: URL?, for provider: AIProviderID) async {

@@ -27,7 +27,7 @@ extension IntelligenceCopy {
         switch provider {
         case .apple: "Apple"
         case .claudeAPI, .claudeCode: "Anthropic"
-        case .openAIAPI, .codex: "OpenAI"
+        case .openAIAPI, .codex, .chatGPTPlan: "OpenAI"
         }
     }
 
@@ -39,6 +39,7 @@ extension IntelligenceCopy {
         case .openAIAPI: "OpenAI"
         case .claudeCode: "Claude Code"
         case .codex: "Codex"
+        case .chatGPTPlan: "ChatGPT plan"
         }
     }
 
@@ -50,6 +51,7 @@ extension IntelligenceCopy {
         case .openAIAPI: "Sends text to OpenAI"
         case .claudeCode: "Sends text to Anthropic through Claude Code"
         case .codex: "Sends text to OpenAI through Codex"
+        case .chatGPTPlan: "Sends text to OpenAI with your ChatGPT sign-in"
         }
     }
 
@@ -80,7 +82,7 @@ extension IntelligenceCopy {
 
     /// "about US$0.08 (estimate)", or the plan wording for a command-line tool.
     public static func estimateLine(_ estimate: AIEstimate) -> String? {
-        if estimate.route.provider.usesCommandLine { return "Counts against your plan limits" }
+        if estimate.route.provider.usesCommandLine || estimate.route.provider.usesSignIn { return "Counts against your plan limits" }
         guard let dollars = estimate.dollars else { return "about \(estimate.inputTokens.formatted()) tokens (no price known)" }
         return "about \(price(dollars)) (estimate)"
     }
@@ -146,7 +148,7 @@ extension IntelligenceCopy {
         switch provider {
         case .claudeAPI: "api.anthropic.com"
         case .openAIAPI: "api.openai.com"
-        case .apple, .claudeCode, .codex: nil
+        case .apple, .claudeCode, .codex, .chatGPTPlan: nil
         }
     }
 }

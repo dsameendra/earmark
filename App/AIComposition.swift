@@ -1,4 +1,5 @@
 import AppCore
+import AppKit
 import EarmarkIntelligence
 import FeatureSupport
 import Foundation
@@ -20,8 +21,16 @@ enum AIComposition {
     /// Keys are generic passwords with the service "<bundle id>.ai".
     static func keychainService() -> String { (Bundle.main.bundleIdentifier ?? "lk.dumindu.earmark") + ".ai" }
 
+    /// One Sign in with ChatGPT for the whole app, so its token refresh is single-flight. `ChatGPTSignInConfig.approved` is nil until
+    /// OpenAI has approved Earmark (plan, owner actions); until then the provider reports "Needs OpenAI approval". The browser sign-in
+    /// opens in the user's default browser, and the tokens go in the Keychain beside the API keys.
+    static let chatGPT = ChatGPTAuth(
+        config: .approved, store: KeychainTokenStore(service: keychainService()),
+        openBrowser: { url in await MainActor.run { NSWorkspace.shared.open(url) } })
+
     static func environment(settings: any SettingsStore) -> ProviderEnvironment {
-        ProviderEnvironment(settings: settings, secrets: KeychainSecretStore(service: keychainService()), features: features())
+        ProviderEnvironment(
+            settings: settings, secrets: KeychainSecretStore(service: keychainService()), features: features(), chatGPT: chatGPT)
     }
 
     /// "transcript" (default) writes in the material's language; "app" writes in the app's language.

@@ -7,6 +7,7 @@ public final class ScriptedAIProviders: AIProviderManaging {
     private struct State {
         var consents: [AIProviderID: AIConsent] = [:]
         var keys: [AIProviderID: String] = [:]
+        var signedIn: Set<AIProviderID> = []
     }
     private let state: OSAllocatedUnfairLock<State>
     private let offered: [AIProviderID]
@@ -26,6 +27,7 @@ public final class ScriptedAIProviders: AIProviderManaging {
         for provider in ready where provider != .apple {
             start.consents[provider] = AIConsent(provider: provider, allowsAutomaticSummaries: true)
             if provider.usesAPIKey { start.keys[provider] = "test-key-\(provider.rawValue)-0000" }
+            if provider.usesSignIn { start.signedIn.insert(provider) }
         }
         state = OSAllocatedUnfairLock(initialState: start)
     }
@@ -37,6 +39,18 @@ public final class ScriptedAIProviders: AIProviderManaging {
         guard provider != .apple else { return status }
         let (consent, key) = state.withLock { ($0.consents[provider], $0.keys[provider]) }
         status.consent = consent
+        if provider.usesSignIn {
+            if commandLineIssue == .needsApproval {
+                status.issue = .needsApproval
+            } else if consent == nil {
+                status.issue = .consentNeeded
+            } else if state.withLock({ $0.signedIn.contains(provider) }) {
+                status.account = .subscription
+            } else {
+                status.issue = .signedOut
+            }
+            return status
+        }
         if provider.usesCommandLine {
             status.issue = consent == nil ? .consentNeeded : commandLineIssue
             if consent != nil, commandLineIssue != .notInstalled {
@@ -72,6 +86,8 @@ public final class ScriptedAIProviders: AIProviderManaging {
                 AIModelInfo(id: "gpt-6.1-terra", name: "gpt-6.1-terra", contextTokens: 1_050_000, inputPrice: 1, outputPrice: 5),
                 AIModelInfo(id: "gpt-6.2-astra", name: "gpt-6.2-astra", contextTokens: 1_050_000, inputPrice: 8, outputPrice: 40),
             ]
+        case .chatGPTPlan:
+            [AIModelInfo(id: "gpt-6.2-sol", name: "gpt-6.2-sol", contextTokens: 1_050_000)]
         default: []
         }
     }
@@ -86,6 +102,16 @@ public final class ScriptedAIProviders: AIProviderManaging {
         state.withLock { $0.keys[provider] = key }
         return await self.status(of: provider)
     }
+
+    /// A scripted browser sign-in that always works once consent is given.
+    public func signIn(_ provider: AIProviderID) async -> AIProviderStatus {
+        let status = await self.status(of: provider)
+        guard provider.usesSignIn, status.issue == .signedOut else { return status }
+        _ = state.withLock { $0.signedIn.insert(provider) }
+        return await self.status(of: provider)
+    }
+
+    public func signOut(_ provider: AIProviderID) async { _ = state.withLock { $0.signedIn.remove(provider) } }
 
     public func removeKey(for provider: AIProviderID) async throws { state.withLock { $0.keys[provider] = nil } }
     public func setExecutable(_ url: URL?, for provider: AIProviderID) async {}

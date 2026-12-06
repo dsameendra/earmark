@@ -156,7 +156,7 @@ struct AIProvidersModelTests {
         let (model, _, _) = await make()
         #expect(model.rows.count == 6)
         #expect(model.rowStatus(.provider(.claudeCode)).text == "Not available yet")
-        #expect(model.rowStatus(.chatGPTPlan).text == "Not available yet")
+        #expect(model.rowStatus(.provider(.chatGPTPlan)).text == "Not available yet")
         #expect(model.actionTitle(.provider(.codex)) == nil)
         #expect(model.actionTitle(.provider(.claudeAPI)) == "Set Up…")
     }
@@ -201,6 +201,40 @@ struct AIProvidersModelTests {
         #expect(words.termsTitle.contains("OpenAI"))
         #expect(ProviderDisclosure(provider: .claudeCode).termsTitle == "Anthropic's terms")
         #expect(ProviderDisclosure(provider: .claudeAPI).terms == nil)
+    }
+
+    @Test func signInWithChatGPTNeedsApprovalThenConsentThenABrowserSignInAndThenChoosesTheRoute() async {
+        let offered: [AIProviderID] = [.apple, .claudeAPI, .openAIAPI, .chatGPTPlan]
+        let unapproved = ScriptedAIProviders(offered: offered, commandLineIssue: .needsApproval)
+        let (blocked, _, _) = await make(unapproved)
+        #expect(blocked.rowStatus(.provider(.chatGPTPlan)).text == "Needs OpenAI approval")
+        #expect(blocked.actionTitle(.provider(.chatGPTPlan)) == nil)
+        blocked.choose(.chatGPTPlan, for: .chat)
+        #expect(blocked.setup == nil && blocked.pendingConsent == nil)
+        #expect((blocked.notice ?? "").contains("approval"))
+        #expect(blocked.route(for: .chat) == .apple)
+
+        let (model, _, _) = await make(ScriptedAIProviders(offered: offered))
+        #expect(model.rowStatus(.provider(.chatGPTPlan)).text == "Review what is sent")
+        model.choose(.chatGPTPlan, for: .chat)
+        #expect(model.pendingConsent == AIProvidersModel.PendingConsent(provider: .chatGPTPlan, purpose: .chat))
+        await model.acceptConsent()
+        // Consent given, not signed in: the sheet with the sign-in button opens and the route waits.
+        #expect(model.setup == .chatGPTPlan)
+        #expect(model.route(for: .chat) == .apple)
+        #expect(model.rowStatus(.provider(.chatGPTPlan)).text == "Signed out")
+        await model.signIn(.chatGPTPlan)
+        #expect(model.status(of: .chatGPTPlan).account == .subscription)
+        #expect(model.route(for: .chat) == AIRoute(provider: .chatGPTPlan))
+        #expect(model.rowStatus(.provider(.chatGPTPlan)).text == "Signed in")
+        await model.signOut(.chatGPTPlan)
+        #expect(model.rowStatus(.provider(.chatGPTPlan)).text == "Signed out")
+        // A route that used it stays; nothing switches by itself.
+        #expect(model.route(for: .chat).provider == .chatGPTPlan)
+        let words = ProviderDisclosure(provider: .chatGPTPlan)
+        #expect((words.terms ?? "").contains("Keychain") && words.termsTitle == "Sign in with ChatGPT")
+        #expect(words.cost.contains("plan limits"))
+        #expect(IntelligenceCopy.explain(.needsApproval, of: .chatGPTPlan).contains("approval"))
     }
 
     @Test func claudeCodeStartsOffAndAskedForConsentFirst() async {

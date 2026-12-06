@@ -137,7 +137,6 @@ struct ProviderRow: View {
 
     private var title: String {
         switch row {
-        case .chatGPTPlan: "Sign in with ChatGPT"
         case .provider(let provider):
             switch provider {
             case .openAIAPI: "OpenAI API (ChatGPT models)"
@@ -150,7 +149,6 @@ struct ProviderRow: View {
 
     private var subtitle: String {
         switch row {
-        case .chatGPTPlan: "OpenAI · Uses your ChatGPT plan"
         case .provider(let provider):
             switch provider {
             case .apple: "On this Mac · Default · Free"
@@ -158,18 +156,19 @@ struct ProviderRow: View {
             case .openAIAPI: "OpenAI · Billed separately from ChatGPT"
             case .claudeCode: "Anthropic · Uses your Claude Code sign-in"
             case .codex: "OpenAI · Uses your Codex sign-in"
+            case .chatGPTPlan: "OpenAI · Uses your ChatGPT plan"
             }
         }
     }
 
     private var symbol: String {  // stock-chrome: provider glyphs
         switch row {
-        case .chatGPTPlan: "person.crop.circle"
         case .provider(let provider):
             switch provider {
             case .apple: "laptopcomputer"
             case .claudeAPI, .openAIAPI: "cloud"
             case .claudeCode, .codex: "terminal"
+            case .chatGPTPlan: "person.crop.circle"
             }
         }
     }
@@ -227,7 +226,13 @@ struct AIProviderSheets: ViewModifier {
             case .consent(let pending): ConsentSheet(ai: ai, provider: pending.provider)
             case .automatic(let provider): AutomaticConsentSheet(ai: ai, provider: provider)
             case .setup(let provider):
-                if provider.usesCommandLine { CommandLineSheet(ai: ai, provider: provider) } else { KeySheet(ai: ai, provider: provider) }
+                if provider.usesCommandLine {
+                    CommandLineSheet(ai: ai, provider: provider)
+                } else if provider.usesSignIn {
+                    SignInSheet(ai: ai, provider: provider)
+                } else {
+                    KeySheet(ai: ai, provider: provider)
+                }
             }
         }
     }
@@ -262,6 +267,7 @@ struct ProviderDisclosure {
         case .claudeAPI, .openAIAPI: "Sends text to \(IntelligenceCopy.host(provider) ?? IntelligenceCopy.recipient(provider))"
         case .claudeCode: "Sends text to Anthropic through Claude Code on this Mac"
         case .codex: "Sends text to OpenAI through Codex on this Mac"
+        case .chatGPTPlan: "Sends text to OpenAI with your ChatGPT sign-in"
         case .apple: IntelligenceCopy.destination(.apple)
         }
     }
@@ -273,11 +279,19 @@ struct ProviderDisclosure {
             "Anthropic's terms for an app that runs Claude Code on a subscription are unclear. Earmark runs the copy you installed, unchanged, and never signs you in, reads your login or passes it on. You decide whether this use suits your account."
         case .codex:
             "OpenAI's terms do not say whether an app may run Codex for you. Earmark runs the copy you installed, unchanged, and never signs you in, reads your login or passes it on. You decide whether this use suits your account. Codex may also send your global instructions (the file ~/.codex/AGENTS.md) along with your text, which Earmark cannot prevent."
+        case .chatGPTPlan:
+            "OpenAI's Sign in with ChatGPT terms apply. Earmark keeps your sign-in in your Keychain on this Mac, uses it only for requests you start (or automatic summaries you allow), and never shares it. Sign out here at any time."
         default: nil
         }
     }
 
-    var termsTitle: String { provider == .codex ? "OpenAI's terms and your instructions" : "Anthropic's terms" }
+    var termsTitle: String {
+        switch provider {
+        case .codex: "OpenAI's terms and your instructions"
+        case .chatGPTPlan: "Sign in with ChatGPT"
+        default: "Anthropic's terms"
+        }
+    }
 
     var cost: String {
         switch provider {
@@ -285,6 +299,7 @@ struct ProviderDisclosure {
         case .openAIAPI: "Billed to your OpenAI API account, separately from any ChatGPT plan. A one-hour meeting is about US$0.08 per summary with gpt-6.2-sol (estimate)."
         case .claudeCode: "Counts against your Claude plan limits (a claude.ai subscription), or your API account if Claude Code is signed in that way."
         case .codex: "Counts against your ChatGPT plan limits, or your API account if Codex is signed in that way."
+        case .chatGPTPlan: "Counts against your ChatGPT plan limits. Nothing is billed to an API account."
         case .apple: "Free."
         }
     }
@@ -294,7 +309,7 @@ struct ProviderDisclosure {
         case .claudeAPI: "Not used for training without your permission. Anthropic may keep some data for a time."
         case .openAIAPI: "Not used for training unless you opted in. OpenAI may keep abuse logs for up to 30 days. Earmark asks it not to store the request."
         case .claudeCode: "Your Claude account settings apply, including whether it may be used for training. Claude Code also applies any rules your organisation manages."
-        case .codex: "Your OpenAI account settings apply, including whether it may be used for training."
+        case .codex, .chatGPTPlan: "Your OpenAI account settings apply, including whether it may be used for training."
         case .apple: ""
         }
     }
@@ -305,6 +320,7 @@ struct ProviderDisclosure {
         case .openAIAPI: "OpenAI data controls"
         case .claudeCode: "Claude Code data usage"
         case .codex: "Codex data usage"
+        case .chatGPTPlan: "OpenAI data controls"
         case .apple: ""
         }
     }
@@ -312,7 +328,7 @@ struct ProviderDisclosure {
     var policyURL: URL? {
         switch provider {
         case .claudeAPI, .claudeCode: URL(string: "https://privacy.anthropic.com")
-        case .openAIAPI, .codex: URL(string: "https://platform.openai.com/docs/guides/your-data")
+        case .openAIAPI, .codex, .chatGPTPlan: URL(string: "https://platform.openai.com/docs/guides/your-data")
         case .apple: nil
         }
     }
@@ -597,6 +613,46 @@ private struct ModelMenu: View {
             text += " \u{00B7} \(IntelligenceCopy.price(input, short: true)) / \(IntelligenceCopy.price(output, short: true))"
         }
         return text
+    }
+}
+
+/// Sign in with ChatGPT: the button that opens the browser, the state, and Sign Out. Earmark never sees the password: the sign-in
+/// happens on OpenAI's page in the browser, and only the tokens that come back are kept (in the Keychain).
+struct SignInSheet: View {
+    let ai: AIProvidersModel
+    let provider: AIProviderID
+
+    var body: some View {
+        let status = ai.status(of: provider)
+        let waiting = ai.signingIn == provider
+        SheetFrame(title: "Sign in with ChatGPT", identifier: "settings.intelligence.signin") {
+            Text(verbatim: stateText(status, waiting: waiting)).font(DSTypography.body).fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("settings.intelligence.signin.state")
+            if let problem = ai.signInProblems[provider] {
+                Text(verbatim: IntelligenceCopy.explain(problem, of: provider)).font(DSTypography.caption).foregroundStyle(DSColor.danger)
+                    .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("settings.intelligence.signin.problem")
+            }
+            Text("Your ChatGPT sign-in happens in your browser on OpenAI's page. Earmark never sees your password; it keeps only the sign-in token, in your Keychain.")
+                .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                if status.issue == nil {
+                    Button("Sign Out") { Task { await ai.signOut(provider) } }.accessibilityIdentifier("settings.intelligence.signin.signout")
+                }
+                Spacer()
+                if status.issue == .signedOut {
+                    Button(waiting ? "Waiting for the browser…" : "Sign In with ChatGPT") { Task { await ai.signIn(provider) } }
+                        .dsProminentButton().disabled(waiting).accessibilityIdentifier("settings.intelligence.signin.start")
+                }
+                Button("Done") { ai.dismissSheet() }.keyboardShortcut(.defaultAction).accessibilityIdentifier("settings.intelligence.signin.done")
+            }
+        }
+    }
+
+    private func stateText(_ status: AIProviderStatus, waiting: Bool) -> String {
+        if waiting { return "Finish signing in in your browser. Earmark is waiting." }
+        guard let issue = status.issue else { return "Signed in with your ChatGPT plan. Summaries and chat can use it." }
+        if issue == .signedOut { return "Not signed in. Choose Sign In to open your browser." }
+        return IntelligenceCopy.explain(issue, of: provider)
     }
 }
 

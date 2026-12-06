@@ -82,8 +82,9 @@ public struct AIFailure: Equatable, Sendable {
             return make(
                 .key, "\(name) has not been allowed yet", "Review what is sent in Settings, then retry.", [.openSettings, .useApple])
         case .signedOut:
-            return make(.signedOut, "\(name) is signed out", "Sign in from Terminal, then retry.", [.openSettings, .useApple])
-        case .notInstalled, .unsupportedVersion, .disabledInBuild, .unsafe:
+            let place = provider.usesSignIn ? "Settings" : "Terminal"
+            return make(.signedOut, "\(name) is signed out", "Sign in from \(place), then retry.", [.openSettings, .useApple])
+        case .notInstalled, .unsupportedVersion, .disabledInBuild, .unsafe, .needsApproval:
             return make(.signedOut, IntelligenceCopy.explain(issue, of: provider), "", [.openSettings, .useApple])
         case .modelUnavailable:
             return make(
@@ -164,7 +165,7 @@ public struct AIFailureBar: View {
         switch provider {
         case .claudeAPI, .claudeCode: URL(string: "https://console.anthropic.com/settings/billing")
         case .openAIAPI, .codex: URL(string: "https://platform.openai.com/settings/organization/billing/overview")
-        case .apple: nil
+        case .apple, .chatGPTPlan: nil
         }
     }
 

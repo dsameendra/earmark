@@ -109,6 +109,10 @@ public actor MeetingRecorder: BookmarkingRecorder {
     private var framesSinceFlush = 0
     /// Tracks whose next chunk starts a new anchor: it goes right after the silence that filled a connection gap.
     private var rebase: Set<RecordingTrack.Role> = []
+    /// Where the audio files stood (seconds) when the caller's clock read `clock`, taken when the connection was lost.
+    /// The caller's times count from its own start; the files count from the recorder's origin. Only the time elapsed
+    /// since the loss crosses between the two, so a track that started late or a start-up latency cannot shift a gap.
+    private var gapAnchor: (audio: TimeInterval, clock: TimeInterval)?
     private var result: Recording?
     private var videoRunning = false
     private var videoStarting = false
@@ -418,6 +422,8 @@ public actor MeetingRecorder: BookmarkingRecorder {
         // One open gap at a time.
         guard gaps.last?.end != nil || gaps.isEmpty else { return }
         gaps.append(RecordingManifest.ConnectionGapMark(start: max(0, time), reason: reason))
+        let written = writers.values.map(\.framesWritten).max() ?? 0
+        gapAnchor = written > 0 ? (Double(written) / AudioChunk.sampleRate, max(0, time)) : nil
         manifest.connectionGaps = gaps
         self.manifest = manifest
         try? manifest.write(to: directory)
@@ -435,7 +441,10 @@ public actor MeetingRecorder: BookmarkingRecorder {
         // Every track is brought up to the time the call returned. A source that was rebuilt may count its own time from
         // zero or carry on from where it stopped: the next chunk of a track that was padded or rebuilt goes where the
         // padding ended.
-        let target = Int((max(0, time) * rate).rounded())
+        var audioTime = max(0, time)
+        if let anchor = gapAnchor { audioTime = anchor.audio + max(0, time - anchor.clock) }
+        gapAnchor = nil
+        let target = Int((audioTime * rate).rounded())
         for (role, writer) in writers {
             let position = writer.framesWritten
             let tolerance = Int(0.1 * rate)

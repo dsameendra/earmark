@@ -45,6 +45,35 @@ struct ConnectionGapRecorderTests {
         #expect(manifest.connectionGaps == [RecordingManifest.ConnectionGapMark(start: 1, end: 4, reason: "networkDown")])
     }
 
+    @Test("a recording whose files start later than the caller's clock still lines up after a gap")
+    func gapUsesTheRecordersOwnTimeline() async throws {
+        let rec = gapRecorder()
+        let dir = tempDirectory("gap6")
+        let events = Collector(rec.events())
+        var mic: AsyncStream<AudioChunk>.Continuation!
+        var remote: AsyncStream<AudioChunk>.Continuation!
+        let micStream = AsyncStream<AudioChunk> { mic = $0 }
+        let remoteStream = AsyncStream<AudioChunk> { remote = $0 }
+        try await rec.start(config: RecordingConfig(directory: dir, separateTracks: true), mic: micStream, remote: remoteStream)
+        for second in 0..<2 {
+            mic.yield(tone(seconds: 1, start: Double(second)))
+            remote.yield(tone(seconds: 1, start: Double(second), source: .system))
+        }
+        await events.waitFor(count: 5)
+        // The caller's clock runs half a second ahead of the files (start-up latency): the loss is at 2.5 there, 2 in the files.
+        await rec.noteConnectionLost(at: 2.5, reason: "sleep")
+        for second in 2..<5 { mic.yield(tone(seconds: 1, start: Double(second))) }
+        await events.waitFor(count: 8)
+        await rec.noteConnectionResumed(at: 5.5)
+        remote.yield(tone(seconds: 1, start: 0, source: .system))
+        mic.yield(tone(seconds: 1, start: 5))
+        mic.finish()
+        remote.finish()
+        _ = try await rec.stop()
+        #expect(try length(dir.appendingPathComponent("mic.caf")) == 6 * 16_000)
+        #expect(try length(dir.appendingPathComponent("remote.caf")) == 6 * 16_000)
+    }
+
     @Test("a source that carries on from where it stopped is not cut after the gap")
     func continuousSourceKeepsItsAudio() async throws {
         let rec = gapRecorder()

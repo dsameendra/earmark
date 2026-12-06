@@ -839,6 +839,9 @@ public actor MeetingSessionController {
 
     public func latestVideoFrame() async -> Data? { await active?.recorder?.latestFrame() }
 
+    /// A small grey grid of the video's newest picture, for automatic slide capture.
+    public func latestVideoGrid() async -> VideoFrameGrid? { await active?.recorder?.latestFrameGrid() }
+
     public func addBookmark(note: String = "") async {
         guard let state = active else { return }
         let time = max(0, clock.now().timeIntervalSince(state.timelineStart))

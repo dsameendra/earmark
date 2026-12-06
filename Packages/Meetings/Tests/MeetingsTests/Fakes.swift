@@ -342,6 +342,7 @@ final class FakeVideo: MeetingVideoRecording {
     }
     func firstFrameHostSeconds() async -> Double? { firstFrame }
     func latestFrame() async -> Data? { Data("frame".utf8) }
+    func latestFrameGrid() async -> VideoFrameGrid? { VideoFrameGrid(cells: Array(repeating: 7, count: 64 * 36)) }
 }
 
 func segment(_ start: Double, _ end: Double, _ text: String) -> Segment {

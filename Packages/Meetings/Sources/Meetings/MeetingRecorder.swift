@@ -18,6 +18,8 @@ public protocol BookmarkingRecorder: Recorder {
     func levels() async -> TrackLevels?
     /// The newest picture of the video as PNG; nil unless video is running.
     func latestFrame() async -> Data?
+    /// The newest picture of the video as a small grey grid; nil unless video is running.
+    func latestFrameGrid() async -> VideoFrameGrid?
 }
 
 /// How loud the microphone and the computer audio are now.
@@ -36,6 +38,7 @@ extension BookmarkingRecorder {
     public func setVideoSource(_ source: VideoSource) async {}
     public func levels() async -> TrackLevels? { nil }
     public func latestFrame() async -> Data? { nil }
+    public func latestFrameGrid() async -> VideoFrameGrid? { nil }
     public func setLiveStartOffset(_ seconds: TimeInterval) async {}
 }
 
@@ -208,6 +211,11 @@ public actor MeetingRecorder: BookmarkingRecorder {
     public func latestFrame() async -> Data? {
         guard state == .recording, videoRunning, let video else { return nil }
         return await video.latestFrame()
+    }
+
+    public func latestFrameGrid() async -> VideoFrameGrid? {
+        guard state == .recording, videoRunning, let video else { return nil }
+        return await video.latestFrameGrid()
     }
 
     private func level(_ role: RecordingTrack.Role) -> Float {

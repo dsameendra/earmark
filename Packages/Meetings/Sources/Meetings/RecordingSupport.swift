@@ -181,6 +181,9 @@ public protocol MeetingVideoRecording: Sendable {
     func stop() async throws
     /// The newest picture of the window as PNG; nil when there is none.
     func latestFrame() async -> Data?
+    /// The newest picture as a small grey grid for automatic slide capture; nil when there is none. Cheap: no encoding, and
+    /// no picture is kept.
+    func latestFrameGrid() async -> VideoFrameGrid?
     /// Host-clock time of the first recorded frame, in seconds; nil before one arrives.
     func firstFrameHostSeconds() async -> Double?
     /// What happens to the video after it starts. A `stop()` call is not an event. Each call returns a new stream, so
@@ -199,6 +202,7 @@ extension MeetingVideoRecording {
     public func start(app: MeetingApp, targetBundleID: String?, to url: URL) async throws { try await start(app: app, to: url) }
     public func firstFrameHostSeconds() async -> Double? { nil }
     public func latestFrame() async -> Data? { nil }
+    public func latestFrameGrid() async -> VideoFrameGrid? { nil }
     public func events() -> AsyncStream<VideoStreamEvent> { AsyncStream { $0.finish() } }
     public func reserveBytes() async -> Int64 { 0 }
 }

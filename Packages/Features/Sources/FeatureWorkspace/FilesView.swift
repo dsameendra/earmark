@@ -42,6 +42,16 @@ struct FilesView: View {
                 .padding(DSSpacing.md).background(DSColor.danger.opacity(0.1))
                 .accessibilityIdentifier("files.error")
             }
+            if let failure = files.failure {
+                AIFailureBar(failure, identifier: "files.summaryError") { action in
+                    switch action {
+                    case .retry: Task { await files.retry() }
+                    case .useApple: Task { await files.retry(using: .apple) }
+                    default: files.dismissError()
+                    }
+                }
+                .padding(DSSpacing.md)
+            }
             if files.attachments.isEmpty { empty } else { list }
         }
         .background(DSColor.contentBackground)
@@ -84,7 +94,7 @@ struct FilesView: View {
         ScrollView {
             VStack(spacing: DSSpacing.sm) {
                 ForEach(files.attachments) { attachment in card(attachment).dsTransition() }
-                Text("PDF and images are supported. Files are copied into your library, read on this Mac, and used in summaries and chat while the switch is on. For PowerPoint or Keynote, export to PDF first.")
+                Text("PDF and images are supported. Files are copied into your library and read on this Mac. While the switch is on, their text is used in summaries and chat, and is sent to the provider you chose unless that is Apple Intelligence. Slide images are never sent. For PowerPoint or Keynote, export to PDF first.")
                     .font(DSTypography.caption).foregroundStyle(DSColor.tertiaryText).padding(.top, DSSpacing.sm)
             }
             .padding(DSSpacing.md)
@@ -121,7 +131,7 @@ struct FilesView: View {
                 Button { Task { await files.summarize(attachment) } } label: {
                     if busy { ProgressView().controlSize(.small) } else { Label("Summarise", systemImage: "sparkles") }  // stock-chrome: AI action glyph
                 }
-                .controlSize(.small).disabled(busy || reason != nil).help(reason ?? "Summarise this file on this Mac")
+                .controlSize(.small).disabled(busy || reason != nil).help(reason ?? summarizeHelp)
                 .accessibilityIdentifier("files.summarize.\(attachment.id)")
                 Menu {
                     Button(attachment.role == .slides ? "Use as reference" : "Use as slides") {
@@ -141,6 +151,11 @@ struct FilesView: View {
                 .accessibilityIdentifier("files.context.\(attachment.id)")
                 .padding(.leading, 30 + DSSpacing.md)
             if let summary = attachment.summary, !summary.isEmpty {
+                if let route = files.routes[attachment.id] {
+                    ProviderBadge(IntelligenceCopy.summaryLabel(route), leavesMac: !route.provider.isOnDevice)
+                        .padding(.leading, 30 + DSSpacing.md)
+                        .accessibilityIdentifier("files.summaryProvider.\(attachment.id)")
+                }
                 DisclosureGroup(
                     isExpanded: Binding(get: { expanded.contains(attachment.id) }, set: { if $0 { expanded.insert(attachment.id) } else { expanded.remove(attachment.id) } })
                 ) {
@@ -153,6 +168,12 @@ struct FilesView: View {
         .background(DSColor.paper, in: RoundedRectangle(cornerRadius: DSRadius.medium))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("files.item.\(attachment.id)")
+    }
+
+    private var summarizeHelp: String {
+        workspace.summariesRoute.provider.isOnDevice
+            ? "Summarise this file on this Mac"
+            : "Summarise this file with \(IntelligenceCopy.name(workspace.summariesRoute.provider)). Its text is sent to \(IntelligenceCopy.recipient(workspace.summariesRoute.provider))."
     }
 
     private func detail(_ attachment: Attachment) -> String {

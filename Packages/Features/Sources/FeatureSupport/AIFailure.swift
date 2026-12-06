@@ -102,6 +102,8 @@ public struct AIFailureBar: View {
     private let failure: AIFailure
     private let identifier: String
     private let perform: (AIFailure.Action) -> Void
+    @Environment(\.openSettings) private var openSettings
+    @Environment(\.openURL) private var openURL
 
     public init(_ failure: AIFailure, identifier: String, perform: @escaping (AIFailure.Action) -> Void) {
         self.failure = failure
@@ -145,17 +147,38 @@ public struct AIFailureBar: View {
         .accessibilityIdentifier(identifier)
     }
 
+    /// Opening Settings or the account page is the bar's own job; the rest is the caller's.
+    private func handle(_ action: AIFailure.Action) {
+        switch action {
+        case .openSettings:
+            SettingsRequest.shared.section = "intelligence"
+            openSettings()
+        case .openAccount:
+            if let provider = failure.provider, let url = Self.accountURL(provider) { openURL(url) }
+        default:
+            perform(action)
+        }
+    }
+
+    static func accountURL(_ provider: AIProviderID) -> URL? {
+        switch provider {
+        case .claudeAPI, .claudeCode: URL(string: "https://console.anthropic.com/settings/billing")
+        case .openAIAPI, .codex: URL(string: "https://platform.openai.com/settings/organization/billing/overview")
+        case .apple: nil
+        }
+    }
+
     @ViewBuilder private func button(for action: AIFailure.Action) -> some View {
         let id = "\(identifier).\(action.rawValue)"
         switch action {
         case .retry:
-            Button("Retry") { perform(action) }.dsProminentButton().controlSize(.small).accessibilityIdentifier(id)
+            Button("Retry") { handle(action) }.dsProminentButton().controlSize(.small).accessibilityIdentifier(id)
         case .openSettings:
-            Button("Open Intelligence Settings") { perform(action) }.dsProminentButton().controlSize(.small).accessibilityIdentifier(id)
+            Button("Open Intelligence Settings") { handle(action) }.dsProminentButton().controlSize(.small).accessibilityIdentifier(id)
         case .openAccount:
-            Button("Open Account Page") { perform(action) }.dsProminentButton().controlSize(.small).accessibilityIdentifier(id)
+            Button("Open Account Page") { handle(action) }.dsProminentButton().controlSize(.small).accessibilityIdentifier(id)
         case .useApple:
-            Button("Use Apple Intelligence for This One") { perform(action) }.buttonStyle(.bordered).controlSize(.small)
+            Button("Use Apple Intelligence for This One") { handle(action) }.buttonStyle(.bordered).controlSize(.small)
                 .accessibilityIdentifier(id)
         case .dismiss:
             EmptyView()

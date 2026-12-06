@@ -15,12 +15,17 @@ public final class ChatModel {
     public private(set) var isWaitingForTranscription = false
     /// The answer so far while it streams.
     public private(set) var partial = ""
-    public private(set) var errorMessage: String?
+    /// Why the last question failed, with what can be done about it. Nothing is retried or switched by itself.
+    public private(set) var failure: AIFailure?
+    public var errorMessage: String? { failure?.title }
+    /// Set by the page: Apple Intelligence is on and supports this transcript's language.
+    @ObservationIgnored public var appleCanTakeOver = true
+    @ObservationIgnored private var failedQuestion: String?
     /// How far a live transcript reached when the last answer was written.
     public private(set) var answeredUpTo: TimeInterval?
     /// Who is writing the answer now, and who wrote each earlier one (by message ID).
     public private(set) var answeringRoute: AIRoute?
-    @ObservationIgnored private var routes: [String: AIRoute] = [:]
+    private var routes: [String: AIRoute] = [:]
     public func route(of message: ChatMessage) -> AIRoute? { routes[message.id.description] }
 
     public let transcriptID: TranscriptID
@@ -71,13 +76,29 @@ public final class ChatModel {
         ask(question, with: intelligence, using: provider)
     }
 
-    private func ask(_ question: String, with intelligence: any IntelligenceServicing, using provider: AIProviderID? = nil) {
-        errorMessage = nil
+    /// Asks the failed question again, by the chosen provider or, for this question only, by `provider`. The question is not
+    /// added to the conversation a second time.
+    public func retry(using provider: AIProviderID? = nil) {
+        guard !isAnswering, let question = failedQuestion, let intelligence = services.workspace.intelligence else { return }
+        ask(question, with: intelligence, using: provider, isRetry: true)
+    }
+
+    private func ask(
+        _ question: String, with intelligence: any IntelligenceServicing, using provider: AIProviderID? = nil, isRetry: Bool = false
+    ) {
+        failure = nil
+        failedQuestion = nil
         partial = ""
         isAnswering = true
-        let history = messages
-        let user = ChatMessage(transcriptID: transcriptID, role: .user, text: question, scope: scope)
-        messages.append(user)
+        var history = messages
+        let user: ChatMessage
+        if isRetry, let last = messages.last, last.role == .user, last.text == question {
+            user = last
+            history.removeLast()
+        } else {
+            user = ChatMessage(transcriptID: transcriptID, role: .user, text: question, scope: scope)
+            messages.append(user)
+        }
         let request = ChatRequest(
             transcriptID: transcriptID, question: question, scope: scope, history: history, notesMarkdown: notesProvider(),
             providerOverride: provider)
@@ -89,7 +110,7 @@ public final class ChatModel {
         let previous = sessions.generation
         let next = Task { [weak self] in
             guard let self else { return }
-            if keepHistory { try? await services.workspace.chat.save(user) }
+            if keepHistory, !isRetry { try? await services.workspace.chat.save(user) }
             // Another recording's answer is still being written: this one waits for it.
             await previous?.value
             guard current == generation else { return }
@@ -113,7 +134,11 @@ public final class ChatModel {
             } catch IntelligenceError.cancelled {
             } catch is CancellationError {
             } catch {
-                if current == generation { errorMessage = NotesModel.describe(error) }
+                if current == generation {
+                    failedQuestion = question
+                    failure = AIFailure.describing(
+                        error, route: answeringRoute ?? chosenRoute(provider), appleCanTakeOver: appleCanTakeOver, purpose: .chat)
+                }
             }
             guard current == generation else { return }
             partial = ""
@@ -177,7 +202,8 @@ public final class ChatModel {
         messages = []
         routes = [:]
         draft = ""
-        errorMessage = nil
+        failure = nil
+        failedQuestion = nil
         answeredUpTo = nil
     }
 
@@ -189,7 +215,24 @@ public final class ChatModel {
         await AIProvenance(store: services.settings).clearChat(of: transcriptID)
     }
 
-    public func dismissError() { errorMessage = nil }
+    public func dismissError() {
+        failure = nil
+        failedQuestion = nil
+    }
+
+    private func chosenRoute(_ override: AIProviderID?) -> AIRoute? { override.map { AIRoute(provider: $0) } }
+
+    /// A line to show above `message` when the answers before it and the answer after it came from different providers.
+    public func switchNotice(before message: ChatMessage) -> String? {
+        guard message.role == .user, let index = messages.firstIndex(where: { $0.id == message.id }) else { return nil }
+        guard let next = messages[(index + 1)...].first(where: { $0.role == .assistant }), let now = route(of: next),
+            let before = messages[..<index].last(where: { $0.role == .assistant }).flatMap(route(of:)), before.provider != now.provider
+        else { return nil }
+        let name = IntelligenceCopy.name(now.provider)
+        return now.provider.isOnDevice
+            ? "Changed to \(name). Answers are written on this Mac again."
+            : "Changed to \(name). Earlier messages are sent too."
+    }
 
     /// One-click questions offered while a meeting or live session is still being transcribed. `Intelligence` recognises
     /// these words and reads the matching part of the transcript.

@@ -203,6 +203,8 @@ final class AppEnvironment {
                 settings.reviewedHuggingFaceModels = { try ReviewedHuggingFaceModels.resolve($0) }
                 settings.audioApps = mocks.audioApps
                 settings.captureFeatures = mocks.captureFeatures
+                settings.intelligence = mocks.workspace.intelligence
+                settings.aiProviders = mocks.workspace.aiProviders
                 return Composition(services: mocks, settingsDependencies: settings)
             }
         #endif
@@ -332,7 +334,10 @@ final class AppEnvironment {
         settingsDependencies.intelligence = services.workspace.intelligence
         settingsDependencies.audioApps = services.audioApps
         settingsDependencies.captureFeatures = captureFeatures
-        settingsDependencies.aiProviders = ProviderManager(environment: AIComposition.environment(settings: settings))
+        // One manager for Settings and for the pages that offer "Write with" and the error bars.
+        let providerManager = ProviderManager(environment: AIComposition.environment(settings: settings))
+        settingsDependencies.aiProviders = providerManager
+        services.workspace.aiProviders = providerManager
         settingsDependencies.clearAllChats = {
             try? await database.chat.clearAll()
             // Which provider wrote each answer goes with the answers.

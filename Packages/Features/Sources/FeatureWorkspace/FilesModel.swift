@@ -10,6 +10,12 @@ public final class FilesModel {
     public private(set) var isImporting = false
     public private(set) var summarizing: Set<AttachmentID> = []
     public private(set) var errorMessage: String?
+    /// A failed summary of one file, with what can be done about it.
+    public private(set) var failure: AIFailure?
+    /// Who summarised each file, by attachment.
+    public private(set) var routes: [AttachmentID: AIRoute] = [:]
+    @ObservationIgnored public var appleCanTakeOver = true
+    @ObservationIgnored private var failedAttachment: Attachment?
 
     public let transcriptID: TranscriptID
     @ObservationIgnored private let services: AppServices
@@ -24,6 +30,10 @@ public final class FilesModel {
 
     public func load() async {
         attachments = (try? await services.workspace.attachments.attachments(for: transcriptID)) ?? []
+        let provenance = AIProvenance(store: services.settings)
+        for attachment in attachments where attachment.summary?.isEmpty == false {
+            if let route = await provenance.attachmentRoute(of: attachment.id) { routes[attachment.id] = route }
+        }
     }
 
     /// Copies the chosen PDFs and images in and reads their text. Presentation files get a plain explanation.
@@ -81,14 +91,22 @@ public final class FilesModel {
         services.workspace.events.send(.attachmentsChanged(transcriptID))
     }
 
-    public func summarize(_ attachment: Attachment) async {
+    /// Asks again for the file whose summary failed; `provider` is for this file only.
+    public func retry(using provider: AIProviderID? = nil) async {
+        guard let attachment = failedAttachment else { return }
+        await summarize(attachment, using: provider)
+    }
+
+    public func summarize(_ attachment: Attachment, using provider: AIProviderID? = nil) async {
         guard let intelligence = services.workspace.intelligence, !summarizing.contains(attachment.id) else { return }
         summarizing.insert(attachment.id)
         errorMessage = nil
+        failure = nil
+        failedAttachment = nil
         defer { summarizing.remove(attachment.id) }
         var madeBy = AIRoute.apple
         do {
-            for try await event in intelligence.summarize(attachment: attachment) {
+            for try await event in intelligence.summarize(attachment: attachment, providerOverride: provider) {
                 if case .started(let route) = event { madeBy = route }
                 if case .finished(let markdown) = event {
                     // Read again: the file may have been removed or changed while the summary was written.
@@ -101,13 +119,23 @@ public final class FilesModel {
                 }
             }
         } catch {
-            errorMessage = NotesModel.describe(error)
+            if error is IntelligenceError {
+                failedAttachment = attachment
+                failure = AIFailure.describing(
+                    error, route: provider.map { AIRoute(provider: $0) }, appleCanTakeOver: appleCanTakeOver, purpose: .summaries)
+            } else {
+                errorMessage = NotesModel.describe(error)
+            }
         }
         await load()
     }
 
     public func location(of attachment: Attachment) async -> URL? { await services.workspace.files?.location(of: attachment) }
-    public func dismissError() { errorMessage = nil }
+    public func dismissError() {
+        errorMessage = nil
+        failure = nil
+        failedAttachment = nil
+    }
 
     static func describe(_ error: AppError) -> String {
         if case .other(let message) = error { return message }

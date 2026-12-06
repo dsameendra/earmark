@@ -60,6 +60,8 @@ public struct WorkspaceServices: Sendable {
     public var chat: any ChatRepository
     /// On-device summaries and chat; `nil` hides them (previews, builds without the model).
     public var intelligence: (any IntelligenceServicing)?
+    /// Which providers are set up, for "Write with" and the error bars; `nil` leaves only the chosen provider.
+    public var aiProviders: (any AIProviderManaging)?
     /// Copies and reads attached files; `nil` hides "Add files".
     public var files: (any AttachmentFileManaging)?
     public let events: WorkspaceEvents

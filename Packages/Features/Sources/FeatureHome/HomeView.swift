@@ -178,7 +178,7 @@ public struct HomeView: View {
             }
             if model.activeJobs.isEmpty {
                 Text("All caught up.").font(DSTypography.title).foregroundStyle(DSColor.secondaryText)
-                Text("Add a file when you are ready. Everything stays on this Mac.").foregroundStyle(DSColor.secondaryText)
+                Text("Add a file when you are ready. It is transcribed on this Mac.").foregroundStyle(DSColor.secondaryText)
             } else {
                 ForEach(model.activeJobs.prefix(5)) { job in
                     ProgressRow(

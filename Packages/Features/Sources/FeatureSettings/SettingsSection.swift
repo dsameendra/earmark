@@ -96,7 +96,7 @@ extension SettingsSection {
         switch self {
         case .general: "Make Earmark feel at home on your Mac. Changes are saved automatically."
         case .models: "Choose the local engines you need. Models download only when you ask."
-        case .intelligence: "Summaries and chat run on this Mac with Apple Intelligence. Nothing is sent anywhere."
+        case .intelligence: "Choose which AI writes summaries and which answers chat. Apple Intelligence runs on this Mac."
         case .languages: "Choose your languages and the models that understand them."
         case .audio: "Choose microphones, test input and set the source for each kind of capture."
         case .meetings: "Decide what happens when a meeting starts. Ask first is the default."

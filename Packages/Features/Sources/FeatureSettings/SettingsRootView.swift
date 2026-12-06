@@ -118,6 +118,13 @@ public struct SettingsRootView: View {
     }
 
     @Namespace private var selectionSpace
+
+    /// Another window asked for a section (an error bar's "Open Intelligence Settings").
+    private func showRequestedSection() {
+        guard let raw = SettingsRequest.shared.section, let section = SettingsSection(rawValue: raw) else { return }
+        SettingsRequest.shared.section = nil
+        selection = section
+    }
     @FocusState private var focusedSection: SettingsSection?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityPolicyOverride) private var policyOverride
@@ -195,6 +202,7 @@ public struct SettingsRootView: View {
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .dsIconContext(.sidebar)
         .dsAnimation(.glide, value: selection)
+        .task(id: SettingsRequest.shared.section) { showRequestedSection() }
         .frame(minWidth: 900, minHeight: 620)
     }
 

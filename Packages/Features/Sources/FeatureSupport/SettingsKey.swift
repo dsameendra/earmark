@@ -74,6 +74,12 @@ public enum SettingsKey {
     public static let meetingPanelWidth = "meetings.panelWidth"
     /// `MeetingVideoQuality` for window video. Absent means the suggestion for this Mac's memory.
     public static let meetingVideoQuality = "meetings.videoQuality"
+    /// `Bool`; automatic slide capture while video records (1.2.4 N4; default `true`).
+    public static let autoSlidesEnabled = "meetings.autoSlides"
+    /// `SlideCaptureSensitivity` raw value (default balanced).
+    public static let autoSlidesSensitivity = "meetings.autoSlides.sensitivity"
+    /// `Int`; most automatic captures in one meeting (default 200).
+    public static let autoSlidesMaximum = "meetings.autoSlides.maximum"
     /// `Bool`; floating meeting controls while Earmark is not in front (default `false`).
     public static let meetingCompanion = "meetings.companion"
     /// `Bool`; show the one-time recording consent notice (default `true`).

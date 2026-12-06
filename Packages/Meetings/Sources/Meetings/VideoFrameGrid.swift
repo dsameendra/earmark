@@ -27,7 +27,14 @@ public struct VideoFrameGrid: Sendable, Equatable {
         let stride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0)
         guard width >= columns, height >= rows else { return nil }
         let luma = base.assumingMemoryBound(to: UInt8.self)
-        return grid(width: width, height: height) { x, y in luma[y * stride + x] }
+        // Video range puts black at 16 and white at 235; slides saved as pictures use the whole range, so compare like with like.
+        guard format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange else {
+            return grid(width: width, height: height) { x, y in luma[y * stride + x] }
+        }
+        return grid(width: width, height: height) { x, y in
+            let level = (Int(luma[y * stride + x]) - 16) * 255 / 219
+            return UInt8(min(255, max(0, level)))
+        }
     }
 
     /// Averages `points` by `points` samples in each cell.

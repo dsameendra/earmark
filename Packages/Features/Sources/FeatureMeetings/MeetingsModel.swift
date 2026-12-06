@@ -807,9 +807,25 @@ public final class MeetingsModel {
             guard let self, videoState == .recording else { return nil }
             return await capture?.videoFrame()
         }
+        await startAutoSlides(on: page)
         await page.start()
+        await page.autoSlides.start()
         // The meeting ended while the page was loading.
         if workspace !== page { await page.stop() }
+    }
+
+    /// Automatic slide capture reads this meeting's choices from Settings (on, Balanced, 200 by default) and then watches the
+    /// video only while it is recording.
+    private func startAutoSlides(on page: WorkspaceModel) async {
+        let settings = services.settings
+        let enabled = await settings.value(for: SettingsKey.autoSlidesEnabled, as: Bool.self) ?? true
+        let level = await settings.value(for: SettingsKey.autoSlidesSensitivity, as: SlideCaptureSensitivity.self) ?? .balanced
+        let maximum = await settings.value(for: SettingsKey.autoSlidesMaximum, as: Int.self) ?? SlideCaptureTuning.defaultMaximum
+        let auto = page.autoSlides
+        auto.configure(enabled: enabled, sensitivity: level, maximum: maximum)
+        auto.isRecordingVideo = { [weak self] in self?.videoState == .recording }
+        auto.gridSource = { [weak self] in await self?.capture?.videoGrid() }
+        auto.pictureSource = { [weak self] in await self?.capture?.videoFrame() }
     }
 
     private func closeWorkspace() {

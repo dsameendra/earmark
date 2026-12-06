@@ -251,6 +251,10 @@ public final class MeetingsSettingsModel {
     public let consentNotice: Pref<Bool>
     public let storageLocation: Pref<String>
     public let videoQuality: Pref<MeetingVideoQuality>
+    /// Automatic slide capture while video records (1.2.4 N4).
+    public let autoSlides: Pref<Bool>
+    public let autoSlidesSensitivity: Pref<SlideCaptureSensitivity>
+    public let autoSlidesMaximum: Pref<Int>
     /// The audio sources of each app's meetings, the same values the Meetings screen edits.
     public private(set) var sources: [MeetingApp: MeetingSourceChoice] = [:]
 
@@ -267,6 +271,9 @@ public final class MeetingsSettingsModel {
         consentNotice = Pref(SettingsKey.meetingConsentNotice, default: true, store: store)
         storageLocation = Pref(SettingsKey.meetingStorageLocation, default: "", store: store)
         videoQuality = Pref(SettingsKey.meetingVideoQuality, default: .suggested(), store: store)
+        autoSlides = Pref(SettingsKey.autoSlidesEnabled, default: true, store: store)
+        autoSlidesSensitivity = Pref(SettingsKey.autoSlidesSensitivity, default: .balanced, store: store)
+        autoSlidesMaximum = Pref(SettingsKey.autoSlidesMaximum, default: SlideCaptureTuning.defaultMaximum, store: store)
         for app in MeetingApp.allCases { policies[app] = MeetingPolicy(app: app) }
     }
 
@@ -280,6 +287,9 @@ public final class MeetingsSettingsModel {
         await consentNotice.load()
         await storageLocation.load()
         await videoQuality.load()
+        await autoSlides.load()
+        await autoSlidesSensitivity.load()
+        await autoSlidesMaximum.load()
     }
 
     public func policy(for app: MeetingApp) -> MeetingPolicy { policies[app] ?? MeetingPolicy(app: app) }

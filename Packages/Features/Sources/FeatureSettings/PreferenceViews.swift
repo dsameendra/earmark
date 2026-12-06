@@ -239,6 +239,13 @@ struct MeetingsSettingsView: View {
                 Text("Video")
             }
             Section {
+                AutoSlidesSettingsRows(model: model)
+            } header: {
+                Text("Slides from the recording")
+            } footer: {
+                Text("Captured pictures stay on this Mac. One goes to a cloud AI only if you attach it to a chat message.")
+            }
+            Section {
                 Toggle("Show a one-time recording consent notice", isOn: model.consentNotice.binding)
                     .accessibilityIdentifier("settings.meetings.consent")
                 LabeledContent("Recordings folder") {
@@ -257,6 +264,38 @@ struct MeetingsSettingsView: View {
             await model.load()
             await model.observe()
         }
+    }
+}
+
+/// Automatic slide capture: on or off, how eager, and the most per meeting. Its own view so the rows follow the choices.
+private struct AutoSlidesSettingsRows: View {
+    let model: MeetingsSettingsModel
+
+    var body: some View {
+        Toggle("Capture slides automatically", isOn: model.autoSlides.binding)
+            .accessibilityIdentifier("settings.meetings.autoSlides")
+        Text("While video is recorded, Earmark saves a slide when the picture changes and holds still. It ignores the cursor, speaker highlights and gallery tiles.")
+            .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+            .fixedSize(horizontal: false, vertical: true)
+        Picker("Sensitivity", selection: model.autoSlidesSensitivity.binding) {
+            ForEach(SlideCaptureSensitivity.allCases, id: \.self) { Text($0.title).tag($0) }
+        }
+        .disabled(!model.autoSlides.value)
+        .accessibilityIdentifier("settings.meetings.autoSlides.sensitivity")
+        Text("Low saves only new slides. High also saves smaller changes.")
+            .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+        Picker("Most captures in one meeting", selection: model.autoSlidesMaximum.binding) {
+            ForEach(Self.maximums(including: model.autoSlidesMaximum.value), id: \.self) { Text("\($0)").tag($0) }
+        }
+        .disabled(!model.autoSlides.value)
+        .accessibilityIdentifier("settings.meetings.autoSlides.maximum")
+        Text("Capture pauses at the limit. Nothing is deleted.")
+            .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+    }
+
+    /// The offered limits, plus a stored value that is not one of them.
+    static func maximums(including stored: Int) -> [Int] {
+        Array(Set([25, 50, 100, 200, 500, stored])).sorted()
     }
 }
 

@@ -26,6 +26,8 @@ public final class WorkspaceModel {
     public let notes: NotesModel
     public let chat: ChatModel
     public let files: FilesModel
+    /// Automatic slide capture while a meeting records video (1.2.4 N4).
+    @ObservationIgnored public let autoSlides = AutoSlideCapture()
 
     /// For summaries (notes and files); chat has its own, because each may use a different provider.
     public private(set) var availability: IntelligenceAvailability = .unavailable(.osTooOld)
@@ -77,6 +79,7 @@ public final class WorkspaceModel {
         chat = ChatModel.shared(for: transcriptID, services: services)
         files = FilesModel(transcriptID: transcriptID, services: services)
         bindChat()
+        autoSlides.workspace = self
     }
 
     /// The conversation is shared between pages: whichever page is showing it supplies its notes.
@@ -134,6 +137,7 @@ public final class WorkspaceModel {
             await chat.pageClosed()
         }
         await notes.flush()
+        await autoSlides.stop()
     }
 
     public func refreshTranscript() async {
@@ -207,6 +211,8 @@ public final class WorkspaceModel {
     /// Whatever was typed on the draft after its page was moved goes to the final transcript before opening it.
     private func supersede(by final: TranscriptID, staysIfUnmoved: Bool = false) async {
         await notes.flush()
+        // Deletions still waiting for their Undo time are done before the pages move to the final transcript.
+        await autoSlides.flush()
         let repository = services.workspace.notes
         // Everything still on the draft was written on the live clock.
         let offset = await services.settings.value(for: SettingsKey.meetingLiveStartOffset(transcriptID), as: TimeInterval.self) ?? 0
@@ -460,7 +466,7 @@ public final class WorkspaceModel {
     }
 
     /// The deck captured pictures go to.
-    static let capturedDeckTitle = "Captured slides"
+    public static let capturedDeckTitle = "Captured slides"
 
     /// Adds a picture from the video to the captured deck and links it to `time` (SCR-024). Returns the slide's number,
     /// or nil when it could not be saved (`files.errorMessage` then says why).
@@ -469,18 +475,61 @@ public final class WorkspaceModel {
         let target = files.slideDecks.first { $0.kind == .images && $0.title == Self.capturedDeckTitle }
         guard let saved = await files.append(png, to: target?.id, title: Self.capturedDeckTitle) else { return nil }
         let page = saved.pageCount - 1
-        // Links that cannot be read are not replaced: that would drop every earlier slide's time.
-        if let time, var updated = try? await services.workspace.attachments.links(for: saved.id) {
-            updated.removeAll { abs($0.time - time) <= 0.5 }
-            updated.append(SlideLink(attachmentID: saved.id, page: page, time: time))
-            updated.sort { $0.time < $1.time }
-            try? await services.workspace.attachments.replaceLinks(updated, for: saved.id)
-        }
+        await linkSlide(of: saved.id, page: page, at: time)
         await refreshDeck()
         if let current = files.slideDecks.first(where: { $0.id == saved.id }) { await select(deck: current) }
         goTo(page: page)
         showSlides()
         return page + 1
+    }
+
+    /// The slide `page` of `deckID` is up from `time`. Links that cannot be read are not replaced: that would drop every earlier
+    /// slide's time.
+    func linkSlide(of deckID: AttachmentID, page: Int, at time: TimeInterval?) async {
+        guard let time, var updated = try? await services.workspace.attachments.links(for: deckID) else { return }
+        updated.removeAll { abs($0.time - time) <= 0.5 }
+        updated.append(SlideLink(attachmentID: deckID, page: page, time: time))
+        updated.sort { $0.time < $1.time }
+        try? await services.workspace.attachments.replaceLinks(updated, for: deckID)
+    }
+
+    func links(of deckID: AttachmentID) async throws -> [SlideLink] {
+        try await services.workspace.attachments.links(for: deckID)
+    }
+
+    /// The deck automatic captures go to, when it exists.
+    public var autoDeck: Attachment? {
+        files.slideDecks.first { $0.kind == .images && $0.title == AutoSlideCapture.deckTitle }
+    }
+
+    /// Adds a picture to the automatic deck and links it to `time`. Unlike a manual capture it does not move the stage or the
+    /// selected deck: the slide being read stays up, and the newest one is followed only by someone already on the last.
+    /// Returns the new page, or nil when it could not be saved.
+    func saveAutomaticSlide(_ png: Data, at time: TimeInterval?) async -> Int? {
+        await files.load()
+        guard let saved = await files.append(png, to: autoDeck?.id, title: AutoSlideCapture.deckTitle) else { return nil }
+        let newPage = saved.pageCount - 1
+        await linkSlide(of: saved.id, page: newPage, at: time)
+        let wasOnLast = deck?.id == saved.id && page == newPage - 1
+        await refreshDeck()
+        if wasOnLast { goTo(page: newPage) }
+        return newPage
+    }
+
+    /// Removes page `index` of the automatic deck and moves its links with it. True when the page is gone.
+    func removeSlidePage(_ index: Int, of deckID: AttachmentID) async -> Bool {
+        guard await files.removePage(index, of: deckID) != nil else { return false }
+        // Links of later pages move up with their pages; the removed page's own link goes.
+        if let current = try? await services.workspace.attachments.links(for: deckID) {
+            let moved = current.filter { $0.page != index }.map { link -> SlideLink in
+                var copy = link
+                if link.page > index { copy.page -= 1 }
+                return copy
+            }
+            try? await services.workspace.attachments.replaceLinks(moved, for: deckID)
+        }
+        await refreshDeck()
+        return true
     }
 
     public func clearLinks() async {

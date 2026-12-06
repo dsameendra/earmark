@@ -324,6 +324,8 @@ public protocol MeetingCapturing: Sendable {
     func levels() async -> MeetingLevels?
     /// The newest picture of the video being recorded, as PNG; `nil` unless video is recording.
     func videoFrame() async -> Data?
+    /// The newest picture of the video as a small grey grid, for automatic slide capture; `nil` unless video is recording.
+    func videoGrid() async -> FrameGrid?
     /// A bookmark at the current time of the running capture.
     func bookmarkMoment() async
     /// Free space on the disk recordings are written to; `nil` when it cannot be read.
@@ -354,6 +356,7 @@ extension MeetingCapturing {
     public func levels() async -> MeetingLevels? { nil }
     public func bookmarkMoment() async {}
     public func videoFrame() async -> Data? { nil }
+    public func videoGrid() async -> FrameGrid? { nil }
     public func recordingFreeBytes() async -> Int64? { nil }
     public func changeComputerAudio(to audio: ComputerAudio) async throws {
         throw AppError.other("The audio source cannot be changed in this session.")

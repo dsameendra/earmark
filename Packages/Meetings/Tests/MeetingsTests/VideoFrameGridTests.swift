@@ -11,8 +11,22 @@ import Testing
         return try #require(made)
     }
 
-    @Test func aPictureBecomesAGridOfItsBrightness() throws {
+    @Test func videoRangeBrightnessIsStretchedToTheWholeRange() throws {
         let picture = try buffer(width: 640, height: 360)
+        CVPixelBufferLockBaseAddress(picture, [])
+        let base = try #require(CVPixelBufferGetBaseAddressOfPlane(picture, 0)).assumingMemoryBound(to: UInt8.self)
+        let stride = CVPixelBufferGetBytesPerRowOfPlane(picture, 0)
+        for y in 0..<360 {
+            for x in 0..<640 { base[y * stride + x] = x < 320 ? 16 : 235 }
+        }
+        CVPixelBufferUnlockBaseAddress(picture, [])
+        let grid = try #require(VideoFrameGrid.sample(picture))
+        #expect(grid.cells[0] == 0)
+        #expect(grid.cells[63] == 255)
+    }
+
+    @Test func aPictureBecomesAGridOfItsBrightness() throws {
+        let picture = try buffer(width: 640, height: 360, format: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange)
         CVPixelBufferLockBaseAddress(picture, [])
         let base = try #require(CVPixelBufferGetBaseAddressOfPlane(picture, 0)).assumingMemoryBound(to: UInt8.self)
         let stride = CVPixelBufferGetBytesPerRowOfPlane(picture, 0)

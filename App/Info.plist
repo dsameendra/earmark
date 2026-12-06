@@ -23,9 +23,9 @@
 	<key>LSMinimumSystemVersion</key>
 	<string>26.0</string>
 	<key>NSAudioCaptureUsageDescription</key>
-	<string>Earmark captures meeting and system audio on this Mac for live captions and transcripts. Nothing leaves your device.</string>
+	<string>Earmark captures meeting and system audio on this Mac for live captions and transcripts. Your audio never leaves your Mac.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Earmark transcribes your microphone audio on this Mac. Nothing leaves your device.</string>
+	<string>Earmark transcribes your microphone audio on this Mac. Your audio never leaves your Mac.</string>
 	<key>SUAutomaticallyUpdate</key>
 	<false/>
 	<key>SUEnableAutomaticChecks</key>

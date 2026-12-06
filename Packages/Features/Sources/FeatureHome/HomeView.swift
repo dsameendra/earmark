@@ -194,7 +194,7 @@ public struct HomeView: View {
                 Text(status.isInstalled ? "\(status.name) is ready." : "\(status.name) is available to download.")
                     .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
             }
-            Text("\(model.hardwareDescription) · On-device processing")
+            Text("\(model.hardwareDescription) · Transcribes on this Mac")
                 .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
         }
         .padding(DSSpacing.xl)

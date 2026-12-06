@@ -252,6 +252,7 @@ struct CompanionView: View {
             if case .capturing(_, _, let since) = model.captureState { MeetingTimer(since: since) }
             Button("Close", systemImage: "xmark") { model.closeCompanion() }  // stock-chrome: close glyph
                 .labelStyle(.iconOnly).buttonStyle(.dsHoverIcon)
+                .foregroundStyle(DSColor.secondaryText)
                 .help("Close for this meeting")
                 .accessibilityIdentifier("companion.close")
         }

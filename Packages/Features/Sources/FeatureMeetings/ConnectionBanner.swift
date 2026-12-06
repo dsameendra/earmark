@@ -84,11 +84,12 @@ struct ConnectionBanner: View {
         ) {
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 let left = max(0, Int(ending.deadline.timeIntervalSince(context.date).rounded()))
-                Text("Stopping in \(left) s").font(DSTypography.caption).monospacedDigit().foregroundStyle(DSColor.warning)
+                Label("Stopping in \(left) s", systemImage: "timer")  // stock-chrome: countdown glyph
+                    .font(DSTypography.caption.weight(.semibold)).monospacedDigit().foregroundStyle(DSColor.warning)
             }
             .accessibilityIdentifier("meetings.connection.expiredCountdown")
             Button("Stop Now") { Task { await model.stopCapture() } }
-                .buttonStyle(EmberButtonStyle())
+                .dsProminentButton()
                 .accessibilityIdentifier("meetings.connection.stopNow")
             Button("Wait \(minutes) More Minutes") { Task { await model.keepWaitingForCall() } }
                 .accessibilityIdentifier("meetings.connection.waitMore")
@@ -97,7 +98,7 @@ struct ConnectionBanner: View {
 
     private func resumedBanner(_ notice: MeetingsModel.ResumeNotice) -> some View {
         banner(
-            glyph: "checkmark", tone: DSColor.success, identifier: "meetings.connection.resumed",
+            glyph: "checkmark.circle", tone: DSColor.success, identifier: "meetings.connection.resumed",
             title: ConnectionResumeText.resumed,
             detail: "Notes, transcript and files continue. "
                 + ConnectionResumeText.notRecorded(seconds: Int(notice.seconds.rounded()))
@@ -107,6 +108,7 @@ struct ConnectionBanner: View {
             }
             .accessibilityIdentifier("meetings.connection.showGap")
             Button("Dismiss") { model.dismissResumeNotice() }
+                .buttonStyle(.dsLink)
                 .accessibilityIdentifier("meetings.connection.dismiss")
         }
     }
@@ -121,12 +123,21 @@ struct ConnectionBanner: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         let icon = Image(systemName: glyph).font(DSTypography.body).foregroundStyle(tone).accessibilityHidden(true)
+        // Secondary buttons are all bordered at one size; a banner marks at most one primary action.
+        let actionRow = HStack(spacing: DSSpacing.sm) { actions() }
         return ViewThatFits(in: .horizontal) {
             HStack(alignment: .center, spacing: DSSpacing.md) {
                 icon
                 words
                 Spacer(minLength: DSSpacing.sm)
-                HStack(spacing: DSSpacing.sm) { actions() }
+                actionRow
+            }
+            VStack(alignment: .leading, spacing: DSSpacing.sm) {
+                HStack(alignment: .top, spacing: DSSpacing.sm) {
+                    icon
+                    words
+                }
+                actionRow
             }
             VStack(alignment: .leading, spacing: DSSpacing.sm) {
                 HStack(alignment: .top, spacing: DSSpacing.sm) {
@@ -136,11 +147,14 @@ struct ConnectionBanner: View {
                 VStack(alignment: .leading, spacing: DSSpacing.sm) { actions() }
             }
         }
+        .buttonStyle(.bordered)
+        .controlSize(.regular)
         .padding(DSSpacing.md)
         .background(tone.opacity(0.12), in: RoundedRectangle(cornerRadius: DSRadius.medium))
         .overlay(RoundedRectangle(cornerRadius: DSRadius.medium).strokeBorder(tone.opacity(0.5), lineWidth: 1))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(identifier)
+        .dsTransition(.glide)
     }
 }
 

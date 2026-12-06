@@ -12,6 +12,7 @@ public struct LibraryView: View {
     @Environment(\.shellLayout) private var shell
     @Environment(\.exportTranscripts) private var exportTranscripts
     private let onOpenTranscript: (TranscriptID) -> Void
+    private let onAddFiles: (() -> Void)?
 
     @State private var confirmPurge = false
     @State private var renaming: Transcript?
@@ -23,10 +24,15 @@ public struct LibraryView: View {
     @State private var relinking: Transcript?
     @State private var isRelinkerPresented = false
 
-    public init(model: LibraryModel, searchFocusToken: Int = 0, onOpenTranscript: @escaping (TranscriptID) -> Void = { _ in }) {
+    /// - Parameter onAddFiles: opens the Add Files panel; when set, the empty Library offers it as a button.
+    public init(
+        model: LibraryModel, searchFocusToken: Int = 0, onOpenTranscript: @escaping (TranscriptID) -> Void = { _ in },
+        onAddFiles: (() -> Void)? = nil
+    ) {
         self.model = model
         self.searchFocusToken = searchFocusToken
         self.onOpenTranscript = onOpenTranscript
+        self.onAddFiles = onAddFiles
     }
 
     private var title: LocalizedStringKey { model.mode == .library ? "Library" : "Recently Deleted" }
@@ -67,7 +73,7 @@ public struct LibraryView: View {
         ) {
             Button("Delete Permanently", role: .destructive) { Task { await model.purgeSelected() } }
         } message: {
-            Text("The transcript, its segments and library-owned media are removed. This cannot be undone.")
+            Text("The transcript and the audio or video copy Earmark keeps for it are removed from this Mac. This cannot be undone.")
         }
         .alert("Rename", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Title", text: $renameText)
@@ -180,14 +186,14 @@ public struct LibraryView: View {
         let selected = model.selection.contains(item.id)
         return Button { activate(item) } label: {
             HStack(spacing: DSSpacing.md) {
-                if model.isSelecting { SelectionMark(selected: selected).transition(.scale(scale: 0.5).combined(with: .opacity)) }
+                if model.isSelecting { SelectionMark(selected: selected).dsTransition(.glide) }
                 LibraryRow(item: item, model: model)
             }
             .padding(.vertical, DSSpacing.xs)
         }
         .buttonStyle(LibraryRowButtonStyle(selected: selected))
         .dsAnimation(.glide, value: model.isSelecting)
-        .transition(.opacity)
+        .dsTransition(.glide)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityHint(model.isSelecting ? "Selects or deselects" : (model.mode == .library ? "Opens the transcript" : "Starts a selection"))
         .accessibilityIdentifier("library.item.\(item.id)")
@@ -224,13 +230,13 @@ public struct LibraryView: View {
                     if model.isSelecting {
                         SelectionMark(selected: model.selection.contains(item.id))
                             .padding(DSSpacing.sm)
-                            .transition(.scale(scale: 0.5).combined(with: .opacity))
+                            .dsTransition(.glide)
                     }
                 }
         }
         .buttonStyle(LibraryCardButtonStyle())
         .dsAnimation(.glide, value: model.isSelecting)
-        .transition(.opacity)
+        .dsTransition(.glide)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityHint(model.isSelecting ? "Selects or deselects" : (model.mode == .library ? "Opens the transcript" : "Starts a selection"))
         .accessibilityIdentifier("library.item.\(item.id)")
@@ -248,7 +254,8 @@ public struct LibraryView: View {
         } else if model.mode == .library {
             EmptyState(
                 symbol: .library, title: "Your library is empty",
-                message: "Transcripts you create appear here, searchable by title and full text. Add files from Home or the Queue.")
+                message: "Transcripts you create appear here, searchable by title and full text. Add audio or video files to begin.",
+                actionTitle: onAddFiles == nil ? nil : "Add Files…", action: onAddFiles)
         } else {
             EmptyState(
                 symbol: .recentlyDeleted, title: "Nothing in Recently Deleted",
@@ -423,7 +430,7 @@ struct LibrarySelectToolbar: View {
                     .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText).monospacedDigit()
                     .padding(.leading, DSSpacing.md).padding(.trailing, DSSpacing.xs)
                     .accessibilityIdentifier("library.selectionCount")
-                if !model.selection.isEmpty { actions.transition(.opacity.combined(with: .scale(scale: 0.9))) }
+                if !model.selection.isEmpty { actions.dsTransition(.glide) }
             }
             Button { model.toggleSelecting() } label: { DSToolbarLabel(model.isSelecting ? "Done" : "Select", systemImage: model.isSelecting ? "checkmark" : "checkmark.circle") }
                 .labelStyle(.titleAndIcon)
@@ -488,7 +495,7 @@ private struct UndoToast: View {
         .padding(.horizontal, DSSpacing.lg).padding(.vertical, DSSpacing.sm)
         .dsSolidSurface(.sheet, radius: DSRadius.large)
         .padding(.bottom, DSSpacing.lg)
-        .transition(.move(edge: .bottom).combined(with: .opacity))
+        .dsTransition(.settle)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("library.undoToast")
     }
@@ -531,8 +538,8 @@ struct LibraryViewMenu: View {
             }
             .pickerStyle(.inline)
             Divider()
+            // Command-Option-T lives on the hidden button in `selectionShortcuts`; binding it twice risks a conflict.
             Toggle("Show Thumbnails", isOn: Binding(get: { model.showsThumbnails }, set: { on in Task { await model.setShowsThumbnails(on) } }))
-                .keyboardShortcut("t", modifiers: [.command, .option])
             Picker(
                 "Recordings with slides",
                 selection: Binding(get: { model.prefersVideoFrame }, set: { on in Task { await model.setPrefersVideoFrame(on) } })

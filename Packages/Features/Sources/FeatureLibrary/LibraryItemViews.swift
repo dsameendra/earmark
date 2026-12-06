@@ -192,13 +192,14 @@ struct LibraryColumnsHeader: View {
     var body: some View {
         HStack(spacing: DSSpacing.md) {
             if isSelecting { Color.clear.frame(width: 22, height: 1) }
-            SectionCaption("Title").frame(maxWidth: .infinity, alignment: .leading)
+            // Starts where the row's title starts: after the 64 pt thumbnail and its gap.
+            SectionCaption("Title").frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 64 + DSSpacing.md)
             SectionCaption("Date").frame(width: 70, alignment: .leading)
             SectionCaption("Length").frame(width: 64, alignment: .trailing)
             if !layout.droppedLibraryColumns.contains("Language") { SectionCaption("Language").frame(width: 80) }
             if !layout.droppedLibraryColumns.contains("Speakers") { SectionCaption("Speakers").frame(width: 80, alignment: .leading) }
         }
-        .padding(.horizontal, DSSpacing.lg + DSSpacing.sm).padding(.vertical, DSSpacing.sm)
+        .padding(.horizontal, DSSpacing.md + DSSpacing.sm).padding(.vertical, DSSpacing.sm)  // the row button's own insets
         .overlay(alignment: .bottom) { Divider() }
         .dsAnimation(.glide, value: isSelecting)
         .accessibilityHidden(true)
@@ -212,7 +213,7 @@ struct SelectionMark: View {
 
     var body: some View {
         Image(systemName: selected ? "checkmark.circle.fill" : "circle")  // stock-chrome: selection mark
-            .font(.system(size: 18))
+            .font(DSTypography.body).imageScale(.large)
             .symbolRenderingMode(.palette)
             .foregroundStyle(selected ? DSColor.onAccent : DSColor.tertiaryText, selected ? DSColor.accent : DSColor.tertiaryText)
             .frame(width: 22)

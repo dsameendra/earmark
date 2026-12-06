@@ -174,7 +174,7 @@ struct MeetingPanelDivider: View {
         if reduceMotion {
             storedWidth = Double(value)
         } else {
-            withAnimation(.smooth(duration: 0.2)) { storedWidth = Double(value) }
+            withAnimation(DSMotion.glide.animation()) { storedWidth = Double(value) }
         }
     }
 

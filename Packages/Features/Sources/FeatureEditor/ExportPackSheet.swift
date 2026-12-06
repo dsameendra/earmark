@@ -28,7 +28,7 @@ public struct ExportPackSheet: View {
             case .failed(let message): FailedStep(model: model, message: message, onClose: onClose)
             }
         }
-        .frame(minWidth: 520, idealWidth: 620, maxWidth: 680)
+        .frame(minWidth: 520, idealWidth: 620, maxWidth: 680, maxHeight: 720)
         .background(DSColor.contentBackground)
         .task { await model.start() }
         .task(id: PlanKey(choices: model.choices, name: model.nameOverride, selection: model.chatSelection)) { await model.refreshPlan() }
@@ -139,6 +139,7 @@ public struct ExportPackSheet: View {
                     selection: $model.choices.container,
                     options: [.init("Folder", value: ExportContainer.folder), .init("Zip", value: ExportContainer.zip)],
                     identifier: "export.container")
+                    .frame(height: 30)
                 TextField("Name", text: $model.nameOverride, prompt: Text(model.plan?.rootName ?? "Name"))
                     .textFieldStyle(.roundedBorder).frame(minHeight: 28)
                     .accessibilityLabel("Name of the folder or archive")
@@ -685,7 +686,7 @@ private struct FinishedStep: View {
                     }
                 } else {
                     VStack(spacing: DSSpacing.sm) {
-                        Image(systemName: "checkmark.circle").font(.system(size: 34)).foregroundStyle(DSColor.success)  // stock-chrome: success
+                        Image(systemName: "checkmark.circle").font(DSTypography.title1).foregroundStyle(DSColor.success)  // stock-chrome: success
                             .accessibilityHidden(true)
                         Text("Saved \(result.files.count) file\(result.files.count == 1 ? "" : "s"), \(PackSize.text(result.bytes))")
                             .font(DSTypography.headline)

@@ -19,11 +19,11 @@ struct FolderCardsRow: View {
                 ForEach(model.folders) { folder in FolderCard(model: model, folder: folder) }
                 Button(action: onNewFolder) {
                     VStack(alignment: .leading, spacing: DSSpacing.xxs) {
-                        Label("New folder", symbol: .folder).font(DSTypography.body.weight(.medium))
+                        Label("New Folder", symbol: .folder).font(DSTypography.body.weight(.medium))
                         Text("Drag transcripts onto a folder").font(DSTypography.caption).foregroundStyle(DSColor.secondaryText).lineLimit(1)
                     }
                     .padding(DSSpacing.md)
-                    .frame(width: 210, alignment: .leading)
+                    .frame(width: FolderCard.width(for: model.density), alignment: .leading)
                     .overlay(newFolderOutline)
                     .contentShape(RoundedRectangle(cornerRadius: DSRadius.medium))
                 }
@@ -52,7 +52,10 @@ struct FolderCard: View {
 
     private var count: Int { model.folderCounts[folder.id] ?? 0 }
 
-    private var cardWidth: CGFloat { model.density == .compact ? 176 : 232 }
+    /// One width for the folder cards and the New Folder tile, so the row keeps its rhythm in both densities.
+    static func width(for density: LibraryDensity) -> CGFloat { density == .compact ? 176 : 232 }
+
+    private var cardWidth: CGFloat { Self.width(for: model.density) }
 
     private var label: some View {
         VStack(alignment: .leading, spacing: DSSpacing.xxs) {

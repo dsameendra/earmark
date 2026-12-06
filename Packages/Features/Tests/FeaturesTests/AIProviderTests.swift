@@ -161,6 +161,39 @@ struct AIProvidersModelTests {
         #expect(model.actionTitle(.provider(.claudeAPI)) == "Set Up…")
     }
 
+    @Test func claudeCodeReplacesTheNotAvailableRowAndItsProblemsOpenItsSheetNeverALogin() async {
+        let offered: [AIProviderID] = [.apple, .claudeAPI, .openAIAPI, .claudeCode]
+        let signedOut = ScriptedAIProviders(offered: offered, ready: [.claudeCode], commandLineIssue: .signedOut)
+        let (model, store, _) = await make(signedOut)
+        #expect(model.rowStatus(.provider(.claudeCode)).text == "Signed out")
+        #expect(model.actionTitle(.provider(.claudeCode)) == "Manage…")
+        #expect(model.needs(.claudeCode) == "Sign in to it")
+        model.choose(.claudeCode, for: .chat)
+        #expect(model.setup == .claudeCode)
+        #expect(model.route(for: .chat) == .apple)
+        await model.settle()
+        #expect(await store.value(for: AISettingsKey.route(.chat), as: AIRoute.self) == nil)
+        let step = IntelligenceCopy.nextStep(.signedOut, of: .claudeCode) ?? ""
+        #expect(step.contains("claude auth login") && step.contains("never signs in for you"))
+
+        let ready = ScriptedAIProviders(offered: offered, ready: [.claudeCode])
+        let (second, _, _) = await make(ready)
+        #expect(second.rowStatus(.provider(.claudeCode)).text == "Ready")
+        second.choose(.claudeCode, for: .summaries)
+        #expect(second.route(for: .summaries) == AIRoute(provider: .claudeCode))
+    }
+
+    @Test func claudeCodeStartsOffAndAskedForConsentFirst() async {
+        let offered: [AIProviderID] = [.apple, .claudeAPI, .openAIAPI, .claudeCode]
+        let (model, _, _) = await make(ScriptedAIProviders(offered: offered))
+        #expect(model.route(for: .summaries) == .apple)
+        #expect(model.rowStatus(.provider(.claudeCode)).text == "Review what is sent")
+        #expect(model.actionTitle(.provider(.claudeCode)) == "Set Up…")
+        model.choose(.claudeCode, for: .summaries)
+        #expect(model.pendingConsent == AIProvidersModel.PendingConsent(provider: .claudeCode, purpose: .summaries))
+        #expect(model.route(for: .summaries) == .apple)
+    }
+
     @Test func choosingAProviderDoesNothingUntilConsentThenAKeyIsNeeded() async {
         let (model, store, manager) = await make()
         model.choose(.claudeAPI, for: .chat)

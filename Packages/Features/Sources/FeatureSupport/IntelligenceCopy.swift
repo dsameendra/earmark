@@ -46,6 +46,19 @@ public enum IntelligenceCopy {
         }
     }
 
+    /// What to do about a command-line tool's problem. Earmark does not do it for the user.
+    public static func nextStep(_ issue: AIProviderIssue?, of provider: AIProviderID) -> String? {
+        guard provider == .claudeCode else { return nil }
+        switch issue {
+        case .notInstalled?: return "Install Claude Code, then choose Check Again. If it is somewhere unusual, choose its location."
+        case .signedOut?: return "Sign in yourself: run \"claude auth login\" in Terminal, then choose Check Again. Earmark never signs in for you."
+        case .unsupportedVersion?: return "Update Claude Code (\"claude update\" in Terminal), then choose Check Again."
+        case .unsafe?: return "Earmark stopped it because it tried to do more than write text. Check its configuration and managed settings."
+        case nil: return "Earmark runs your own copy with every tool, plugin and setting switched off, and never reads or passes on your login."
+        default: return nil
+        }
+    }
+
     private static func rateLimit(_ name: String, _ retryAfter: TimeInterval?) -> String {
         guard let retryAfter else { return "\(name) is limiting requests. Try again later." }
         return "\(name) is limiting requests. Try again in \(Int(retryAfter.rounded(.up))) s."

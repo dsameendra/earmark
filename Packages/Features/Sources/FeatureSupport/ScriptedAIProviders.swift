@@ -11,18 +11,21 @@ public final class ScriptedAIProviders: AIProviderManaging {
     private let state: OSAllocatedUnfairLock<State>
     private let offered: [AIProviderID]
     private let acceptedKeyPrefix: String
+    /// What a scripted command-line tool reports once consent is given: nil is a working installation.
+    private let commandLineIssue: AIProviderIssue?
 
     /// `ready` providers start with consent (including automatic summaries) and a key ending in `0000`.
     public init(
         offered: [AIProviderID] = [.apple, .claudeAPI, .openAIAPI], acceptedKeyPrefix: String = "test-key",
-        ready: Set<AIProviderID> = []
+        ready: Set<AIProviderID> = [], commandLineIssue: AIProviderIssue? = nil
     ) {
+        self.commandLineIssue = commandLineIssue
         self.offered = offered
         self.acceptedKeyPrefix = acceptedKeyPrefix
         var start = State()
         for provider in ready where provider != .apple {
             start.consents[provider] = AIConsent(provider: provider, allowsAutomaticSummaries: true)
-            start.keys[provider] = "test-key-\(provider.rawValue)-0000"
+            if provider.usesAPIKey { start.keys[provider] = "test-key-\(provider.rawValue)-0000" }
         }
         state = OSAllocatedUnfairLock(initialState: start)
     }
@@ -34,6 +37,15 @@ public final class ScriptedAIProviders: AIProviderManaging {
         guard provider != .apple else { return status }
         let (consent, key) = state.withLock { ($0.consents[provider], $0.keys[provider]) }
         status.consent = consent
+        if provider.usesCommandLine {
+            status.issue = consent == nil ? .consentNeeded : commandLineIssue
+            if consent != nil, commandLineIssue != .notInstalled {
+                status.executable = URL(filePath: "/usr/local/bin/claude")
+                status.version = "2.1.336"
+                status.account = .subscription
+            }
+            return status
+        }
         status.keyHint = key.map { String($0.suffix(4)) }
         if key == nil { status.issue = .missingKey }
         if consent == nil { status.issue = .consentNeeded }

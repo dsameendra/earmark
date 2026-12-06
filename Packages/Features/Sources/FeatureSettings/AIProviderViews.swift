@@ -266,11 +266,17 @@ struct ProviderDisclosure {
         }
     }
 
+    /// Only for Claude Code: what the owner decided must be said plainly.
+    var terms: String? {
+        guard provider == .claudeCode else { return nil }
+        return "Anthropic's terms for an app that runs Claude Code on a subscription are unclear. Earmark runs the copy you installed, unchanged, and never signs you in, reads your login or passes it on. You decide whether this use suits your account."
+    }
+
     var cost: String {
         switch provider {
         case .claudeAPI: "Billed to your Anthropic API account. A one-hour meeting is about US$0.08 per summary with Sonnet 5.5 (estimate)."
         case .openAIAPI: "Billed to your OpenAI API account, separately from any ChatGPT plan. A one-hour meeting is about US$0.08 per summary with gpt-6.2-sol (estimate)."
-        case .claudeCode: "Counts against your Claude plan limits, or your API account if Claude Code is signed in that way."
+        case .claudeCode: "Counts against your Claude plan limits (a claude.ai subscription), or your API account if Claude Code is signed in that way."
         case .codex: "Counts against your ChatGPT plan limits, or your API account if Codex is signed in that way."
         case .apple: "Free."
         }
@@ -329,6 +335,9 @@ struct ConsentSheet: View {
                     block("Never leaves this Mac") { Text(verbatim: IntelligenceCopy.neverLeavesLine(for: provider)) }
                     block("Includes other people") { Text("A transcript holds what others said. Check that you may share it.") }
                     block("Cost") { Text(verbatim: words.cost) }
+                    if let terms = words.terms {
+                        block("Anthropic's terms") { Text(verbatim: terms).accessibilityIdentifier("settings.intelligence.consent.terms") }
+                    }
                     block("What happens to it") {
                         VStack(alignment: .leading, spacing: DSSpacing.xs) {
                             Text(verbatim: words.afterwards)
@@ -584,8 +593,8 @@ private struct ModelMenu: View {
     }
 }
 
-/// A command-line tool's sheet. The backends arrive in a later phase; this shows what the provider's status already carries
-/// (location, version, how it is signed in) so those phases only have to fill the status in.
+/// A command-line tool's sheet: where the installation is, its version and how it is signed in. Earmark never signs in for the
+/// user and never reads the login; it only runs the tool the user installed.
 struct CommandLineSheet: View {
     let ai: AIProvidersModel
     let provider: AIProviderID
@@ -594,11 +603,18 @@ struct CommandLineSheet: View {
     var body: some View {
         let status = ai.status(of: provider)
         SheetFrame(title: "\(IntelligenceCopy.name(provider)) (your installation)", identifier: "settings.intelligence.cli") {
-            Text(verbatim: IntelligenceCopy.explain(status.issue ?? .disabledInBuild, of: provider)).font(DSTypography.body)
+            Text(verbatim: status.issue.map { IntelligenceCopy.explain($0, of: provider) } ?? "Ready. Summaries and chat can use it.")
+                .font(DSTypography.body).accessibilityIdentifier("settings.intelligence.cli.state")
+            if let next = IntelligenceCopy.nextStep(status.issue, of: provider) {
+                Text(verbatim: next).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("settings.intelligence.cli.next")
+            }
             Grid(alignment: .leading, horizontalSpacing: DSSpacing.lg, verticalSpacing: DSSpacing.xs) {
                 if let path = status.executable { row("Location", (path.path as NSString).abbreviatingWithTildeInPath) }
                 if let version = status.version { row("Version", version) }
-                if let account = status.account { row("Signed in with", account == .subscription ? "claude.ai subscription" : "API key") }
+                if let account = status.account, account != .unknown {
+                    row("Signed in with", account == .subscription ? "claude.ai subscription" : "API key")
+                }
                 row("Limits", "Counts against your plan")
             }
             .font(DSTypography.caption)

@@ -171,6 +171,10 @@ public final class AIProvidersModel {
         case .missingKey: return "Add your key"
         case .keyRejected: return "Key not accepted"
         case .keychainUnreadable: return "Enter the key again"
+        case .notInstalled: return "Install it first"
+        case .signedOut: return "Sign in to it"
+        case .unsupportedVersion: return "Update it"
+        case .unsafe: return "Stopped for safety"
         default: return "Needs attention"
         }
     }
@@ -227,6 +231,8 @@ public final class AIProvidersModel {
         case .keychainUnreadable?: return RowStatus(text: "Key unreadable", tone: .caution)
         case .signedOut?: return RowStatus(text: "Signed out", tone: .caution)
         case .notInstalled?: return RowStatus(text: "Not installed", tone: .neutral)
+        case .unsupportedVersion?: return RowStatus(text: "Update needed", tone: .caution)
+        case .unsafe?: return RowStatus(text: "Stopped for safety", tone: .caution)
         default: return RowStatus(text: "Needs attention", tone: .caution)
         }
     }
@@ -235,6 +241,7 @@ public final class AIProvidersModel {
     public func actionTitle(_ row: Row) -> String? {
         guard case .provider(let provider) = row, provider != .apple, providers.contains(provider) else { return nil }
         let status = status(of: provider)
+        if provider.usesCommandLine { return status.consent != nil ? "Manage…" : "Set Up…" }
         return status.issue == nil || (status.keyHint != nil && status.issue != .keychainUnreadable) ? "Manage…" : "Set Up…"
     }
 
@@ -267,6 +274,9 @@ public final class AIProvidersModel {
             case .missingKey, .keyRejected, .keychainUnreadable:
                 routeAfterKey = pending
                 setup = provider
+            case .notInstalled, .signedOut, .unsupportedVersion, .unsafe:
+                // A command-line tool: its sheet says what to do. Earmark never signs in for the user.
+                if provider.usesCommandLine { setup = provider } else { notice = IntelligenceCopy.explain(issue, of: provider) }
             default:
                 notice = IntelligenceCopy.explain(issue, of: provider)
             }

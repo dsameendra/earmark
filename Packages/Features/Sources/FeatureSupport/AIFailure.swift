@@ -91,6 +91,10 @@ public struct AIFailure: Equatable, Sendable {
                 .key, "The chosen \(name) model is not available", "Choose another model in Settings.", [.openSettings, .useApple])
         case .imagesNotSupported:
             return make(.service, "\(name) cannot read images", "Nothing was sent. Ask without the image.", [.useApple])
+        case .imageConsentNeeded:
+            return make(
+                .key, "Pictures have not been allowed for \(name) yet", "Nothing was sent. Attach the picture again and choose Allow Pictures and Send, or ask without it.",
+                [.openSettings, .useApple])
         case .serviceError:
             return make(.service, "\(name) could not complete the request", "Your notes were not changed.", [.retry, .useApple])
         }

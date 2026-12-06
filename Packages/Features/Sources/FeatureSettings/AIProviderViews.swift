@@ -356,6 +356,9 @@ struct ConsentSheet: View {
                         }
                     }
                     block("Never leaves this Mac") { Text(verbatim: IntelligenceCopy.neverLeavesLine(for: provider)) }
+                    if let note = IntelligenceCopy.amendedConsentNote(for: provider) {
+                        block("Pictures") { Text(verbatim: note).accessibilityIdentifier("settings.intelligence.consent.picturesNote") }
+                    }
                     block("Includes other people") { Text("A transcript holds what others said. Check that you may share it.") }
                     block("Cost") { Text(verbatim: words.cost) }
                     if let terms = words.terms {

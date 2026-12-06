@@ -171,6 +171,8 @@ public struct ProviderManager: AIProviderManaging {
 
     public func revokeConsent(for provider: AIProviderID) async {
         await environment.settings?.set(AIConsent?.none, for: AISettingsKey.consent(provider))
+        // Pictures were allowed on top of the text consent (SCR-028): withdrawing it withdraws both.
+        await environment.settings?.set(AIImageConsent?.none, for: AISettingsKey.imageConsent(provider))
     }
 
     private static func issue(_ error: any Error) -> AIProviderIssue {

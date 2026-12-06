@@ -44,6 +44,7 @@ public enum IntelligenceCopy {
         case .rateLimited(let retryAfter): rateLimit(name, retryAfter)
         case .modelUnavailable(let model): "The model \(model) is not available. Choose another model."
         case .imagesNotSupported: "\(name) cannot read images, so nothing was sent."
+        case .imageConsentNeeded: "Sending pictures to \(name) has not been allowed yet, so nothing was sent."
         case .serviceError(let code): "\(name) could not complete the request (\(code))."
         }
     }
@@ -129,6 +130,7 @@ public enum IntelligenceCopy {
         case .rateLimited: "rateLimited"
         case .modelUnavailable: "modelUnavailable"
         case .imagesNotSupported: "imagesNotSupported"
+        case .imageConsentNeeded: "imageConsentNeeded"
         case .serviceError(let code): "serviceError \(code)"
         }
     }

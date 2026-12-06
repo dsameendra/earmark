@@ -17,9 +17,10 @@ public enum AIProviderID: String, Codable, Sendable, CaseIterable, Hashable {
     public var usesCommandLine: Bool { self == .claudeCode || self == .codex }
     /// The user signs in with a browser and Earmark keeps the tokens.
     public var usesSignIn: Bool { self == .chatGPTPlan }
-    /// Whether the backend can be given an image with a chat question. False until a backend is written to send one: a request
-    /// that carries images for a provider where this is false fails with `imagesNotSupported` and sends nothing.
-    public var canReadImages: Bool { false }
+    /// Whether the backend sends the picture itself with a chat question (SCR-028): the Claude API and the OpenAI API. For every
+    /// other provider (Apple Intelligence, Claude Code, Codex, Sign in with ChatGPT) Earmark reads the text in the picture on
+    /// this Mac and sends that text, labelled; the picture stays here.
+    public var canReadImages: Bool { self == .claudeAPI || self == .openAIAPI }
 }
 
 /// What the AI is used for. The user chooses a provider for each.
@@ -58,6 +59,8 @@ public enum AIProviderIssue: Sendable, Equatable {
     case modelUnavailable(String)
     /// The request carries an image (a screen or a slide) and this provider cannot take one. Nothing was sent.
     case imagesNotSupported
+    /// The provider sends pictures and the user has not allowed that for it yet (SCR-028). Nothing was sent.
+    case imageConsentNeeded
     /// The service failed. Carries a status code or request ID only, never response text.
     case serviceError(code: String)
 }
@@ -77,6 +80,21 @@ public struct AIConsent: Codable, Sendable, Hashable {
         self.version = version
         self.grantedAt = grantedAt
         self.allowsAutomaticSummaries = allowsAutomaticSummaries
+    }
+}
+
+/// The user's separate approval to send pictures (a screen or a slide) to one provider that reads them (SCR-028). It does not
+/// change `AIConsent`, so text consent given before pictures existed stays valid.
+public struct AIImageConsent: Codable, Sendable, Hashable {
+    /// Raised when what is disclosed about pictures changes materially.
+    public static let currentVersion = 1
+    public var provider: AIProviderID
+    public var version: Int
+    public var grantedAt: Date
+    public init(provider: AIProviderID, version: Int = AIImageConsent.currentVersion, grantedAt: Date = Date()) {
+        self.provider = provider
+        self.version = version
+        self.grantedAt = grantedAt
     }
 }
 
@@ -187,6 +205,8 @@ public enum AISettingsKey {
         "intelligence.model.\(provider.rawValue).\(purpose.rawValue)"
     }
     public static func consent(_ provider: AIProviderID) -> String { "intelligence.consent.\(provider.rawValue)" }
+    /// `AIImageConsent`: the separate approval to send pictures to a provider that reads them (SCR-028).
+    public static func imageConsent(_ provider: AIProviderID) -> String { "intelligence.imageConsent.\(provider.rawValue)" }
     public static func executable(_ provider: AIProviderID) -> String { "intelligence.executable.\(provider.rawValue)" }
     public static func summaryMadeBy(_ transcript: TranscriptID) -> String { "intelligence.madeBy.summary.\(transcript.description)" }
     public static func chatMadeBy(_ transcript: TranscriptID) -> String { "intelligence.madeBy.chat.\(transcript.description)" }
@@ -216,18 +236,22 @@ public struct AIFeatures: Sendable, Equatable {
     }
 }
 
-/// An image a chat question may carry (a screen capture or a slide), so the question can be about what is shown. Not used yet:
-/// `ChatRequest.images` is always empty until a later batch adds the controls. The seam is here so that backends and the consent
-/// text already treat an image as something that leaves the Mac (SCR-026).
+/// A picture a chat question carries (a screen capture or a slide), so the question can be about what is shown (SCR-028). It is
+/// sent as a picture only to a provider with `canReadImages` and the user's picture consent; for every other provider the text
+/// read from it on this Mac is sent instead and the picture stays here.
 public struct AIImageAttachment: Sendable, Hashable {
     public enum Kind: String, Codable, Sendable { case screen, slide }
     public var kind: Kind
+    /// The encoded picture. The name is from SCR-026; it holds JPEG bytes when `mediaType` says so.
     public var png: Data
+    /// `image/png` or `image/jpeg`.
+    public var mediaType: String
     /// Words for the user ("Slide 3"), never sent to the provider as instructions.
     public var label: String
-    public init(kind: Kind, png: Data, label: String) {
+    public init(kind: Kind, png: Data, label: String, mediaType: String = "image/png") {
         self.kind = kind
         self.png = png
         self.label = label
+        self.mediaType = mediaType
     }
 }

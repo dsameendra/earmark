@@ -98,8 +98,8 @@ extension IntelligenceCopy {
 }
 
 extension IntelligenceCopy {
-    /// What the consent sheet lists under "Leaves this Mac". Images are listed only for a provider that could be sent one, so the
-    /// list is true today (no backend reads images) and stays true when a later batch adds them.
+    /// What the consent sheet lists under "Leaves this Mac". The picture line appears only for a provider that is sent pictures
+    /// (SCR-028); the others are sent text read from the picture on this Mac, which the transcript line already covers.
     public static func leavesMacLines(for provider: AIProviderID) -> [String] {
         var lines = [
             "Transcript text and speaker names",
@@ -107,15 +107,22 @@ extension IntelligenceCopy {
             "Chat questions, earlier answers and the summary",
             "Earmark\u{2019}s instructions to the model",
         ]
-        if provider.canReadImages { lines.append("Screens or slides you attach to a chat question, as images") }
+        if provider.canReadImages { lines.append("A picture of the recorded window or a slide, only when you attach one") }
         return lines
     }
 
-    /// What never leaves: images are named here only while no backend can send one.
+    /// What never leaves. For a provider sent pictures this is the amended list (SCR-028).
     public static func neverLeavesLine(for provider: AIProviderID) -> String {
         provider.canReadImages
-            ? "Audio, video and your other recordings. Attached files stay on this Mac except the text read from them."
-            : "Audio, video, slide images and attached files themselves. Your other recordings."
+            ? "Audio and video recordings. Anything outside the recorded window, such as the rest of your display. Pictures you did not attach."
+            : "Audio, video, slide images and attached files themselves. Your other recordings. A screen or slide you attach to a question stays here: only the text read from it is sent."
+    }
+
+    /// Said on the consent sheet of a provider that reads pictures: this replaces what earlier versions said.
+    public static func amendedConsentNote(for provider: AIProviderID) -> String? {
+        provider.canReadImages
+            ? "Earlier approval covered text only. The first time you attach a picture, Earmark asks again. This replaces \u{201C}slide images and attached files never leave this Mac\u{201D}."
+            : nil
     }
 }
 

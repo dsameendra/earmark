@@ -343,11 +343,13 @@ struct ProviderWordingTests {
         }
     }
 
-    @Test func noProviderReadsImagesYetSoTheConsentListNamesNone() {
+    @Test func onlyTheAPIProvidersAreSentPicturesAndOnlyTheirConsentListNamesThem() {
         for provider in AIProviderID.allCases {
-            #expect(!provider.canReadImages)
-            #expect(!IntelligenceCopy.leavesMacLines(for: provider).contains { $0.contains("images") })
-            #expect(IntelligenceCopy.neverLeavesLine(for: provider).contains("slide images"))
+            let sent = provider == .claudeAPI || provider == .openAIAPI
+            #expect(provider.canReadImages == sent)
+            #expect(IntelligenceCopy.leavesMacLines(for: provider).contains { $0.contains("picture") } == sent)
+            #expect(IntelligenceCopy.neverLeavesLine(for: provider).contains("slide images") == !sent)
+            #expect((IntelligenceCopy.amendedConsentNote(for: provider) != nil) == sent)
         }
     }
 

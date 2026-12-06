@@ -58,6 +58,13 @@ public struct ProviderEnvironment: Sendable {
         return stored
     }
 
+    /// The user's approval to send pictures to `provider`, given separately from the text consent (SCR-028).
+    func imageConsent(_ provider: AIProviderID) async -> AIImageConsent? {
+        let stored = await settings?.value(for: AISettingsKey.imageConsent(provider), as: AIImageConsent.self)
+        guard let stored, stored.provider == provider, stored.version == AIImageConsent.currentVersion else { return nil }
+        return stored
+    }
+
     private func model(_ provider: AIProviderID, _ purpose: IntelligencePurpose) async -> String? {
         let stored = await settings?.value(for: AISettingsKey.model(provider, purpose), as: String.self)
         return stored ?? ModelCatalog.suggested(provider)

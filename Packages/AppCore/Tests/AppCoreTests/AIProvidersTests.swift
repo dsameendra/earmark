@@ -36,6 +36,6 @@ struct AIProvidersTests {
         #expect(!AIFeatures(enabled: [.codex]).allows(.claudeCode))
         #expect(AIFeatures(enabled: [.chatGPTPlan]).allows(.chatGPTPlan))
         #expect(!AIFeatures(enabled: [.codex]).allows(.chatGPTPlan))
-        #expect(AIProviderID.chatGPTPlan.usesSignIn && !AIProviderID.chatGPTPlan.usesAPIKey && !AIProviderID.chatGPTPlan.canReadImages)
+        #expect(AIProviderID.chatGPTPlan.usesSignIn && !AIProviderID.chatGPTPlan.usesAPIKey && !AIProviderID.chatGPTPlan.canReadImages && AIProviderID.claudeAPI.canReadImages && AIProviderID.openAIAPI.canReadImages && !AIProviderID.apple.canReadImages)
     }
 }

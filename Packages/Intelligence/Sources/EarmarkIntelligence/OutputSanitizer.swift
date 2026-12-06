@@ -9,8 +9,8 @@ enum OutputSanitizer {
         var out = replace(definition, in: text, with: "")
         // Whatever a definition could still be (a list ordinal in front, an entity-encoded scheme) stops being one, and a
         // reference link `[text][label]` stops being one, so nothing can resolve to a target.
-        out = replace(labelColon, in: out, with: "$1 :")
-        out = out.replacingOccurrences(of: "][", with: "] [")
+        out = neutralizeDefinitions(out)
+        out = splitReferenceLinks(out)
         // Removing one tag can join the pieces of another.
         while true {
             let next = replace(htmlTag, in: out, with: "")
@@ -25,10 +25,49 @@ enum OutputSanitizer {
     /// `[label]: https://…`. A timestamped line such as `[12:52]: Ana agreed` is not one.
     private static let definition = #"(?im)^[ \t>*+\-]*\[[^\]\n]+\]:[ \t]*(?:\n[ \t]*)?<?(?:[a-z][a-z0-9+.\-]*://|//|www\.|mailto:|data:|javascript:|file:|tel:).*$"#
     /// Any line that starts `[label]:` after quote, list or ordinal marks. A timestamp label (`[12:52]:`) is left alone.
-    private static let labelColon = #"(?m)^((?:[ \t>*+\-]|\d{1,9}[.)])*\[(?![\d:.\- ]+\])[^\]\n]+\]):"#
+    private static let definitionLine = #"^((?:[ \t>*+\-]|\d{1,9}[.)])*\[(?![\d:.\- ]+\])[^\]\n]+\]):(.*)$"#
+    /// `[text][label]` that starts a word, not an index such as `a[i][j]`; the first bracket pair is the one that must not join.
+    private static let referenceLink = #"(?<![\w)\]])(\[[^\[\]\n]*\])\["#
     private static let htmlTag =
         #"(?i)</?(?:a|img|image|iframe|frame|script|link|source|video|audio|object|embed|svg|form|input|button|meta|style|base|area|picture)(?=[\s/>]|$)[^>\n]*>?"#
     private static let autolink = #"<((?:[A-Za-z][A-Za-z0-9+.\-]{1,31}:|www\.)[^<>\s]*|[^<>\s@]+@[^<>\s@]+\.[^<>\s@]+)>"#
+
+    /// A line `[label]: target` could be a definition a reference link resolves to: the colon is pulled away from the label so it is
+    /// not one. A line such as `[Ana]: hello` has no target in it and stays as written.
+    private static func neutralizeDefinitions(_ text: String) -> String {
+        guard let regex = try? NSRegularExpression(pattern: definitionLine) else { return text }
+        let lines = text.components(separatedBy: "\n")
+        var out: [String] = []
+        for (index, line) in lines.enumerated() {
+            let range = NSRange(line.startIndex..., in: line)
+            guard let match = regex.firstMatch(in: line, range: range), let rest = Range(match.range(at: 2), in: line) else {
+                out.append(line)
+                continue
+            }
+            let remainder = String(line[rest])
+            let next = index + 1 < lines.count ? lines[index + 1] : ""
+            // A destination may sit on the next line, so an empty remainder counts.
+            let hasTarget = remainder.trimmingCharacters(in: .whitespaces).isEmpty ? !next.isEmpty : mayBeTarget(remainder)
+            out.append(hasTarget ? regex.stringByReplacingMatches(in: line, range: range, withTemplate: "$1 :$2") : line)
+        }
+        return out.joined(separator: "\n")
+    }
+
+    /// Reference links `[text][label]` stop being links; indexing such as `a[i][j]` is left alone.
+    private static func splitReferenceLinks(_ text: String) -> String {
+        var out = text
+        while true {
+            let next = replace(referenceLink, in: out, with: "$1 [")
+            if next == out { return out }
+            out = next
+        }
+    }
+
+    private static func mayBeTarget(_ remainder: String) -> Bool {
+        let first = remainder.trimmingCharacters(in: CharacterSet(charactersIn: " \t<")).split(separator: " ").first.map(String.init) ?? ""
+        if first.contains("&") { return true }
+        return looksLikeTarget(first)
+    }
 
     private static func replace(_ pattern: String, in text: String, with template: String) -> String {
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }

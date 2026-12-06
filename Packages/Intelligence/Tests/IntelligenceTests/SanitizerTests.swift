@@ -56,6 +56,7 @@ struct SanitizerTests {
     @Test(arguments: [
         "Ana agreed [12:52]", "[12:52]: Ana agreed to ship", "- [ ] Ana: send notes", "Use List<String> and a < b > c",
         "## Summary\n- done [1:02:03]", "Visit https://example.com for details",
+        "Read grid[i][j] and cells[row][col] in the loop", "[Ana]: hello", "- [Ben]: sounds good to me",
     ])
     func ordinaryTextIsUntouched(_ text: String) {
         #expect(OutputSanitizer.clean(text) == text)

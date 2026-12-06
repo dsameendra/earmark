@@ -235,3 +235,73 @@ public enum PackSize {
         return "\(shown) \(units[unit])"
     }
 }
+
+// MARK: - Tree for the preview
+
+/// One line of "What will be saved": the folder or archive, folders inside it, and files, with sizes.
+public struct PackTreeRow: Sendable, Hashable, Identifiable {
+    public var id: String
+    public var depth: Int
+    public var name: String
+    public var isFolder: Bool
+    /// The root row is the folder or the .zip.
+    public var isRoot: Bool
+    public var isArchive: Bool
+    public var bytes: Int64
+    /// A folded run of many files ("410 more pictures").
+    public var isSummary: Bool
+}
+
+extension PackPlan {
+    /// The preview tree. A folder with more than `fold` files shows its first two and one line for the rest.
+    public func treeRows(fold: Int = 8) -> [PackTreeRow] {
+        guard !files.isEmpty else { return [] }
+        var rows: [PackTreeRow] = []
+        if isSingleFile, let file = files.first {
+            return [PackTreeRow(id: file.path, depth: 0, name: file.path, isFolder: false, isRoot: true, isArchive: false, bytes: file.estimatedBytes, isSummary: false)]
+        }
+        rows.append(
+            PackTreeRow(
+                id: "/", depth: 0, name: container == .zip ? rootName + ".zip" : rootName, isFolder: true, isRoot: true,
+                isArchive: container == .zip, bytes: estimatedBytes, isSummary: false))
+        // Files grouped by their folder, folders in first-seen order, files before sub-folders.
+        func build(_ prefix: [String], _ entries: [(parts: [String], file: PackPlanFile)], depth: Int) {
+            var folderOrder: [String] = []
+            var byFolder: [String: [(parts: [String], file: PackPlanFile)]] = [:]
+            var direct: [(parts: [String], file: PackPlanFile)] = []
+            for entry in entries {
+                if entry.parts.count == 1 {
+                    direct.append(entry)
+                } else {
+                    let head = entry.parts[0]
+                    if byFolder[head] == nil { folderOrder.append(head) }
+                    byFolder[head, default: []].append((Array(entry.parts.dropFirst()), entry.file))
+                }
+            }
+            let shown = direct.count > fold ? Array(direct.prefix(2)) : direct
+            for entry in shown {
+                rows.append(
+                    PackTreeRow(
+                        id: entry.file.path, depth: depth, name: entry.parts[0], isFolder: false, isRoot: false, isArchive: false,
+                        bytes: entry.file.estimatedBytes, isSummary: false))
+            }
+            if direct.count > fold {
+                let rest = direct.dropFirst(2)
+                rows.append(
+                    PackTreeRow(
+                        id: "\(prefix.joined(separator: "/"))#more", depth: depth, name: "\(rest.count) more files", isFolder: false, isRoot: false,
+                        isArchive: false, bytes: rest.reduce(0) { $0 + $1.file.estimatedBytes }, isSummary: true))
+            }
+            for folder in folderOrder {
+                let inner = byFolder[folder] ?? []
+                rows.append(
+                    PackTreeRow(
+                        id: (prefix + [folder]).joined(separator: "/") + "/", depth: depth, name: folder, isFolder: true, isRoot: false,
+                        isArchive: false, bytes: inner.reduce(0) { $0 + $1.file.estimatedBytes }, isSummary: false))
+                build(prefix + [folder], inner, depth: depth + 1)
+            }
+        }
+        build([], files.map { ($0.path.components(separatedBy: "/"), $0) }, depth: 1)
+        return rows
+    }
+}

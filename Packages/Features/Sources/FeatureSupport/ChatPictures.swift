@@ -101,6 +101,16 @@ public struct ChatPictureStore: Sendable {
         return nil
     }
 
+    /// The stored picture's file; nil when it is gone. Used by Export, which copies it only when the user includes pictures.
+    public func url(of message: ChatMessageID, in transcript: TranscriptID) async -> URL? {
+        let folder = await folder(of: transcript)
+        for ext in ["jpg", "png"] {
+            let url = folder.appending(path: "\(Self.name(message)).\(ext)")
+            if FileManager.default.fileExists(atPath: url.path) { return url }
+        }
+        return nil
+    }
+
     /// Clear chat: every picture of one conversation.
     public func clear(_ transcript: TranscriptID) async {
         try? FileManager.default.removeItem(at: await folder(of: transcript))

@@ -53,6 +53,7 @@ private struct EditorContent: View {
     @State private var activeTool: EditorTool?
     @State private var toolAnchor: ToolAnchor = .toolbar
     @State private var showExport = false
+    @State private var pack: ExportPackModel?
     @State private var playerWindow: PlayerWindowController?
     @FocusState private var findFocused: Bool
     @FocusState private var listFocused: Bool
@@ -86,6 +87,19 @@ private struct EditorContent: View {
         _export = State(initialValue: EditorExportModel(editor: model))
     }
 
+    /// Builds the Export sheet's model from what the editor shows now (edits, speakers, timestamps, language).
+    private func openExport() {
+        export.adoptViewState()
+        guard let transcript = model.transcript else { return }
+        let document = TranscriptDocument(transcript: transcript, segments: model.segments)
+        let services = services
+        let next = ExportPackModel(
+            transcriptIDs: [transcript.id], settings: services.settings,
+            load: { [await ExportPackSource.meeting(document, services: services)] })
+        next.adoptViewOptions(export.options)
+        pack = next
+    }
+
     var body: some View {
         withTools(lifecycle(editorSurface))
     }
@@ -112,7 +126,7 @@ private struct EditorContent: View {
             .onChange(of: model.listFocusToken) { listFocused = true }
             .onChange(of: model.editingSegmentID) { if model.editingSegmentID == nil { listFocused = true } }
             .onChange(of: activeTool) { if activeTool == nil { listFocused = true } }
-            .onChange(of: showExport) { if showExport { export.adoptViewState() } else { listFocused = true } }
+            .onChange(of: showExport) { if showExport { openExport() } else { listFocused = true } }
             .onChange(of: model.translationChoice) { find.refresh() }
             .onAppear { PlayerZoomRegistry.shared.activate(model.playback.zoom) }
             // The shared session's player replaces the editor's private one once it loads; View > Zoom must follow it.
@@ -135,7 +149,9 @@ private struct EditorContent: View {
     /// The export sheet and the tool popovers.
     private func withTools(_ content: some View) -> some View {
         content
-            .sheet(isPresented: $showExport) { ExportSheet(export: export) { showExport = false }.dsEntrance() }
+            .sheet(isPresented: $showExport) {
+                if let pack { ExportPackSheet(model: pack) { showExport = false }.dsEntrance() }
+            }
             // The More menu sits at the trailing window edge, where a popover centred on it would hang outside the window. Its panels
             // open from an anchor just inside the edge instead, directly under the toolbar button.
             .overlay(alignment: .topTrailing) {

@@ -572,3 +572,21 @@ private final class Counter: @unchecked Sendable {
         #expect(PackSize.text(1_800_000_000) == "1.8 GB")
     }
 }
+
+@Suite struct PackTreeTests {
+    @Test func treeShowsRootFoldersAndFoldsLongRuns() async throws {
+        let root = try PackFixture.scratch()
+        let deck = try PackFixture.imageDeck(root, origin: .captured, title: "Captured automatically", count: 12, times: true)
+        var choices = ExportPackChoices()
+        choices.included = [.transcript, .slidesCaptured]
+        choices.capturedSlidesFormat = .images
+        let plan = try await ExportPackPlanner.plan(meetings: [PackFixture.meeting(decks: [deck])], choices: choices, policy: PackFixture.policy)
+        let rows = plan.treeRows()
+        #expect(rows.first?.name == "Release planning 2026-12-06")
+        #expect(rows.first?.isRoot == true)
+        #expect(rows.map(\.name).prefix(4) == ["Release planning 2026-12-06", "Transcript.md", "Slides", "Slides captured"])
+        #expect(rows.last?.isSummary == true)
+        #expect(rows.last?.name == "10 more files")
+        #expect(rows.first?.bytes == plan.estimatedBytes)
+    }
+}

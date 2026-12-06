@@ -180,6 +180,10 @@ public enum SettingsKey {
     public static let intelligenceIncludeFiles = "intelligence.includeFiles"
     /// `Bool`; chat conversations are kept with the transcript (default true).
     public static let intelligenceKeepChat = "intelligence.keepChat"
+    /// `ExportPackChoices`; what the Export sheet remembers (never names or places) (N6, SCR-029).
+    public static let exportPackChoices = "export.pack.choices"
+    /// `Bool`; the Export sheet opens the way it was left (default true).
+    public static let exportPackRemember = "export.pack.remember"
     /// `Bool`; Export includes the notes page (default false).
     public static let exportIncludeNotes = "export.includeNotes"
     /// `Bool`; first-run onboarding was completed or skipped (ONB-AC-01). Setting it to `false` shows the welcome flow again.

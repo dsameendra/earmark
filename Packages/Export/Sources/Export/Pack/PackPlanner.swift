@@ -23,7 +23,7 @@ public struct PackPolicy: Sendable {
     }
 }
 
-enum PackNaming {
+public enum PackNaming {
     /// `base` made unique against `taken` (case-insensitive) with ` (2)`, ` (3)`. A dot in a folder name is not an extension.
     static func unique(_ base: String, taken: inout Set<String>) -> String {
         var candidate = base
@@ -36,7 +36,7 @@ enum PackNaming {
         return candidate
     }
 
-    static func dayText(_ date: Date, calendar: Calendar) -> String {
+    public static func dayText(_ date: Date, calendar: Calendar) -> String {
         let c = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }

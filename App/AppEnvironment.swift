@@ -317,6 +317,7 @@ final class AppEnvironment {
         services.captureFeatures = captureFeatures
         services.audioApps = AudioAppDirectory()
         services.videoPicker = meetings.videoPicker
+        services.connectionSignals = meetings.signals
         services.workspace = makeWorkspace(database: database, settings: settings)
         // Live transcription has priority over chat.
         services.workspace.transcriptionBehind = { [session = live.session] in session.transcriptionBehind() }

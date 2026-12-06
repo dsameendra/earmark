@@ -348,6 +348,8 @@ public enum ConnectionResumeText {
         return String(format: "%d:%02d", total / 60, total % 60)
     }
 
+    /// "3:04 was not recorded."
+    public static func notRecorded(seconds: Int) -> String { "\(timeLeft(TimeInterval(seconds))) was not recorded." }
     public static func waitingFor(_ app: String) -> String { "Waiting for \(app)" }
     public static let resumed = "Back in the call. Same meeting resumed."
     public static func gapNote(_ seconds: TimeInterval) -> String { "Connection lost, \(timeLeft(seconds)) not recorded" }

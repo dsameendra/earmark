@@ -28,6 +28,8 @@ struct MeetingRuntime: Sendable {
     let recordingsRoot: @Sendable () async -> URL
     /// The system content picker, when its flag is on.
     let videoPicker: SystemVideoPicker?
+    /// What tells a lost connection from the end of a call (N5).
+    let signals: SystemConnectionSignals
 }
 
 enum MeetingRuntimeFactory {
@@ -40,8 +42,9 @@ enum MeetingRuntimeFactory {
         let policies = MeetingPolicyStore(store: settings)
         let targets = MeetingCaptureTargets()
         // The end grace follows each app's policy (default 15 s), read when a meeting goes quiet.
+        let probe = CoreAudioMeetingProbe(context: AccessibilityMeetingContext(), attribution: AudioAppDirectory())
         let detector = ProbeMeetingDetector(
-            probe: CoreAudioMeetingProbe(context: AccessibilityMeetingContext(), attribution: AudioAppDirectory()),
+            probe: probe,
             config: MeetingDetectorConfig(endGrace: { app in await policies.policy(for: app).autoStopGraceSeconds }))
         let root: @Sendable () async -> URL = { await recordingsRoot(settings: settings) }
         let controller = MeetingSessionController(
@@ -65,7 +68,8 @@ enum MeetingRuntimeFactory {
             permissions: permissions, settings: settings, recordingsRoot: root, models: models,
             transcripts: database.transcripts, media: database.media)
         return MeetingRuntime(
-            detector: detector, controller: controller, capture: capture, recordingsRoot: root, videoPicker: videoPicker)
+            detector: detector, controller: controller, capture: capture, recordingsRoot: root, videoPicker: videoPicker,
+            signals: SystemConnectionSignals(probe: probe))
     }
 
     /// The quality setting as the recorder encodes it.
@@ -472,6 +476,8 @@ final class MeetingCaptureAdapter: MeetingCapturing, Sendable {
     }
 
     func setTitle(_ title: String?) async { await controller.rename(title) }
+    func connectionLost(reason: ConnectionLossReason) async { await controller.connectionLost(reason: reason.rawValue) }
+    func connectionResumed() async { await controller.connectionResumed() }
     func videoStates() -> AsyncStream<MeetingVideoState> { videoBus.stream(initial: video.withLock { $0 }) }
     func setVideo(_ on: Bool) async {
         if on, needsBrowser(detail.withLock { $0.source }) { return }

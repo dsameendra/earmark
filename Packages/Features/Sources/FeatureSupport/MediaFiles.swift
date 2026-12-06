@@ -57,9 +57,19 @@ public struct AttachmentPurge: Sendable {
     /// attachment, not by transcript: a meeting's final transcript keeps files stored under its live draft's folder.
     func removeFiles(purging ids: [TranscriptID]) async {
         let stored = await paths(ids)
-        guard !stored.isEmpty else { return }
         let base = await root()
         let fm = FileManager.default
+        // The pictures attached to chat questions (SCR-028) go with their transcript, whether or not it had files.
+        for id in ids {
+            let chat = ChatPictureStore.folder(in: base, of: id)
+            guard fm.fileExists(atPath: chat.path) else { continue }
+            try? fm.removeItem(at: chat)
+            let parent = chat.deletingLastPathComponent()
+            if let left = try? fm.contentsOfDirectory(atPath: parent.path), left.allSatisfy({ $0 == ".DS_Store" }) {
+                try? fm.removeItem(at: parent)
+            }
+        }
+        guard !stored.isEmpty else { return }
         for relative in stored where MediaFiles.isSafe(relative) {
             let parts = relative.split(separator: "/")
             guard parts.count >= 2 else { continue }

@@ -166,6 +166,8 @@ public final class WorkspaceModel {
         }
         if !choices.contains(summariesRoute.provider) { choices.append(summariesRoute.provider) }
         writeWithChoices = choices
+        chat.chatRoute = chatRoute
+        await chat.refreshPictureConsent()
         chat.appleCanTakeOver = appleCanTakeOver
         notes.appleCanTakeOver = appleCanTakeOver
         files.appleCanTakeOver = appleCanTakeOver
@@ -323,6 +325,62 @@ public final class WorkspaceModel {
 
     public func openDraft() {
         if let draft = notice?.notesLeftOn { onSuperseded(draft) }
+    }
+
+    // MARK: Attaching a screen or a slide to a question (SCR-028)
+
+    /// The current picture of the recorded window (a running meeting) or the frame at the playhead (a recording with video), as
+    /// PNG; nil when there is none. Set by the page that hosts this one. Only the recorded window: never the whole display.
+    @ObservationIgnored public var screenFrame: @MainActor () async -> Data? = { nil }
+    /// Why the screen cannot be attached right now, in words, or nil when it can. Read in a view body, so it may read observable
+    /// state of the host.
+    @ObservationIgnored public var screenUnavailableReason: @MainActor () -> String? = { "This recording has no video." }
+    /// Slides that can be attached: a deck with at least one page.
+    public var attachableDecks: [Attachment] { files.slideDecks.filter { $0.pageCount > 0 } }
+    public private(set) var isAttachingPicture = false
+
+    /// Why nothing can be attached, or nil when the screen or a slide can.
+    public var attachDisabledReason: String? {
+        guard screenUnavailableReason() != nil, attachableDecks.isEmpty else { return nil }
+        return isLive
+            ? "Turn on video to attach the screen, or add slides to attach one."
+            : "This recording has no video. Add slides to attach one."
+    }
+
+    /// "Screen at 12:48" in a running meeting, "Frame at 12:11" in a recording.
+    private func screenLabel() -> String {
+        let prefix = isLive ? "Screen at" : "Frame at"
+        guard let time = currentTime() else { return isLive ? "Screen now" : "Frame" }
+        return "\(prefix) \(NotesModel.timestamp(time).trimmingCharacters(in: CharacterSet(charactersIn: "[]")))"
+    }
+
+    public func attachScreen() async {
+        guard !isAttachingPicture else { return }
+        if let reason = screenUnavailableReason() {
+            chat.noteAttachFailure(reason)
+            return
+        }
+        isAttachingPicture = true
+        defer { isAttachingPicture = false }
+        let label = screenLabel()
+        guard let frame = await screenFrame() else {
+            chat.noteAttachFailure("The video has no picture yet. Try again in a moment.")
+            return
+        }
+        chat.attach(frame, kind: .screen, label: label)
+    }
+
+    /// A slide of `deck` as the picture of the next question.
+    public func attachSlide(of deck: Attachment, page: Int) async {
+        guard !isAttachingPicture else { return }
+        isAttachingPicture = true
+        defer { isAttachingPicture = false }
+        guard let location = await files.location(of: deck), let data = SlideSource(attachment: deck, location: location).pictureData(at: page)
+        else {
+            chat.noteAttachFailure("That slide could not be read, so nothing was attached.")
+            return
+        }
+        chat.attach(data, kind: .slide, label: "Slide \(page + 1)")
     }
 
     // MARK: Summarise gating

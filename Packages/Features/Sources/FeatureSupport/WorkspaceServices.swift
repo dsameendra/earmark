@@ -66,6 +66,8 @@ public struct WorkspaceServices: Sendable {
     public var files: (any AttachmentFileManaging)?
     public let events: WorkspaceEvents
     public let sessions = WorkspaceSessions()
+    /// The pictures attached to chat questions, kept with the chat (SCR-028); `nil` where nothing is kept on disk (previews).
+    public var chatPictures: ChatPictureStore?
     /// Deletes attached files when a transcript is permanently deleted; `nil` where there are no files on disk.
     public var attachmentPurge: AttachmentPurge?
     /// Whether live transcription is falling behind, starting with the current answer. Chat waits while it is, so

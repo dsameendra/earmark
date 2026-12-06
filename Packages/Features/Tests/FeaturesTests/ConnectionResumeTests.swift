@@ -239,4 +239,33 @@ struct ConnectionResumeTests {
         let w = ConnectionWaiting(reason: .networkDown, since: Date(), deadline: Date(), callEnded: true, asleep: false, window: 600)
         #expect(ConnectionResumeText.detail(w, app: "Zoom").contains("Zoom"))
     }
+
+    @Test func keepRecordingAfterTheEndOfASleepWaitClosesTheGap() {
+        var m = ConnectionResumeMachine()
+        _ = m.apply(.willSleep, at: at(0))
+        _ = m.apply(.didWake, at: at(3600))
+        let ended = m.apply(.callEnded, at: at(3601))
+        #expect(ended.contains { if case .beginStopCountdown = $0 { true } else { false } })
+        let kept = m.apply(.keepRecording, at: at(3610))
+        guard case .resumed(let gap)? = kept.first else { Issue.record("gap left open"); return }
+        #expect(gap.end == at(3610))
+        #expect(m.apply(.keepRecording, at: at(3620)).isEmpty)
+    }
+
+    @Test func callComingBackAfterAnEndedSleepWaitResumes() {
+        var m = ConnectionResumeMachine()
+        _ = m.apply(.willSleep, at: at(0))
+        _ = m.apply(.didWake, at: at(60))
+        _ = m.apply(.callEnded, at: at(61))
+        let back = m.apply(.callStarted, at: at(70))
+        #expect(back.contains { if case .resumed = $0 { true } else { false } })
+    }
+
+    @Test func aWakeReportsTheUnchangedAudioAgain() {
+        var reporter = AppActivityReporter()
+        #expect(reporter.report(running: true, audio: true, inCall: false).count == 3)
+        #expect(reporter.report(running: true, audio: true, inCall: false).isEmpty)
+        reporter.forget()
+        #expect(reporter.report(running: true, audio: true, inCall: false).contains(.appAudio(active: true)))
+    }
 }

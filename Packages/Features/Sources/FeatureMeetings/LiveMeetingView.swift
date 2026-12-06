@@ -70,7 +70,7 @@ struct MeetingWarnings: View {
                 Text("Meeting ended, stopping in \(left) s").font(DSTypography.body).monospacedDigit()
             }
             Spacer(minLength: DSSpacing.sm)
-            Button("Keep recording") { model.keepRecordingAfterEnd() }
+            Button("Keep recording") { Task { await model.keepRecordingAfterEnd() } }
                 .accessibilityIdentifier("meetings.current.keepRecording")
         }
         .padding(DSSpacing.md)

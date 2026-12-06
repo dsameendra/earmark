@@ -1149,10 +1149,12 @@ public final class MeetingsModel {
     }
 
     /// "Keep recording": cancels the countdown and turns auto-stop off for the rest of this capture.
-    public func keepRecordingAfterEnd() {
+    public func keepRecordingAfterEnd() async {
         guard captureState.isActive else { return }
         keepRecording = true
         cancelEnding()
+        // A gap left open by the lost call ends here, so video and the transcript are not left waiting for a call.
+        await receive(.keepRecording)
     }
 
     // MARK: Connection loss and resume (N5)
@@ -1254,8 +1256,14 @@ public final class MeetingsModel {
         tickTask = Task { [weak self] in
             do { try await sleep(remaining) } catch { return }
             guard !Task.isCancelled else { return }
-            await self?.receive(.tick)
+            await self?.tickFired()
         }
+    }
+
+    /// The sleep ran on a clock that is not the one the deadline counts on, so the deadline may still be ahead: wait again.
+    private func tickFired() async {
+        await receive(.tick)
+        if let waiting = connection, !waiting.asleep, waiting.remaining(at: clock()) > 0 { scheduleTick() }
     }
 
     /// "Keep waiting" / "Wait 10 more minutes": a fresh wait, as long as the first.
@@ -1324,7 +1332,7 @@ public final class MeetingsModel {
         case .record: await startCapture(app, mode: .transcribeAndRecord)
         case .transcribeOnly, .alwaysForApp: await startCapture(app, mode: .transcribeOnly)
         case .ignoreThisMeeting, .neverForApp: await dismissDetection(app)
-        case .keepRecording: keepRecordingAfterEnd()
+        case .keepRecording: await keepRecordingAfterEnd()
         case .keepWaiting: await keepWaitingForCall()
         }
     }

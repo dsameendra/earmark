@@ -875,6 +875,32 @@ private final class TestClock: Sendable {
         #expect(r.model.ending?.app == .zoom)
     }
 
+    @Test func keepRecordingAfterAWaitEndedClosesTheGap() async {
+        let r = await rig()
+        r.signals.send(.willSleep)
+        #expect(await eventually { r.model.connection?.reason == .sleep })
+        r.signals.send(.didWake)
+        #expect(await eventually { r.model.connection?.asleep == false })
+        await r.model.handle(ended())
+        #expect(r.model.ending?.app == .zoom)
+        await r.model.keepRecordingAfterEnd()
+        #expect(r.capture.connectionLog.withLock { $0 } == ["lost:sleep", "resumed"])
+        #expect(r.model.resumeNotice != nil)
+        #expect(r.model.ending == nil)
+    }
+
+    @Test func aTickBeforeTheDeadlineWaitsAgain() async {
+        let r = await rig()
+        r.signals.send(.network(up: false))
+        _ = await eventually { !r.model.resumeFacts.networkUp }
+        await r.model.handle(ended())
+        #expect(await eventually { r.sleep.count == 1 })
+        // The sleeping clock ran ahead of the date clock: the deadline is still in the future.
+        r.sleep.fire()
+        #expect(await eventually { r.sleep.count == 1 })
+        #expect(r.model.connection != nil)
+    }
+
     @Test func quittingWhileWaitingLosesNothing() async {
         let r = await rig()
         r.signals.send(.network(up: false))

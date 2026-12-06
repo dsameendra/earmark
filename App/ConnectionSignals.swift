@@ -5,6 +5,7 @@ import FeatureSupport
 import Foundation
 import Meetings
 import Network
+import os
 
 /// The facts that tell a lost connection from the end of a call (N5): network reachability, the app's process and audio,
 /// sleep and wake, and the default output device. Nothing here reads audio or the network's traffic.
@@ -17,6 +18,14 @@ struct SystemConnectionSignals: ConnectionSignaling {
             monitor.pathUpdateHandler = { path in continuation.yield(.network(up: path.status == .satisfied)) }
             monitor.start(queue: DispatchQueue(label: "earmark.connection.path"))
 
+            let reporter = OSAllocatedUnfairLock(initialState: AppActivityReporter())
+            let probe = probe
+            let report: @Sendable (AppAudioActivity) -> Void = { now in
+                let signals = reporter.withLock {
+                    $0.report(running: now.isAppRunning, audio: now.micInput || now.audioOutput, inCall: now.helperPresent)
+                }
+                for signal in signals { continuation.yield(signal) }
+            }
             let center = NSWorkspace.shared.notificationCenter
             let observers = ObserverBox(
                 [
@@ -25,20 +34,16 @@ struct SystemConnectionSignals: ConnectionSignaling {
                     },
                     center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: nil) { _ in
                         continuation.yield(.didWake)
+                        // Flags that stayed the same across the sleep are still news: look again and say everything.
+                        Task {
+                            reporter.withLock { $0.forget() }
+                            report(await probe.activity(for: app))
+                        }
                     },
                 ])
             let output = DefaultOutputWatcher { continuation.yield(.outputDeviceChanged) }
 
-            let probe = probe
             let follower = Task {
-                var last: AppAudioActivity?
-                func report(_ now: AppAudioActivity) {
-                    if last?.isAppRunning != now.isAppRunning { continuation.yield(.appPresent(now.isAppRunning)) }
-                    let audio = now.micInput || now.audioOutput
-                    if last.map({ $0.micInput || $0.audioOutput }) != audio { continuation.yield(.appAudio(active: audio)) }
-                    if last?.helperPresent != now.helperPresent { continuation.yield(.appInCall(now.helperPresent)) }
-                    last = now
-                }
                 report(await probe.activity(for: app))
                 for await _ in probe.changes() {
                     if Task.isCancelled { return }

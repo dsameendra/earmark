@@ -92,6 +92,8 @@ public struct ConnectionResumeMachine: Sendable, Equatable {
         case keepWaiting
         /// "Stop and Save".
         case userStop
+        /// "Keep recording" while the stop countdown of a lost call runs: the gap closes and the meeting goes on.
+        case keepRecording
         /// The time moved on: expires the wait when its deadline has passed.
         case tick
     }
@@ -185,6 +187,8 @@ public struct ConnectionResumeMachine: Sendable, Equatable {
             return keepWaiting(at: now)
         case .userStop:
             return stopping(at: now)
+        case .keepRecording:
+            return keptRecording(at: now)
         case .tick:
             return tick(at: now)
         }
@@ -256,7 +260,22 @@ public struct ConnectionResumeMachine: Sendable, Equatable {
     private mutating func finish(_ current: ConnectionWaiting, at now: Date) -> [Effect] {
         state = .connected
         let gap = ConnectionGap(start: current.since, end: now, reason: current.origin)
+        // The stop countdown runs now: "Keep recording", "Wait more" or the call coming back all find the gap here.
+        expired = Expired(gap: gap, waiting: current)
         return [.beginStopCountdown(gap)]
+    }
+
+    /// The user keeps the meeting although the call is gone: whatever gap was left open ends now.
+    private mutating func keptRecording(at now: Date) -> [Effect] {
+        if let current = waiting {
+            state = .connected
+            return [.resumed(ConnectionGap(start: current.since, end: now, reason: current.origin))]
+        }
+        guard let kept = expired else { return [] }
+        expired = nil
+        var gap = kept.gap
+        gap.end = now
+        return [.resumed(gap)]
     }
 
     private mutating func sleeping(at now: Date) -> [Effect] {

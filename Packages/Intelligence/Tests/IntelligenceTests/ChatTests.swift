@@ -76,6 +76,7 @@ struct ChatEngineTests {
         var finished: (String, [ChatSource], TimeInterval?)?
         for try await event in engine(model).answer(request: request, material: material) {
             switch event {
+            case .started, .usage: break
             case .partial(let text): partials.append(text)
             case .finished(let text, let sources, let upTo): finished = (text, sources, upTo)
             }
@@ -202,8 +203,8 @@ struct IntelligenceServiceTests {
         await #expect(throws: IntelligenceError.languageNotSupported("si")) {
             for try await _ in s2.answer(ChatRequest(transcriptID: t.id, question: "q", scope: .everything)) {}
         }
-        #expect(await s2.supports(language: "si") == false)
-        #expect(await s2.supports(language: "en"))
+        #expect(await s2.supports(language: "si", for: .chat) == false)
+        #expect(await s2.supports(language: "en", for: .chat))
     }
 
     @Test func chatReadsTheTranscriptAsItStandsOnEveryQuestion() async throws {

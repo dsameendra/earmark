@@ -16,8 +16,10 @@ private final class HeldIntelligence: IntelligenceServicing {
         continuation.yield(.finished(text: text, sources: sources, upTo: 40))
         continuation.finish()
     }
-    func availability() async -> IntelligenceAvailability { .available }
-    func supports(language: LanguageCode?) async -> Bool { true }
+    func route(for purpose: IntelligencePurpose) async -> AIRoute { .apple }
+    func availability(for purpose: IntelligencePurpose) async -> IntelligenceAvailability { .available }
+    func supports(language: LanguageCode?, for purpose: IntelligencePurpose) async -> Bool { true }
+    func estimate(_ request: SummaryRequest) async -> AIEstimate? { nil }
     func summarize(_ request: SummaryRequest) -> AsyncThrowingStream<SummaryEvent, any Error> { base.summarize(request) }
     func summarize(attachment: AppCore.Attachment) -> AsyncThrowingStream<SummaryEvent, any Error> { base.summarize(attachment: attachment) }
     func answer(_ request: ChatRequest) -> AsyncThrowingStream<ChatEvent, any Error> {

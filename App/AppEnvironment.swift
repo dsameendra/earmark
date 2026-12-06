@@ -203,6 +203,8 @@ final class AppEnvironment {
                 settings.reviewedHuggingFaceModels = { try ReviewedHuggingFaceModels.resolve($0) }
                 settings.audioApps = mocks.audioApps
                 settings.captureFeatures = mocks.captureFeatures
+                settings.intelligence = mocks.workspace.intelligence
+                settings.aiProviders = mocks.workspace.aiProviders
                 return Composition(services: mocks, settingsDependencies: settings)
             }
         #endif
@@ -332,27 +334,32 @@ final class AppEnvironment {
         settingsDependencies.intelligence = services.workspace.intelligence
         settingsDependencies.audioApps = services.audioApps
         settingsDependencies.captureFeatures = captureFeatures
-        settingsDependencies.clearAllChats = { try? await database.chat.clearAll() }
+        // One manager for Settings and for the pages that offer "Write with" and the error bars.
+        let providerManager = ProviderManager(environment: AIComposition.environment(settings: settings))
+        settingsDependencies.aiProviders = providerManager
+        services.workspace.aiProviders = providerManager
+        settingsDependencies.clearAllChats = {
+            try? await database.chat.clearAll()
+            // Which provider wrote each answer goes with the answers.
+            let provenance = AIProvenance(store: settings)
+            for transcript in (try? await database.transcripts.list(LibraryQuery())) ?? [] { await provenance.clearChat(of: transcript.id) }
+        }
         settingsDependencies.meetingDiagnostics = MeetingDiagnosticsAdapter(detector: meetings.detector, prompter: meetingPrompter)
         return Composition(
             services: services, settingsDependencies: settingsDependencies, live: live, dictation: dictation, meetings: meetings,
             translationPacks: translation.packs, engineRouter: router)
     }
 
-    /// Folders, notes, attachments, chat and the on-device model (Apple Foundation Models), all local.
+    /// Folders, notes, attachments and chat, with summaries and chat by the provider chosen in Settings (Apple Intelligence,
+    /// on this Mac, unless the user set up and consented to another).
     private static func makeWorkspace(database: AppDatabase, settings: any SettingsStore) -> WorkspaceServices {
         let attachments = database.attachments
         let root: @Sendable () async -> URL = {
             LibraryLocation.attachmentsRoot(base: LibraryLocation.base(custom: await settings.value(for: SettingsKey.libraryLocation, as: String.self)))
         }
-        let language: @Sendable () async -> String? = {
-            // "transcript" (default) writes in the material's language; "app" writes in the app's language.
-            guard await settings.value(for: SettingsKey.intelligenceSummaryLanguage, as: String.self) == "app" else { return nil }
-            return Locale(identifier: "en").localizedString(forLanguageCode: Locale.current.language.languageCode?.identifier ?? "en")
-        }
         var workspace = WorkspaceServices(
             folders: database.folders, notes: database.notes, attachments: attachments, chat: database.chat,
-            intelligence: IntelligenceService(transcripts: database.transcripts, attachments: attachments, outputLanguage: language),
+            intelligence: AIComposition.service(database: database, settings: settings),
             files: AttachmentFiles(root: root, repository: attachments))
         workspace.attachmentPurge = AttachmentPurge(root: root, paths: { (try? await attachments.relativePaths(purging: $0)) ?? [] })
         return workspace

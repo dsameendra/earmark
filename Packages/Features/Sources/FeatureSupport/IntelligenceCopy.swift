@@ -1,7 +1,7 @@
 import AppCore
 import Foundation
 
-/// Plain-language wording for what the on-device model needs.
+/// Plain-language wording for what summaries and chat need. Never carries provider response text.
 public enum IntelligenceCopy {
     public static func explain(_ reason: IntelligenceAvailability.Reason) -> String {
         switch reason {
@@ -10,6 +10,91 @@ public enum IntelligenceCopy {
         case .modelNotReady: "macOS is still preparing Apple Intelligence. Summaries and chat will be available when it finishes."
         case .osTooOld: "Summaries and chat need macOS 26 with Apple Intelligence."
         case .other(let text): "Apple Intelligence is not available right now (\(text))."
+        case .provider(let provider, let issue): explain(issue, of: provider)
+        }
+    }
+
+    public static func name(_ provider: AIProviderID) -> String {
+        switch provider {
+        case .apple: "Apple Intelligence"
+        case .claudeAPI: "Claude API"
+        case .openAIAPI: "OpenAI API"
+        case .claudeCode: "Claude Code"
+        case .codex: "Codex"
+        }
+    }
+
+    public static func explain(_ issue: AIProviderIssue, of provider: AIProviderID) -> String {
+        let name = name(provider)
+        return switch issue {
+        case .disabledInBuild: "\(name) is not available in this version of Earmark."
+        case .consentNeeded: "Review what is sent to \(name) before using it."
+        case .automaticConsentNeeded: "Automatic summaries with \(name) have not been allowed."
+        case .missingKey: "Add your key for \(name)."
+        case .keyRejected: "The \(name) key was not accepted."
+        case .keychainUnreadable: "Earmark could not read the \(name) key. Enter it again."
+        case .notInstalled: "\(name) is not installed."
+        case .unsupportedVersion(let found): "This version of \(name) (\(found)) is not supported."
+        case .signedOut: "\(name) is signed out."
+        case .unsafe: "\(name) did something Earmark does not allow, so it was stopped."
+        case .offline: "No internet connection."
+        case .outOfCredit: "The \(name) account has no credit."
+        case .rateLimited(let retryAfter): rateLimit(name, retryAfter)
+        case .modelUnavailable(let model): "The model \(model) is not available. Choose another model."
+        case .imagesNotSupported: "\(name) cannot read images, so nothing was sent."
+        case .serviceError(let code): "\(name) could not complete the request (\(code))."
+        }
+    }
+
+    private static func rateLimit(_ name: String, _ retryAfter: TimeInterval?) -> String {
+        guard let retryAfter else { return "\(name) is limiting requests. Try again later." }
+        return "\(name) is limiting requests. Try again in \(Int(retryAfter.rounded(.up))) s."
+    }
+
+    /// What to tell the user about a failed request. Never includes text from a provider.
+    public static func describe(_ error: any Error) -> String {
+        guard let known = error as? IntelligenceError else { return "The request could not be completed." }
+        switch known {
+        case .unavailable(let reason): return explain(reason)
+        case .languageNotSupported(let code): return languageNotSupported(code)
+        case .cancelled: return "Cancelled."
+        case .declined: return "The model declined to process this text."
+        case .incomplete: return "The answer was incomplete, so it was not saved."
+        case .failed(let message): return message
+        }
+    }
+
+    /// A short, fixed code for logs: provider and kind only, never a message.
+    public static func logCode(_ error: IntelligenceError) -> String {
+        switch error {
+        case .unavailable(.provider(let provider, let issue)): "\(provider.rawValue) \(issueName(issue))"
+        case .unavailable: "apple unavailable"
+        case .languageNotSupported: "language not supported"
+        case .cancelled: "cancelled"
+        case .declined: "declined"
+        case .incomplete: "incomplete"
+        case .failed: "failed"
+        }
+    }
+
+    private static func issueName(_ issue: AIProviderIssue) -> String {
+        switch issue {
+        case .disabledInBuild: "disabledInBuild"
+        case .consentNeeded: "consentNeeded"
+        case .automaticConsentNeeded: "automaticConsentNeeded"
+        case .missingKey: "missingKey"
+        case .keyRejected: "keyRejected"
+        case .keychainUnreadable: "keychainUnreadable"
+        case .notInstalled: "notInstalled"
+        case .unsupportedVersion: "unsupportedVersion"
+        case .signedOut: "signedOut"
+        case .unsafe: "unsafe"
+        case .offline: "offline"
+        case .outOfCredit: "outOfCredit"
+        case .rateLimited: "rateLimited"
+        case .modelUnavailable: "modelUnavailable"
+        case .imagesNotSupported: "imagesNotSupported"
+        case .serviceError(let code): "serviceError \(code)"
         }
     }
 

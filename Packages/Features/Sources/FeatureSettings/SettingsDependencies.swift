@@ -76,6 +76,8 @@ public struct SettingsDependencies: Sendable {
     public var audioApps: (any AudioAppListing)?
     /// The hardware-unverified capture behaviour this run uses (SCR-025).
     public var captureFeatures: CaptureFeatures = .off
+    /// Keys, consent and models for the AI providers (nil hides the provider section).
+    public var aiProviders: (any AIProviderManaging)?
     /// Deletes every saved chat conversation.
     public var clearAllChats: (@Sendable () async -> Void)?
 

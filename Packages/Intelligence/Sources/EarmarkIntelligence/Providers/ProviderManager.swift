@@ -1,0 +1,97 @@
+import AppCore
+import Foundation
+
+/// What Settings needs. Nothing here reaches the network before the provider's consent has been given, and nothing here sends
+/// transcript text.
+public struct ProviderManager: AIProviderManaging {
+    private let environment: ProviderEnvironment
+    public init(environment: ProviderEnvironment) { self.environment = environment }
+
+    public func providers() async -> [AIProviderID] {
+        ProviderEnvironment.implemented.filter { environment.features.allows($0) }
+    }
+
+    public func status(of provider: AIProviderID) async -> AIProviderStatus {
+        var status = AIProviderStatus(provider: provider)
+        if provider == .apple { return status }
+        guard environment.features.allows(provider), ProviderEnvironment.implemented.contains(provider) else {
+            status.issue = .disabledInBuild
+            return status
+        }
+        status.consent = await environment.consent(provider)
+        status.account = .apiKey
+        do {
+            let key = try environment.secrets?.key(for: provider)
+            status.keyHint = key?.hint
+            if key == nil { status.issue = .missingKey }
+        } catch {
+            status.issue = .keychainUnreadable
+        }
+        // Consent comes first: nothing can be checked or used without it.
+        if status.consent == nil { status.issue = .consentNeeded }
+        return status
+    }
+
+    public func verify(_ provider: AIProviderID) async -> AIProviderStatus {
+        var status = await status(of: provider)
+        guard provider != .apple, status.issue == nil else { return status }
+        do {
+            _ = try await models(for: provider)
+        } catch {
+            status.issue = Self.issue(error)
+        }
+        return status
+    }
+
+    public func models(for provider: AIProviderID) async throws -> [AIModelInfo] {
+        guard provider != .apple else { return [] }
+        let status = await status(of: provider)
+        if let issue = status.issue { throw IntelligenceError.unavailable(.provider(provider, issue)) }
+        guard let key = try environment.secrets?.key(for: provider), let exchange = environment.exchange(provider) else {
+            throw IntelligenceError.unavailable(.provider(provider, .missingKey))
+        }
+        return try await ModelCatalog.fetch(provider, key: key, exchange: exchange)
+    }
+
+    public func suggestedModels(for provider: AIProviderID) -> [AIModelInfo] { ModelCatalog.known(provider) }
+
+    public func setKey(_ key: String, for provider: AIProviderID) async throws -> AIProviderStatus {
+        var status = await status(of: provider)
+        guard provider.usesAPIKey, status.issue != .disabledInBuild, status.issue != .consentNeeded else { return status }
+        guard let secret = Secret(key), let secrets = environment.secrets, let exchange = environment.exchange(provider) else {
+            status.issue = .keyRejected
+            return status
+        }
+        do {
+            _ = try await ModelCatalog.fetch(provider, key: secret, exchange: exchange)
+        } catch {
+            status.issue = Self.issue(error)
+            return status
+        }
+        try secrets.set(secret, for: provider)
+        return await self.status(of: provider)
+    }
+
+    public func removeKey(for provider: AIProviderID) async throws {
+        try environment.secrets?.remove(for: provider)
+    }
+
+    public func setExecutable(_ url: URL?, for provider: AIProviderID) async {
+        guard provider.usesCommandLine else { return }
+        await environment.settings?.set(url?.path, for: AISettingsKey.executable(provider))
+    }
+
+    public func grant(_ consent: AIConsent) async {
+        guard consent.provider != .apple else { return }
+        await environment.settings?.set(consent, for: AISettingsKey.consent(consent.provider))
+    }
+
+    public func revokeConsent(for provider: AIProviderID) async {
+        await environment.settings?.set(AIConsent?.none, for: AISettingsKey.consent(provider))
+    }
+
+    private static func issue(_ error: any Error) -> AIProviderIssue {
+        if case IntelligenceError.unavailable(.provider(_, let issue)) = error { return issue }
+        return .serviceError(code: "unexpected reply")
+    }
+}

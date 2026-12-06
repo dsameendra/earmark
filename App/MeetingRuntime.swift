@@ -733,6 +733,8 @@ struct MeetingFinalization: Sendable {
             let result = try await finalizer.run(job: context.job)
             await keepNotice(of: result, draft: draftID)
             if let draftID, draftID != result.transcriptID {
+                // Which provider wrote the chat answers and summary on the draft goes to the final transcript with them.
+                await AIProvenance(store: settings).move(from: draftID, to: result.transcriptID)
                 await carryHighlights(from: draftID, lines: draftLines, to: result.transcriptID, directory: context.job.input)
             }
             let draft = result.meeting.transcriptID
@@ -774,30 +776,21 @@ struct MeetingFinalization: Sendable {
     }
 
     /// "Summarise automatically when a meeting finishes" (off by default): writes the summary into the notes, keeping whatever
-    /// was on the page as a version. Quietly does nothing when Apple Intelligence or the language is not available.
+    /// was on the page as a version, with the provider chosen for summaries. Apple Intelligence that is not available does
+    /// nothing, as before. Another provider that cannot run (no automatic consent, no key, offline, no credit) leaves a notice on
+    /// the meeting saying why, and nothing else steps in.
     private func autoSummarize(_ id: TranscriptID, draft: TranscriptID?) async {
         guard await settings.value(for: SettingsKey.intelligenceAutoSummarize, as: Bool.self) == true,
             BackgroundGeneration.isAllowed()
         else { return }
         guard (try? await BackgroundGeneration.waitForQuiet(isCapturing: isCapturing)) != nil else { return }
-        let service = IntelligenceService(transcripts: database.transcripts, attachments: database.attachments)
-        guard await service.availability().isAvailable else { return }
-        let existing = try? await database.notes.notes(for: id)
-        let includeNotes = await settings.value(for: SettingsKey.intelligenceIncludeNotes, as: Bool.self) ?? true
-        let includeFiles = await settings.value(for: SettingsKey.intelligenceIncludeFiles, as: Bool.self) ?? true
-        let request = SummaryRequest(
-            transcriptID: id, style: .meeting, notesMarkdown: existing?.markdown ?? "", includeNotes: includeNotes, includeFiles: includeFiles)
-        do {
-            for try await event in service.summarize(request) {
-                guard case .finished(let markdown) = event else { continue }
-                if let existing, !existing.markdown.isEmpty {
-                    try await database.notes.save(NotesVersion(transcriptID: id, markdown: existing.markdown, reason: .beforeSummary))
-                }
-                try await database.notes.save(
-                    TranscriptNotes(transcriptID: id, markdown: markdown, updatedAt: Date(), summarizedAt: Date(), summaryStyle: .meeting))
-            }
-        } catch {
-            AppLog.logger("meetings.autosummary").error("Automatic summary skipped: \(String(describing: error), privacy: .public)")
+        let service = AIComposition.service(database: database, settings: settings)
+        let outcome = await AutoSummary.run(id, intelligence: service, notes: database.notes, settings: settings)
+        // The code is provider and kind only: never the error itself, which could echo transcript text.
+        let logger = AppLog.logger("meetings.autosummary")
+        switch outcome {
+        case .saved: break
+        case .quiet(let code), .skipped(let code): logger.error("Automatic summary skipped: \(code, privacy: .public)")
         }
     }
 

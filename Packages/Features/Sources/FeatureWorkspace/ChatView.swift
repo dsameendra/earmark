@@ -1,4 +1,5 @@
 import AppCore
+import AppKit
 import DesignSystem
 import FeatureSupport
 import SwiftUI
@@ -16,16 +17,22 @@ struct ChatView: View {
         VStack(spacing: 0) {
             header
             Divider()
+            providerStrip
             if let reason = workspace.chatUnavailableReason() {
-                EmptyState(systemImage: "sparkles", title: "Chat is not available", message: LocalizedStringKey(reason))  // stock-chrome: AI glyph
-                    .accessibilityIdentifier("chat.unavailable")
+                VStack(spacing: DSSpacing.sm) {
+                    EmptyState(systemImage: "sparkles", title: "Chat is not available")  // stock-chrome: AI glyph
+                    // Verbatim: a provider's model name must never be read as Markdown.
+                    Text(verbatim: reason).font(DSTypography.body).foregroundStyle(DSColor.secondaryText)
+                        .multilineTextAlignment(.center).padding(.horizontal, DSSpacing.lg)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("chat.unavailable")
             } else {
                 conversation
                 if workspace.isLive && !chat.messages.isEmpty { quickActions }
                 composer
-                Text(workspace.isLive
-                     ? "Answered on this Mac from what has been said so far. Check important details at the sources."
-                     : "Answered on this Mac from the transcript, notes and files. Check important details at the sources.")
+                Text(verbatim: footer)
                     .font(DSTypography.caption).foregroundStyle(DSColor.tertiaryText)
                     .padding(.horizontal, DSSpacing.md).padding(.bottom, DSSpacing.sm)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -40,6 +47,35 @@ struct ChatView: View {
             Button("Clear Conversation", role: .destructive) { Task { await chat.clear() } }
         } message: {
             Text("The questions and answers for this recording are deleted. Your notes and summary are not affected.")
+        }
+    }
+
+    private var footer: String {
+        let reads = workspace.isLive ? "what has been said so far" : "the transcript, notes and files"
+        let route = workspace.chatRoute
+        if route.provider.isOnDevice { return "Answered on this Mac from \(reads). Check important details at the sources." }
+        let by = IntelligenceCopy.name(route.provider)
+        return "Answered by \(by) from \(reads). Sources are found by Earmark on this Mac. Chat history is saved on this Mac. Check important details at the sources."
+    }
+
+    /// Which AI answers, and whether the question leaves the Mac. The icon and the words change together.
+    private var providerStrip: some View {
+        let route = workspace.chatRoute
+        return VStack(alignment: .leading, spacing: DSSpacing.xxs) {
+            Text(verbatim: IntelligenceCopy.routeName(route.model == nil ? AIRoute(provider: route.provider, model: nil) : route))
+                .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText).lineLimit(1)
+                .accessibilityIdentifier("chat.provider")
+            ProviderBadge(IntelligenceCopy.chatDestination(route.provider), leavesMac: !route.provider.isOnDevice)
+                .accessibilityIdentifier("chat.destination")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, DSSpacing.md).padding(.vertical, DSSpacing.xs)
+        .overlay(alignment: .bottom) { Divider() }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chat.providerStrip")
+        .task { await workspace.refreshProviders() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await workspace.refreshProviders() }
         }
     }
 
@@ -113,19 +149,21 @@ struct ChatView: View {
                 VStack(alignment: .leading, spacing: DSSpacing.md) {
                     if chat.messages.isEmpty && !chat.isAnswering { starter }
                     ForEach(chat.messages) { message in
-                        Bubble(message: message, workspace: workspace).id(message.id)
+                        if let notice = chat.switchNotice(before: message) { SwitchNotice(text: notice) }
+                        Bubble(message: message, route: chat.route(of: message), workspace: workspace).id(message.id)
                             .transition(.asymmetric(
                                 insertion: .opacity.combined(with: .offset(y: 10)).combined(with: .scale(scale: 0.98, anchor: .bottom)),
                                 removal: .opacity))
                     }
                     if chat.isAnswering { StreamingAnswer(chat: chat, proxy: proxy).id("answering").transition(.opacity) }
-                    if let error = chat.errorMessage {
-                        HStack {
-                            Label(error, systemImage: "exclamationmark.triangle").font(DSTypography.caption).foregroundStyle(DSColor.danger)  // stock-chrome: error glyph
-                            Spacer()
-                            Button("Dismiss", systemImage: "xmark") { chat.dismissError() }.labelStyle(.iconOnly).buttonStyle(.dsHoverIcon)
+                    if let failure = chat.failure {
+                        AIFailureBar(failure, identifier: "chat.error") { action in
+                            switch action {
+                            case .retry: chat.retry()
+                            case .useApple: chat.retry(using: .apple)
+                            default: chat.dismissError()
+                            }
                         }
-                        .accessibilityIdentifier("chat.error")
                     }
                     Color.clear.frame(height: 1).id("end")
                 }
@@ -181,6 +219,7 @@ struct ChatView: View {
 
 private struct Bubble: View {
     let message: ChatMessage
+    let route: AIRoute?
     let workspace: WorkspaceModel
 
     var body: some View {
@@ -201,6 +240,10 @@ private struct Bubble: View {
                             .accessibilityIdentifier("chat.source")
                     }
                 }
+            }
+            if !isUser, let route {
+                ProviderBadge(IntelligenceCopy.answerLabel(route), leavesMac: !route.provider.isOnDevice)
+                    .accessibilityIdentifier("chat.message.provider")
             }
         }
         .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
@@ -282,5 +325,20 @@ private struct StreamingAnswer: View {
         .background(DSColor.paper, in: RoundedRectangle(cornerRadius: DSRadius.medium))
         .accessibilityIdentifier("chat.answering")
         .onChange(of: chat.partial) { proxy.scrollTo("end") }
+    }
+}
+
+/// "Changed to Claude API. Earlier messages are sent too." between two answers by different providers.
+private struct SwitchNotice: View {
+    let text: String
+
+    var body: some View {
+        HStack(spacing: DSSpacing.sm) {
+            Rectangle().fill(DSColor.hairline).frame(height: 1)
+            Text(verbatim: text).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText).fixedSize(horizontal: false, vertical: true)
+            Rectangle().fill(DSColor.hairline).frame(height: 1)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("chat.switchNotice")
     }
 }

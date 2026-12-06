@@ -352,7 +352,7 @@ Existing users keep their Live choice and meeting policies. Visible changes: det
 
 ## 10. Out of scope
 
-Dictation changes; a lane or track per app; per-app volume or mute; single browser tab capture; virtual audio drivers; level preview before Start; region or webcam capture; bots joining calls; PowerPoint or Keynote import; automatic slide detection (decision 12); rolling live summaries; cloud anything; multitalker (1.3.0).
+Dictation changes; a lane or track per app; per-app volume or mute; single browser tab capture; virtual audio drivers; level preview before Start; region or webcam capture; bots joining calls; PowerPoint or Keynote import; automatic slide detection (decision 12); rolling live summaries; cloud transcription or translation (cloud summaries and chat are [Choice of AI](ai-providers.md)); multitalker (1.3.0).
 
 ## 11. Decisions for the owner
 
@@ -395,7 +395,7 @@ One switch point, `CaptureFeatures` ([SCR-025](../../changes/SCR-025-capture-fea
 
 ## Choice of AI
 
-Approved 2026-12-06 and part of 1.2.4: see [ai-providers.md](ai-providers.md) and [SCR-026](../../changes/SCR-026-ai-providers.md). It replaces the "cloud anything" exclusion in this plan for summaries and chat only.
+Approved 2026-12-06 and part of 1.2.4: see [ai-providers.md](ai-providers.md) and [SCR-026](../../changes/SCR-026-ai-providers.md). It replaced the "cloud anything" exclusion in section 10 for summaries and chat only. Progress is in section 11 of ai-providers.md.
 
 ## Progress
 

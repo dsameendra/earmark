@@ -60,6 +60,8 @@ public struct WorkspaceServices: Sendable {
     public var chat: any ChatRepository
     /// On-device summaries and chat; `nil` hides them (previews, builds without the model).
     public var intelligence: (any IntelligenceServicing)?
+    /// Which providers are set up, for "Write with" and the error bars; `nil` leaves only the chosen provider.
+    public var aiProviders: (any AIProviderManaging)?
     /// Copies and reads attached files; `nil` hides "Add files".
     public var files: (any AttachmentFileManaging)?
     public let events: WorkspaceEvents
@@ -171,13 +173,20 @@ public actor InMemoryChat: ChatRepository {
 
 // MARK: - Scripted intelligence (tests, previews, UI tests)
 
-/// A deterministic stand-in for the on-device model: previews, unit tests and UI tests (`-EarmarkTestIntelligence`).
+/// A deterministic stand-in for the on-device model: previews, unit tests and UI tests (`-EarmarkTestIntelligence`). It can also
+/// stand in for a cloud provider (`chosen`) and fail the way one does (`failure`), without any request being made.
 public struct ScriptedIntelligence: IntelligenceServicing {
     public var state: IntelligenceAvailability
     public var summaryMarkdown: String
     public var answer: String
     public var answerSources: [ChatSource]
     public var unsupportedLanguages: Set<String>
+    /// Who the stand-in says it is.
+    public var chosen = AIRoute.apple
+    /// Thrown by every request that is not run by Apple Intelligence (a request for Apple once never fails).
+    public var failure: IntelligenceError?
+    /// The estimate shown for a request that is not run by Apple Intelligence.
+    public var estimatedDollars: Double? = 0.08
 
     public init(
         state: IntelligenceAvailability = .available,
@@ -192,12 +201,49 @@ public struct ScriptedIntelligence: IntelligenceServicing {
         self.unsupportedLanguages = unsupportedLanguages
     }
 
-    public func availability() async -> IntelligenceAvailability { state }
-    public func supports(language: LanguageCode?) async -> Bool { language.map { !unsupportedLanguages.contains($0.rawValue) } ?? true }
+    /// The route for a request: `chosen`, or Apple when the request asks for it once.
+    private func resolved(_ override: AIProviderID?) -> AIRoute {
+        guard let override else { return chosen }
+        if override == .apple { return .apple }
+        return override == chosen.provider ? chosen : AIRoute(provider: override, model: Self.defaultModel(override))
+    }
+
+    private static func defaultModel(_ provider: AIProviderID) -> String? {
+        switch provider {
+        case .claudeAPI: "claude-sonnet-5-5"
+        case .openAIAPI: "gpt-6.2-sol"
+        case .apple, .claudeCode, .codex: nil
+        }
+    }
+
+    public func route(for purpose: IntelligencePurpose) async -> AIRoute { chosen }
+    public func availability(for purpose: IntelligencePurpose) async -> IntelligenceAvailability {
+        chosen.provider == .apple ? state : .available
+    }
+    public func supports(language: LanguageCode?, for purpose: IntelligencePurpose) async -> Bool {
+        guard chosen.provider == .apple else { return true }
+        return await appleSupports(language: language)
+    }
+    public func appleAvailability() async -> IntelligenceAvailability { state }
+    public func appleSupports(language: LanguageCode?) async -> Bool {
+        language.map { !unsupportedLanguages.contains($0.rawValue) } ?? true
+    }
+    public func estimate(_ request: SummaryRequest) async -> AIEstimate? {
+        let route = resolved(request.providerOverride)
+        guard route.provider != .apple else { return nil }
+        return AIEstimate(route: route, inputTokens: 20_000, dollars: estimatedDollars)
+    }
 
     public func summarize(_ request: SummaryRequest) -> AsyncThrowingStream<SummaryEvent, any Error> {
         let markdown = summaryMarkdown + (request.includeNotes && !request.notesMarkdown.isEmpty ? "\n\n## My notes\n" + request.notesMarkdown : "")
+        let route = resolved(request.providerOverride)
+        let failure = route.provider == .apple ? nil : failure
         return AsyncThrowingStream { continuation in
+            continuation.yield(.started(route))
+            if let failure {
+                continuation.finish(throwing: failure)
+                return
+            }
             continuation.yield(.progress(fraction: 0.5, detail: "Reading part 1 of 1"))
             continuation.yield(.finished(markdown: markdown))
             continuation.finish()
@@ -205,15 +251,32 @@ public struct ScriptedIntelligence: IntelligenceServicing {
     }
 
     public func summarize(attachment: Attachment) -> AsyncThrowingStream<SummaryEvent, any Error> {
-        AsyncThrowingStream { continuation in
+        summarize(attachment: attachment, providerOverride: nil)
+    }
+
+    public func summarize(attachment: Attachment, providerOverride: AIProviderID?) -> AsyncThrowingStream<SummaryEvent, any Error> {
+        let route = resolved(providerOverride)
+        let failure = route.provider == .apple ? nil : failure
+        return AsyncThrowingStream { continuation in
+            continuation.yield(.started(route))
+            if let failure {
+                continuation.finish(throwing: failure)
+                return
+            }
             continuation.yield(.finished(markdown: "- Key point one\n- Key point two"))
             continuation.finish()
         }
     }
 
     public func answer(_ request: ChatRequest) -> AsyncThrowingStream<ChatEvent, any Error> {
-        let (text, sources) = (answer, answerSources)
+        let (text, sources, route) = (answer, answerSources, resolved(request.providerOverride))
+        let failure = route.provider == .apple ? nil : failure
         return AsyncThrowingStream { continuation in
+            continuation.yield(.started(route))
+            if let failure {
+                continuation.finish(throwing: failure)
+                return
+            }
             continuation.yield(.partial(String(text.prefix(12))))
             continuation.yield(.finished(text: text, sources: sources, upTo: nil))
             continuation.finish()

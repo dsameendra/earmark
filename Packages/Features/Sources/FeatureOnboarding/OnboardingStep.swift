@@ -29,7 +29,7 @@ public enum OnboardingStep: Int, CaseIterable, Identifiable, Sendable {
 
     public var subtitle: String {
         switch self {
-        case .welcome: "Earmark turns speech into transcripts you can edit and export. Everything runs on this Mac."
+        case .welcome: "Earmark turns speech into transcripts you can edit and export. Transcription runs on this Mac."
         case .languages: "Choose the languages you use. Earmark picks a matching model for each."
         case .permissions: "Nothing is requested now. Each is asked at the moment a feature needs it."
         case .tour: "Close the window and it keeps listening for meetings when you choose."

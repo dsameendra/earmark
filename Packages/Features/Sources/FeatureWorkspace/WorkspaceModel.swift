@@ -27,8 +27,18 @@ public final class WorkspaceModel {
     public let chat: ChatModel
     public let files: FilesModel
 
+    /// For summaries (notes and files); chat has its own, because each may use a different provider.
     public private(set) var availability: IntelligenceAvailability = .unavailable(.osTooOld)
     public private(set) var languageSupported = true
+    public private(set) var chatAvailability: IntelligenceAvailability = .unavailable(.osTooOld)
+    public private(set) var chatLanguageSupported = true
+    /// Who writes summaries and who answers chat now, read when a page opens and when the app is brought back from Settings.
+    public private(set) var summariesRoute = AIRoute.apple
+    public private(set) var chatRoute = AIRoute.apple
+    /// Apple Intelligence is on and supports this transcript's language, so "Use Apple Intelligence for This One" may be offered.
+    public private(set) var appleCanTakeOver = true
+    /// Providers that can be used for one summary now (set up, with consent), Apple first when it can.
+    public private(set) var writeWithChoices: [AIProviderID] = []
     /// The transcript is still being written by a running meeting or live session.
     public private(set) var isLive = false
     public private(set) var source: TranscriptSource = .file
@@ -132,9 +142,33 @@ public final class WorkspaceModel {
         language = transcript.languages.sorted { $0.rawValue < $1.rawValue }.first
         hasSegments = ((try? await services.transcripts.segments(for: transcriptID))?.isEmpty == false)
         if let intelligence = services.workspace.intelligence {
-            availability = await intelligence.availability()
-            languageSupported = await intelligence.supports(language: language)
+            availability = await intelligence.availability(for: .summaries)
+            languageSupported = await intelligence.supports(language: language, for: .summaries)
+            chatAvailability = await intelligence.availability(for: .chat)
+            chatLanguageSupported = await intelligence.supports(language: language, for: .chat)
         }
+        await refreshProviders()
+    }
+
+    /// Reads who is chosen for each job, and what can be used for one request. A change made in Settings reaches an open page here.
+    public func refreshProviders() async {
+        guard let intelligence = services.workspace.intelligence else { return }
+        summariesRoute = await intelligence.route(for: .summaries)
+        chatRoute = await intelligence.route(for: .chat)
+        let appleOn = await intelligence.appleAvailability().isAvailable
+        let appleSupported = await intelligence.appleSupports(language: language)
+        appleCanTakeOver = appleOn && appleSupported
+        var choices: [AIProviderID] = appleCanTakeOver ? [.apple] : []
+        if let manager = services.workspace.aiProviders {
+            for provider in await manager.providers() where provider != .apple {
+                if await manager.status(of: provider).issue == nil { choices.append(provider) }
+            }
+        }
+        if !choices.contains(summariesRoute.provider) { choices.append(summariesRoute.provider) }
+        writeWithChoices = choices
+        chat.appleCanTakeOver = appleCanTakeOver
+        notes.appleCanTakeOver = appleCanTakeOver
+        files.appleCanTakeOver = appleCanTakeOver
     }
 
     /// A meeting's finalisation job runs on the live draft; when it completes the final transcript replaces the draft.
@@ -193,6 +227,7 @@ public final class WorkspaceModel {
         }
         do {
             try await repository.moveWorkspace(from: transcriptID, to: final)
+            await AIProvenance(store: services.settings).move(from: transcriptID, to: final)
             for message in asked {
                 var moved = LiveClock.shifting(message, by: offset)
                 guard moved.sources != message.sources else { continue }
@@ -294,17 +329,22 @@ public final class WorkspaceModel {
 
     public var hasIntelligence: Bool { services.workspace.intelligence != nil }
 
-    /// Why Summarise and Chat cannot be used right now, or nil when they can. Chat is allowed during a live meeting; Summarise
-    /// waits for the full transcript.
-    public func chatUnavailableReason() -> String? {
+    /// Why Chat cannot be used right now, or nil when it can. Chat is allowed during a live meeting; Summarise waits for the
+    /// full transcript.
+    public func chatUnavailableReason() -> String? { unavailableReason(chatAvailability, supported: chatLanguageSupported) }
+
+    /// Why the summaries provider cannot be used (file summaries, and the first part of the Summarise gate).
+    public func providerUnavailableReason() -> String? { unavailableReason(availability, supported: languageSupported) }
+
+    private func unavailableReason(_ state: IntelligenceAvailability, supported: Bool) -> String? {
         guard hasIntelligence else { return "Summaries and chat are not available in this build." }
-        if case .unavailable(let reason) = availability { return IntelligenceCopy.explain(reason) }
-        if !languageSupported { return IntelligenceCopy.languageNotSupported(language?.rawValue ?? "") }
+        if case .unavailable(let reason) = state { return IntelligenceCopy.explain(reason) }
+        if !supported { return IntelligenceCopy.languageNotSupported(language?.rawValue ?? "") }
         return nil
     }
 
     public func summarizeUnavailableReason() -> String? {
-        if let reason = chatUnavailableReason() { return reason }
+        if let reason = providerUnavailableReason() { return reason }
         if isLive { return "Available when the meeting ends and the full transcript is ready." }
         if isFinalizing { return "The full transcript is still being prepared. Summarise will be available when it is ready." }
         if !hasSegments && notes.markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && files.attachments.isEmpty {

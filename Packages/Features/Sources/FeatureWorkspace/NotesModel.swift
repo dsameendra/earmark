@@ -27,6 +27,18 @@ public final class NotesModel {
     /// True from the moment a summary replaced the page until the user dismisses the notice or edits further.
     public private(set) var showsSummaryNotice = false
     public private(set) var summarizedAt: Date?
+    /// Who wrote the summary on the page, when one is recorded.
+    public private(set) var summaryRoute: AIRoute?
+    /// Why an automatic summary did not run, in Earmark's words, until it is dismissed or a summary is written.
+    public private(set) var autoSummaryNotice: String?
+    /// What the last failed summary can be offered (Retry, Use Apple Intelligence for This One, Settings).
+    public private(set) var summaryFailure: AIFailure?
+    /// Who is writing the summary now; nil until the request has started.
+    public private(set) var summaryProgressRoute: AIRoute?
+    /// Who wrote each earlier version of the page (by version ID), for History.
+    public private(set) var versionRoutes: [String: AIRoute] = [:]
+    /// Set by the page: Apple Intelligence is on and supports this transcript's language.
+    @ObservationIgnored public var appleCanTakeOver = true
     public var style: SummaryStyle = .meeting
     public var includeNotes = true
     public var includeFiles = true
@@ -71,6 +83,10 @@ public final class NotesModel {
         summarizedAt = stored?.summarizedAt
         summaryStyle = stored?.summaryStyle
         versions = (try? await services.workspace.notes.versions(for: transcriptID)) ?? []
+        let provenance = AIProvenance(store: services.settings)
+        summaryRoute = await provenance.summaryRoute(of: transcriptID)
+        versionRoutes = await provenance.versionRoutes(of: transcriptID)
+        autoSummaryNotice = await provenance.autoSummarySkipped(of: transcriptID)
         if let raw = await services.settings.value(for: SettingsKey.intelligenceSummaryStyle, as: String.self), let value = SummaryStyle(rawValue: raw) {
             style = value
         }
@@ -159,22 +175,30 @@ public final class NotesModel {
 
     /// Replaces the page with a summary of the transcript (and, when switched on, the notes already on the page and attached
     /// files). The page as it was is saved as a version first, so nothing the user wrote is lost.
-    public func summarize() {
+    public func summarize(using provider: AIProviderID? = nil) {
         guard isLoaded, !isSummarizing, let intelligence = services.workspace.intelligence else { return }
         summaryTask?.cancel()
         errorMessage = nil
         skippedParts = []
         summaryState = .running(fraction: 0, detail: "Preparing")
+        summaryFailure = nil
+        summaryProgressRoute = nil
         let request = SummaryRequest(
-            transcriptID: transcriptID, style: style, notesMarkdown: markdown, includeNotes: includeNotes, includeFiles: includeFiles)
+            transcriptID: transcriptID, style: style, notesMarkdown: markdown, includeNotes: includeNotes, includeFiles: includeFiles,
+            providerOverride: provider)
         let chosen = style
         summaryTask = Task { [weak self] in
             guard let self else { return }
             await flush()
             let before = markdown
+            var madeBy = AIRoute.apple
             do {
                 for try await event in intelligence.summarize(request) {
                     switch event {
+                    case .started(let route):
+                        madeBy = route
+                        summaryProgressRoute = route
+                    case .usage: break
                     case .progress(let fraction, let detail): summaryState = .running(fraction: fraction, detail: detail)
                     case .skipped(let part): skippedParts.append(part)
                     case .finished(let result):
@@ -182,6 +206,12 @@ public final class NotesModel {
                         let stored = try await services.workspace.notes.notes(for: transcriptID)
                         let version = NotesVersion(transcriptID: transcriptID, markdown: stored?.markdown ?? before, reason: .beforeSummary)
                         try await services.workspace.notes.save(version)
+                        let provenance = AIProvenance(store: services.settings)
+                        await provenance.summaryWritten(by: madeBy, replacing: version.id, in: transcriptID)
+                        await provenance.setAutoSummarySkipped(nil, of: transcriptID)
+                        summaryRoute = madeBy
+                        versionRoutes = await provenance.versionRoutes(of: transcriptID)
+                        autoSummaryNotice = nil
                         summarizedAt = Date()
                         summaryStyle = chosen
                         apply(result)
@@ -199,6 +229,7 @@ public final class NotesModel {
                 summaryState = .idle
             } catch {
                 summaryState = .failed(Self.describe(error))
+                summaryFailure = AIFailure.describing(error, route: madeBy == .apple ? provider.map { AIRoute(provider: $0) } : madeBy, appleCanTakeOver: appleCanTakeOver, purpose: .summaries)
             }
         }
     }
@@ -209,7 +240,26 @@ public final class NotesModel {
     }
 
     public func dismissSummaryNotice() { showsSummaryNotice = false }
-    public func dismissFailure() { if case .failed = summaryState { summaryState = .idle } }
+
+    public func dismissAutoSummaryNotice() {
+        autoSummaryNotice = nil
+        let id = transcriptID
+        let store = services.settings
+        Task { await AIProvenance(store: store).setAutoSummarySkipped(nil, of: id) }
+    }
+    public func dismissFailure() {
+        if case .failed = summaryState { summaryState = .idle }
+        summaryFailure = nil
+    }
+
+    /// The estimate shown in the Summarise sheet for `provider` (nil: the chosen one). Nothing is sent.
+    public func estimate(using provider: AIProviderID?) async -> AIEstimate? {
+        guard let intelligence = services.workspace.intelligence else { return nil }
+        let request = SummaryRequest(
+            transcriptID: transcriptID, style: style, notesMarkdown: markdown, includeNotes: includeNotes, includeFiles: includeFiles,
+            providerOverride: provider)
+        return await intelligence.estimate(request)
+    }
 
     /// The page as it was before the last summary.
     public var versionBeforeSummary: NotesVersion? { versions.first { $0.reason == .beforeSummary } }
@@ -225,6 +275,9 @@ public final class NotesModel {
         await flush()
         let current = NotesVersion(transcriptID: transcriptID, markdown: markdown, reason: .beforeRestore)
         try? await services.workspace.notes.save(current)
+        let provenance = AIProvenance(store: services.settings)
+        await provenance.restored(version.id, keeping: current.id, in: transcriptID)
+        summaryRoute = await provenance.summaryRoute(of: transcriptID)
         apply(version.markdown)
         markDirty()
         await save()
@@ -239,15 +292,7 @@ public final class NotesModel {
     }
 
     static func describe(_ error: any Error) -> String {
-        if let known = error as? IntelligenceError {
-            switch known {
-            case .unavailable(let reason): return IntelligenceCopy.explain(reason)
-            case .languageNotSupported(let code): return IntelligenceCopy.languageNotSupported(code)
-            case .cancelled: return "Cancelled."
-            case .declined: return "The system declined to summarise this text."
-            case .failed(let message): return message
-            }
-        }
+        if error is IntelligenceError { return IntelligenceCopy.describe(error) }
         return String(describing: error)
     }
 

@@ -234,12 +234,13 @@ public protocol ChatRepository: Sendable {
 
 // MARK: - Intelligence seams
 
-/// Whether on-device generation can run, and if not why (shown to the user).
+/// Whether summaries or chat can run, and if not why (shown to the user).
 public enum IntelligenceAvailability: Sendable, Equatable {
     case available
     case unavailable(Reason)
     public enum Reason: Sendable, Equatable {
-        case deviceNotEligible, notEnabled, modelNotReady, osTooOld, other(String)
+        case deviceNotEligible, notEnabled, modelNotReady, osTooOld, other(String)  // Apple Intelligence
+        case provider(AIProviderID, AIProviderIssue)
     }
     public var isAvailable: Bool { self == .available }
 }
@@ -250,6 +251,8 @@ public enum IntelligenceError: Error, Sendable, Equatable {
     case cancelled
     /// The system declined to process some text; `part` says which part (one-based).
     case declined(part: Int)
+    /// The model stopped before finishing; nothing is saved.
+    case incomplete
     case failed(String)
 }
 
@@ -262,22 +265,33 @@ public struct SummaryRequest: Sendable, Hashable {
     public var notesMarkdown: String
     public var includeNotes: Bool
     public var includeFiles: Bool
+    /// Started by Earmark, not the user: needs automatic consent.
+    public var isAutomatic: Bool
+    /// For this request only, e.g. "Use Apple Intelligence for this one".
+    public var providerOverride: AIProviderID?
     public init(
-        transcriptID: TranscriptID, style: SummaryStyle, notesMarkdown: String = "", includeNotes: Bool = true, includeFiles: Bool = true
+        transcriptID: TranscriptID, style: SummaryStyle, notesMarkdown: String = "", includeNotes: Bool = true,
+        includeFiles: Bool = true, isAutomatic: Bool = false, providerOverride: AIProviderID? = nil
     ) {
         self.transcriptID = transcriptID
         self.style = style
         self.notesMarkdown = notesMarkdown
         self.includeNotes = includeNotes
         self.includeFiles = includeFiles
+        self.isAutomatic = isAutomatic
+        self.providerOverride = providerOverride
     }
 }
 
 public enum SummaryEvent: Sendable, Equatable {
+    /// First event: who is doing this request.
+    case started(AIRoute)
     /// `fraction` 0...1 and a short description ("Reading part 3 of 5").
     case progress(fraction: Double, detail: String)
     /// A part the system declined to process; the summary continues without it.
     case skipped(part: Int)
+    /// Not sent by Apple or when unknown.
+    case usage(AIUsage)
     /// The finished summary as Markdown.
     case finished(markdown: String)
 }
@@ -290,31 +304,63 @@ public struct ChatRequest: Sendable, Hashable {
     public var history: [ChatMessage]
     /// Current notes page.
     public var notesMarkdown: String
-    public init(transcriptID: TranscriptID, question: String, scope: ChatScope, history: [ChatMessage] = [], notesMarkdown: String = "") {
+    /// For this request only.
+    public var providerOverride: AIProviderID?
+    /// Screens or slides sent with the question. Empty today (seam for a later batch); the provider must accept images, and the
+    /// consent sheet says so before any is sent.
+    public var images: [AIImageAttachment]
+    public init(
+        transcriptID: TranscriptID, question: String, scope: ChatScope, history: [ChatMessage] = [], notesMarkdown: String = "",
+        providerOverride: AIProviderID? = nil, images: [AIImageAttachment] = []
+    ) {
+        self.images = images
         self.transcriptID = transcriptID
         self.question = question
         self.scope = scope
         self.history = history
         self.notesMarkdown = notesMarkdown
+        self.providerOverride = providerOverride
     }
 }
 
 public enum ChatEvent: Sendable, Equatable {
+    /// First event: who is answering.
+    case started(AIRoute)
     /// The answer so far (whole text, growing).
     case partial(String)
+    /// Not sent by Apple or when unknown.
+    case usage(AIUsage)
     /// The finished answer with sources computed by Earmark from what was retrieved. `upTo` is how far a live transcript reached.
     case finished(text: String, sources: [ChatSource], upTo: TimeInterval?)
 }
 
-/// On-device summaries and chat (Apple Foundation Models). The implementation lives in the `Intelligence` package.
+/// Summaries and chat, by the provider chosen for each purpose. The implementation lives in the `Intelligence` package.
 public protocol IntelligenceServicing: Sendable {
-    func availability() async -> IntelligenceAvailability
-    /// Whether the model supports the language of this text (Sinhala and others it does not).
-    func supports(language: LanguageCode?) async -> Bool
+    func route(for purpose: IntelligencePurpose) async -> AIRoute
+    func availability(for purpose: IntelligencePurpose) async -> IntelligenceAvailability
+    /// Whether the chosen model supports the language of this text (Apple's does not do Sinhala).
+    func supports(language: LanguageCode?, for purpose: IntelligencePurpose) async -> Bool
+    /// nil when there is nothing to estimate (on device). Sends nothing.
+    func estimate(_ request: SummaryRequest) async -> AIEstimate?
     func summarize(_ request: SummaryRequest) -> AsyncThrowingStream<SummaryEvent, any Error>
-    /// Summary of one attached file; the result is stored on the attachment by the caller.
+    /// Summary of one attached file, by the summaries provider; the result is stored on the attachment by the caller.
     func summarize(attachment: Attachment) -> AsyncThrowingStream<SummaryEvent, any Error>
+    /// The same for one request only ("Use Apple Intelligence for This One"). Defaults to the chosen provider.
+    func summarize(attachment: Attachment, providerOverride: AIProviderID?) -> AsyncThrowingStream<SummaryEvent, any Error>
     func answer(_ request: ChatRequest) -> AsyncThrowingStream<ChatEvent, any Error>
+    /// Whether Apple Intelligence itself can run now, whichever provider is chosen. Settings shows it on the Apple row and the
+    /// error bars offer "Use Apple Intelligence for This One" only when it can. The default describes the chosen provider.
+    func appleAvailability() async -> IntelligenceAvailability
+    /// Whether Apple's model supports the language (it has no Sinhala), whichever provider is chosen.
+    func appleSupports(language: LanguageCode?) async -> Bool
+}
+
+extension IntelligenceServicing {
+    public func summarize(attachment: Attachment, providerOverride: AIProviderID?) -> AsyncThrowingStream<SummaryEvent, any Error> {
+        summarize(attachment: attachment)
+    }
+    public func appleAvailability() async -> IntelligenceAvailability { await availability(for: .summaries) }
+    public func appleSupports(language: LanguageCode?) async -> Bool { await supports(language: language, for: .summaries) }
 }
 
 /// Copying attachments into the library and reading their text (PDFKit, Vision).

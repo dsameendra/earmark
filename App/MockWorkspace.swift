@@ -15,6 +15,15 @@
             case "off": intelligence.state = .unavailable(.notEnabled)
             default: break
             }
+            // `-EarmarkTestProvider claude-api|openai-api`: summaries and chat come from that provider, which is set up with a scripted
+            // key. `-EarmarkTestIntelligenceError offline|credit|rate|incomplete|declined|key` makes every request that is not
+            // Apple's fail that way. No key, Keychain item, request or process is involved: these are stand-ins.
+            var ready: Set<AIProviderID> = []
+            if let name = UITestConfiguration.value("-EarmarkTestProvider"), let provider = AIProviderID(rawValue: name), provider.usesAPIKey {
+                intelligence.chosen = AIRoute(provider: provider, model: provider == .claudeAPI ? "claude-sonnet-5-5" : "gpt-6.2-sol")
+                ready.insert(provider)
+            }
+            intelligence.failure = scriptedFailure(UITestConfiguration.value("-EarmarkTestIntelligenceError"), provider: intelligence.chosen.provider)
             let attachments = InMemoryAttachments()
             var workspace = WorkspaceServices(
                 folders: InMemoryFolders(items: seededFolders()), notes: InMemoryNotes(), attachments: attachments, chat: InMemoryChat(),
@@ -32,7 +41,22 @@
                 semaphore.wait()
             }
             workspace.intelligence = intelligence
+            workspace.aiProviders = ScriptedAIProviders(ready: ready)
             return workspace
+        }
+
+        private static func scriptedFailure(_ name: String?, provider: AIProviderID) -> IntelligenceError? {
+            let named = provider == .apple ? AIProviderID.claudeAPI : provider
+            func issue(_ value: AIProviderIssue) -> IntelligenceError { .unavailable(.provider(named, value)) }
+            switch name {
+            case "offline": return issue(.offline)
+            case "credit": return issue(.outOfCredit)
+            case "rate": return issue(.rateLimited(retryAfter: 40))
+            case "key": return issue(.keyRejected)
+            case "incomplete": return .incomplete
+            case "declined": return .declined(part: 0)
+            default: return nil
+            }
         }
 
         /// `-EarmarkTestFolders YES` seeds two folders, one pinned.

@@ -104,8 +104,10 @@ struct NotesModelTests {
     @Test func summariseCanLeaveTheNotesAndFilesOut() async throws {
         struct Recording: IntelligenceServicing {
             let seen: Box
-            func availability() async -> IntelligenceAvailability { .available }
-            func supports(language: LanguageCode?) async -> Bool { true }
+            func route(for purpose: IntelligencePurpose) async -> AIRoute { .apple }
+            func availability(for purpose: IntelligencePurpose) async -> IntelligenceAvailability { .available }
+            func supports(language: LanguageCode?, for purpose: IntelligencePurpose) async -> Bool { true }
+            func estimate(_ request: SummaryRequest) async -> AIEstimate? { nil }
             func summarize(_ request: SummaryRequest) -> AsyncThrowingStream<SummaryEvent, any Error> {
                 seen.value = request
                 return AsyncThrowingStream { $0.yield(.finished(markdown: "## Summary")); $0.finish() }
@@ -375,8 +377,10 @@ struct FileSummaryTests {
     /// Removes the attachment while "summarising" it.
     private struct RemovingMidway: IntelligenceServicing {
         let attachments: any AttachmentRepository
-        func availability() async -> IntelligenceAvailability { .available }
-        func supports(language: LanguageCode?) async -> Bool { true }
+        func route(for purpose: IntelligencePurpose) async -> AIRoute { .apple }
+        func availability(for purpose: IntelligencePurpose) async -> IntelligenceAvailability { .available }
+        func supports(language: LanguageCode?, for purpose: IntelligencePurpose) async -> Bool { true }
+        func estimate(_ request: SummaryRequest) async -> AIEstimate? { nil }
         func summarize(_ request: SummaryRequest) -> AsyncThrowingStream<SummaryEvent, any Error> { AsyncThrowingStream { $0.finish() } }
         func summarize(attachment: AppCore.Attachment) -> AsyncThrowingStream<SummaryEvent, any Error> {
             AsyncThrowingStream { continuation in

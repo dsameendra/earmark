@@ -82,7 +82,7 @@ struct NotesView: View {
     @ViewBuilder private var notices: some View {
         if notes.showsSummaryNotice {
             notice(symbol: "sparkles", tint: DSColor.accentTint) {
-                Text("Summary written from the transcript\(notes.includeNotes ? " and your notes" : ""). Your earlier page is kept in History.")
+                Text(verbatim: summaryNoticeText)
                 Spacer(minLength: DSSpacing.sm)
                 Button("Undo summary") { Task { await notes.undoSummary() } }.buttonStyle(.bordered).controlSize(.small)
                     .accessibilityIdentifier("notes.undoSummary")
@@ -107,14 +107,51 @@ struct NotesView: View {
                 Spacer(minLength: 0)
             }
         }
-        if case .failed(let message) = notes.summaryState {
+        if let failure = notes.summaryFailure {
+            AIFailureBar(failure, identifier: "notes.summaryError") { action in
+                switch action {
+                case .retry: notes.summarize()
+                case .useApple: notes.summarize(using: .apple)
+                default: notes.dismissFailure()
+                }
+            }
+            .padding(DSSpacing.sm)
+        } else if case .failed(let message) = notes.summaryState {
             notice(symbol: "exclamationmark.triangle", tint: DSColor.danger.opacity(0.12)) {
-                Text(message)
+                Text(verbatim: message)
                 Spacer(minLength: DSSpacing.sm)
                 Button("Dismiss", systemImage: "xmark") { notes.dismissFailure() }.labelStyle(.iconOnly).buttonStyle(.dsHoverIcon)
             }
             .accessibilityIdentifier("notes.summaryError")
         }
+        if let skipped = notes.autoSummaryNotice {
+            notice(symbol: "exclamationmark.triangle", tint: DSColor.warning.opacity(0.14)) {
+                Text("Automatic summary skipped: \(Text(verbatim: skipped)) Nothing was sent.")
+                Spacer(minLength: DSSpacing.sm)
+                Button("Summarise Now…") { showsSummarizeSheet = true }.buttonStyle(.bordered).controlSize(.small)
+                    .accessibilityIdentifier("notes.autoSummary.summariseNow")
+                Button("Dismiss") { notes.dismissAutoSummaryNotice() }.buttonStyle(.dsLink)
+                    .accessibilityIdentifier("notes.autoSummary.dismiss")
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("notes.autoSummaryNotice")
+        }
+        if let route = notes.summaryRoute, notes.summarizedAt != nil {
+            HStack {
+                ProviderBadge(
+                    IntelligenceCopy.summaryLabel(route) + (notes.summarizedAt.map { " · " + $0.formatted(.dateTime.hour().minute()) } ?? ""),
+                    leavesMac: !route.provider.isOnDevice, style: .chip)
+                    .accessibilityIdentifier("notes.summaryProvider")
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, DSSpacing.md).padding(.vertical, DSSpacing.xs)
+        }
+    }
+
+    private var summaryNoticeText: String {
+        let base = "Summary written from the transcript\(notes.includeNotes ? " and your notes" : "")."
+        guard let route = notes.summaryRoute, !route.provider.isOnDevice else { return base + " Your earlier page is kept in History." }
+        return base + " Text was sent to \(IntelligenceCopy.recipient(route.provider)). Your earlier page is kept in History."
     }
 
     private func notice<Content: View>(symbol: String, tint: Color, @ViewBuilder _ content: () -> Content) -> some View {
@@ -153,7 +190,12 @@ struct SummaryProgressCard: View {
             if case .running(let fraction, let detail) = state {
                 ProgressView(value: fraction).progressViewStyle(.linear).frame(width: 240)
                 Text(detail).font(DSTypography.body)
-                Text("Summarising on this Mac. You can keep using Earmark.").font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                let route = notes.summaryProgressRoute
+                ProviderBadge(IntelligenceCopy.progressLabel(route), leavesMac: !(route?.provider.isOnDevice ?? true))
+                    .accessibilityIdentifier("notes.progress.provider")
+                Text(route.map { $0.provider.isOnDevice } ?? true
+                    ? "You can keep using Earmark." : "You can keep using Earmark. Cancelling may still be billed.")
+                    .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
                 Button("Cancel") { notes.cancelSummary() }.accessibilityIdentifier("notes.summarize.cancel")
             }
         }
@@ -169,11 +211,19 @@ struct SummaryProgressCard: View {
 struct SummarizeSheet: View {
     let workspace: WorkspaceModel
     let dismiss: () -> Void
+    /// Another provider for this summary only; nil is the one chosen in Settings.
+    @State private var provider: AIProviderID?
+    @State private var estimate: AIEstimate?
+    @State private var confirming = false
+
+    private var chosen: AIProviderID { provider ?? workspace.summariesRoute.provider }
+    private var leaves: Bool { !chosen.isOnDevice }
 
     var body: some View {
         @Bindable var notes = workspace.notes
         VStack(alignment: .leading, spacing: DSSpacing.lg) {
             Text("Summarise").font(DSTypography.title2).accessibilityAddTraits(.isHeader)
+            writeWith
             VStack(alignment: .leading, spacing: DSSpacing.xs) {
                 Text("Style").font(DSTypography.label).foregroundStyle(DSColor.secondaryText)
                 DSSegmentedControl(
@@ -190,16 +240,13 @@ struct SummarizeSheet: View {
                 Toggle("Slides and files (\(workspace.files.attachments.filter(\.usedInContext).count))", isOn: $notes.includeFiles)
                     .disabled(workspace.files.attachments.isEmpty).accessibilityIdentifier("summarize.includeFiles")
             }
-            Text("This replaces the page with the summary. The page as it is now is saved in History, so nothing is lost. Everything is processed on this Mac with Apple Intelligence.")
+            Text(verbatim: footnote)
                 .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Summarise") {
-                    dismiss()
-                    workspace.notes.summarize()
-                }
-                .dsProminentButton().keyboardShortcut(.defaultAction).accessibilityIdentifier("summarize.run")
+                Button(leaves ? "Send and Summarise" : "Summarise") { start() }
+                    .dsProminentButton().keyboardShortcut(.defaultAction).accessibilityIdentifier("summarize.run")
             }
         }
         .padding(DSSpacing.xl)
@@ -207,6 +254,62 @@ struct SummarizeSheet: View {
         .background(DSColor.contentBackground)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("summarize.sheet")
+        .task { await workspace.refreshProviders() }
+        .task(id: "\(chosen.rawValue)\(notes.includeNotes)\(notes.includeFiles)") { estimate = await notes.estimate(using: provider) }
+        .confirmationDialog(
+            "Send this summary?", isPresented: $confirming, titleVisibility: .visible
+        ) {
+            Button("Send and Summarise") { run() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(verbatim: "This may cost \(estimate.flatMap(\.dollars).map(IntelligenceCopy.price) ?? "more than usual"). It is billed to your account at \(IntelligenceCopy.recipient(chosen)).")
+        }
+    }
+
+    @ViewBuilder private var writeWith: some View {
+        VStack(alignment: .leading, spacing: DSSpacing.xs) {
+            LabeledContent("Write with") {
+                Picker("Write with", selection: Binding(get: { chosen }, set: { provider = $0 == workspace.summariesRoute.provider ? nil : $0 })) {
+                    ForEach(workspace.writeWithChoices, id: \.self) { choice in
+                        Text(verbatim: label(choice)).tag(choice)
+                    }
+                }
+                .labelsHidden().fixedSize().accessibilityIdentifier("summarize.writeWith")
+            }
+            .padding(DSSpacing.sm).background(DSColor.insetBackground, in: RoundedRectangle(cornerRadius: DSRadius.medium))
+            ProviderBadge(badgeText, leavesMac: leaves).accessibilityIdentifier("summarize.destination")
+        }
+    }
+
+    private func label(_ choice: AIProviderID) -> String {
+        if choice == workspace.summariesRoute.provider { return IntelligenceCopy.routeName(workspace.summariesRoute) }
+        return IntelligenceCopy.name(choice)
+    }
+
+    private var badgeText: String {
+        guard leaves else { return IntelligenceCopy.destination(chosen) }
+        let base = IntelligenceCopy.destination(chosen)
+        guard let estimate, let line = IntelligenceCopy.estimateLine(estimate) else { return base }
+        return base + " \u{00B7} " + line
+    }
+
+    private var footnote: String {
+        let replaces = "This replaces the page with the summary. The page as it is now is saved in History, so nothing is lost."
+        if !leaves { return replaces + " Everything is processed on this Mac with Apple Intelligence." }
+        return replaces + " The transcript and anything ticked above are sent to \(IntelligenceCopy.recipient(chosen)). Audio is not sent."
+    }
+
+    private func start() {
+        if leaves, let dollars = estimate?.dollars, dollars > IntelligenceCopy.confirmDollars {
+            confirming = true
+        } else {
+            run()
+        }
+    }
+
+    private func run() {
+        dismiss()
+        workspace.notes.summarize(using: provider)
     }
 
     static func styleHelp(_ style: SummaryStyle) -> String {
@@ -238,7 +341,8 @@ struct NotesHistory: View {
                         ForEach(notes.versions) { version in
                             HStack(alignment: .top, spacing: DSSpacing.sm) {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(Self.title(version.reason)).font(DSTypography.body.weight(.medium))
+                                    Text(verbatim: Self.title(version.reason) + (notes.versionRoutes[version.id.description].map { " · " + IntelligenceCopy.summaryLabel($0) } ?? ""))
+                                        .font(DSTypography.body.weight(.medium))
                                     Text(version.createdAt, format: .dateTime.month().day().hour().minute()).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
                                     Text(version.markdown.isEmpty ? "Empty page" : String(version.markdown.prefix(90)))
                                         .font(DSTypography.caption).foregroundStyle(DSColor.tertiaryText).lineLimit(2)

@@ -12,7 +12,10 @@ struct Summarizer: Sendable {
     }
 
     /// Tokens of material one request may carry: the window minus instructions and the answer.
-    var budget: Int { max(700, Int(Double(model.contextTokens - 2000) * 0.85)) }
+    var budget: Int {
+        let window = max(700, Int(Double(model.contextTokens - 2000) * 0.85))
+        return model.summaryInputLimit.map { min($0, window) } ?? window
+    }
 
     func run(
         style: SummaryStyle, lines: [TranscriptLine], notes: String, files: String, outputLanguage: String? = nil,
@@ -86,7 +89,15 @@ struct Summarizer: Sendable {
             var next: [ChunkDigest] = []
             for group in groups {
                 try Task.checkCancellation()
-                if let d = try? await digestSplittingIfTooLong(group, style: style, depth: 0) { next.append(d) }
+                do {
+                    next.append(try await digestSplittingIfTooLong(group, style: style, depth: 0))
+                } catch let error as IntelligenceError {
+                    // A provider that is offline, out of credit or limiting requests stops the summary: carrying on would
+                    // write it from less material and keep spending requests.
+                    throw error
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {}
             }
             let merged = ChunkDigest.merged(next).rendered
             // A level that produced nothing, or did not shrink, ends the merge: keep what there is, cut to size.
@@ -132,7 +143,8 @@ struct Summarizer: Sendable {
                 throw IntelligenceError.failed(reason)
             }
         }
-        throw IntelligenceError.failed("The text is too long to summarise on this Mac.")
+        throw IntelligenceError.failed(
+            model.runsOnDevice ? "The text is too long to summarise on this Mac." : "The text is too long to summarise.")
     }
 
     // MARK: Text helpers

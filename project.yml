@@ -141,8 +141,8 @@ targets:
         SUPublicEDKey: $(EARMARK_SPARKLE_PUBLIC_KEY)
         SUEnableAutomaticChecks: false
         SUAutomaticallyUpdate: false
-        NSMicrophoneUsageDescription: Earmark transcribes your microphone audio on this Mac. Nothing leaves your device.
-        NSAudioCaptureUsageDescription: Earmark captures meeting and system audio on this Mac for live captions and transcripts. Nothing leaves your device.
+        NSMicrophoneUsageDescription: Earmark transcribes your microphone audio on this Mac. Your audio never leaves your Mac.
+        NSAudioCaptureUsageDescription: Earmark captures meeting and system audio on this Mac for live captions and transcripts. Your audio never leaves your Mac.
     dependencies:
       - target: EarmarkNLLBWorker
         embed: false

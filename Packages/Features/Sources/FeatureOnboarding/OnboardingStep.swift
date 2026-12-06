@@ -75,7 +75,12 @@ public struct OnboardingHighlight: Identifiable, Equatable, Sendable {
 extension OnboardingHighlight {
     /// Step 1: the privacy promise.
     public static let welcome: [OnboardingHighlight] = [
-        .init(id: "private", title: "Private by default", detail: "No accounts, no cloud, no analytics.", systemImage: "lock"),
+        .init(id: "private", title: "Private by default", detail: "Your audio stays on this Mac. No analytics, and no account is needed.",
+            systemImage: "lock"),
+        .init(
+            id: "ai", title: "Your choice of AI",
+            detail: "Summaries and chat use Apple Intelligence on this Mac. You may add another AI in Settings; then only text is sent, and only after you agree.",
+            systemImage: "sparkles"),
         .init(id: "fast", title: "Fast on Apple silicon", detail: "Transcribe files, meetings and live audio.", systemImage: "bolt"),
         .init(
             id: "languages", title: "Speak your language", detail: "Transcribe different languages together in one conversation.",

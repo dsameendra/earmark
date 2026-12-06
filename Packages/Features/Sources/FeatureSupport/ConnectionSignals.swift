@@ -24,6 +24,26 @@ public enum ConnectionSignal: Sendable, Equatable {
     }
 }
 
+/// Turns what the system reports about one app into signals: only what changed, and everything again after `forget()`.
+/// A Mac that slept can have kept the same audio flags while the call's own connection came back, which is not a change
+/// to anyone watching, so a wake asks for the full picture.
+public struct AppActivityReporter: Sendable {
+    private var last: (running: Bool, audio: Bool, inCall: Bool)?
+    public init() {}
+
+    public mutating func report(running: Bool, audio: Bool, inCall: Bool) -> [ConnectionSignal] {
+        var signals: [ConnectionSignal] = []
+        if last?.running != running { signals.append(.appPresent(running)) }
+        if last?.audio != audio { signals.append(.appAudio(active: audio)) }
+        if last?.inCall != inCall { signals.append(.appInCall(inCall)) }
+        last = (running, audio, inCall)
+        return signals
+    }
+
+    /// The next report says everything again.
+    public mutating func forget() { last = nil }
+}
+
 /// Where the signals come from: network reachability, the app's process and audio, sleep and wake, output devices. The
 /// app target backs it with system calls; tests use ``ScriptedConnectionSignals``.
 public protocol ConnectionSignaling: Sendable {

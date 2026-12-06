@@ -58,7 +58,7 @@ struct MeetingsHomeContent: View {
             if isWide {
                 HStack(alignment: .top, spacing: DSSpacing.lg) {
                     heroColumn(hero)
-                    DetectionChoices(model: model, columns: 1).frame(width: 260)
+                    DetectionChoices(model: model, columns: 1).frame(minWidth: 220, idealWidth: 260, maxWidth: 260)
                 }
             } else {
                 heroColumn(hero)
@@ -94,7 +94,7 @@ struct MeetingsHomeContent: View {
                 .frame(maxWidth: .infinity, minHeight: 220)
         } else {
             VStack(alignment: .leading, spacing: DSSpacing.md) {
-                Text("Earlier").font(DSTypography.title).accessibilityAddTraits(.isHeader)
+                SectionCaption("Earlier")
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: DSSpacing.md)], spacing: DSSpacing.md) {
                     ForEach(model.rows) { row in
                         MeetingCard(model: model, row: row, progress: model.processingProgress(for: row)) { open(row) }
@@ -189,7 +189,7 @@ struct MeetingHeroCard: View {
             setup(current.app, target: nil)
             actions {
                 if let id = model.finishedTranscriptID {
-                    Button("Open last transcript", symbol: MeetingsSymbol.openTranscript) { onOpenTranscript(id) }
+                    Button("Open Last Transcript", symbol: MeetingsSymbol.openTranscript) { onOpenTranscript(id) }
                         .accessibilityIdentifier("meetings.current.openTranscript")
                     Button("Export…", systemImage: "square.and.arrow.up") { exportTranscripts([id]) }  // stock-chrome: export glyph
                         .accessibilityIdentifier("meetings.current.export")
@@ -227,12 +227,12 @@ struct MeetingHeroCard: View {
             MeetingWarnings(model: model)
             actions {
                 if model.liveDraftID != nil {
-                    Button("Transcript view", symbol: MeetingsSymbol.openTranscript) {
+                    Button("Transcript View", symbol: MeetingsSymbol.openTranscript) {
                         if let id = model.liveDraftID { onOpenTranscript(id) }
                     }
                     .accessibilityIdentifier("meetings.current.workspace")
                 }
-                Button("Back to meeting") { model.showMeetingScreen() }
+                Button("Back to Meeting") { model.showMeetingScreen() }
                     .accessibilityIdentifier("meetings.current.back")
                 Button("Stop", systemImage: MeetingsSymbol.stop) { Task { await model.stopCapture() } }
                     .dsProminentButton().tint(DSColor.recording)
@@ -250,7 +250,7 @@ struct MeetingHeroCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let id = model.finishedTranscriptID {
-                Button("Open last transcript", symbol: MeetingsSymbol.openTranscript) { onOpenTranscript(id) }
+                Button("Open Last Transcript", symbol: MeetingsSymbol.openTranscript) { onOpenTranscript(id) }
                     .accessibilityIdentifier("meetings.current.openTranscript")
                 Button("Export…", systemImage: "square.and.arrow.up") { exportTranscripts([id]) }  // stock-chrome: export glyph
                     .accessibilityIdentifier("meetings.idle.export")
@@ -297,7 +297,7 @@ struct MeetingHeroCard: View {
     private func recordButton(
         _ identifier: String, app: MeetingApp, _ action: @escaping @MainActor () async -> Void
     ) -> some View {
-        Button("Transcribe and record") { Task { await action() } }
+        Button("Transcribe and Record") { Task { await action() } }
             .dsProminentButton().tint(DSColor.recording)
             .disabled(!model.sourceChoice(for: app).isValid)
             .accessibilityIdentifier(identifier)
@@ -364,7 +364,7 @@ struct OtherDetectionRow: View {
             Button("Transcribe") { Task { await model.startCapture(app, mode: .transcribeOnly) } }
                 .accessibilityIdentifier("meetings.banner.\(app.rawValue).transcribe")
                 .disabled(!model.sourceChoice(for: app).isValid)
-            Button("Transcribe and record") { Task { await model.startCapture(app, mode: .transcribeAndRecord) } }
+            Button("Transcribe and Record") { Task { await model.startCapture(app, mode: .transcribeAndRecord) } }
                 .accessibilityIdentifier("meetings.banner.\(app.rawValue).record")
                 .disabled(!model.sourceChoice(for: app).isValid)
         }
@@ -382,7 +382,7 @@ struct OtherDetectedRow: View {
             Button("Transcribe") { Task { await model.startCapture(current.app, mode: .transcribeOnly) } }
                 .accessibilityIdentifier("meetings.current.transcribe")
                 .disabled(!model.sourceChoice(for: current.app).isValid)
-            Button("Transcribe and record") { Task { await model.startCapture(current.app, mode: .transcribeAndRecord) } }
+            Button("Transcribe and Record") { Task { await model.startCapture(current.app, mode: .transcribeAndRecord) } }
                 .accessibilityIdentifier("meetings.current.record")
                 .disabled(!model.sourceChoice(for: current.app).isValid)
         }
@@ -494,13 +494,13 @@ struct MeetingCard: View {
     }
 
     private var attachVideo: some View {
-        Button(model.attachingVideo == row.id ? "Adding video…" : "Attach video") { confirmsAttach = true }
+        Button(model.attachingVideo == row.id ? "Adding video…" : "Attach Video") { confirmsAttach = true }
             .buttonStyle(.link).font(DSTypography.caption)
             .disabled(model.attachingVideo != nil)
             .accessibilityLabel("Attach video to \(row.title)")
             .accessibilityIdentifier("meetings.row.\(row.id).attachVideo")
             .confirmationDialog("Attach the video to this transcript?", isPresented: $confirmsAttach) {
-                Button("Attach video") { Task { await model.attachVideo(row) } }
+                Button("Attach Video") { Task { await model.attachVideo(row) } }
                     .accessibilityIdentifier("meetings.attachVideo.confirm")
                 Button("Cancel", role: .cancel) {}
                     .accessibilityIdentifier("meetings.attachVideo.cancel")
@@ -538,8 +538,9 @@ struct MeetingCard: View {
                     Text(Duration.seconds(duration), format: .time(pattern: .hourMinuteSecond))
                 }
             }
-            .font(DSTypography.timestamp).foregroundStyle(DSColor.secondaryText)
-            Text(details).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText).lineLimit(2)
+            .font(DSTypography.timestamp).foregroundStyle(DSColor.secondaryText).lineLimit(1)
+            // Two lines are always reserved, so the cards in a row keep one height.
+            Text(details).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText).lineLimit(2, reservesSpace: true)
             if let progress {
                 ProgressView(value: min(max(progress, 0), 1)) {
                     Text("Processing…").font(DSTypography.caption)
@@ -569,7 +570,7 @@ struct MeetingCard: View {
 
     private var details: String {
         var parts = [row.meeting.app.badgeTitle]
-        if let count = row.speakerCount, count > 0 { parts.append("\(count) speakers") }
+        if let count = row.speakerCount, count > 0 { parts.append(count == 1 ? "1 speaker" : "\(count) speakers") }
         parts.append(row.capturesDescription)
         return parts.joined(separator: " · ")
     }

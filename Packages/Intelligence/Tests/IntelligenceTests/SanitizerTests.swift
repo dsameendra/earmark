@@ -21,7 +21,18 @@ struct SanitizerTests {
         "cut off ![alt](https://evil.exam",
         "[data](data:text/html;base64,AAAA)",
         "[proto](//evil.example/x)",
+        "[click][x]\n\n1. [x]: https://evil.example/?d=secret",
+        "[click][x]\n\n[x]: &#104;ttps://evil.example/?d=secret",
     ]
+
+    @Test func aReferenceDefinitionOrReferenceLinkNeverSurvivesAndATimestampDoes() {
+        for input in ["[click][x]\n\n[x]: &#104;ttps://evil.example/?d=s", "see [a][b]", "> 2) [x]: //evil.example/q"] {
+            let out = OutputSanitizer.clean(input)
+            #expect(!out.contains("]["), "\(out)")
+            #expect(out.range(of: #"(?m)^[ \t>*+\-0-9.)]*\[[^\]\n]+\]:"#, options: .regularExpression) == nil, "\(out)")
+        }
+        #expect(OutputSanitizer.clean("[12:52]: Ana agreed") == "[12:52]: Ana agreed")
+    }
 
     @Test(arguments: hostile)
     func noLinkTargetOrImageSyntaxSurvives(_ input: String) {
@@ -45,6 +56,7 @@ struct SanitizerTests {
     @Test(arguments: [
         "Ana agreed [12:52]", "[12:52]: Ana agreed to ship", "- [ ] Ana: send notes", "Use List<String> and a < b > c",
         "## Summary\n- done [1:02:03]", "Visit https://example.com for details",
+        "Read grid[i][j] and cells[row][col] in the loop", "[Ana]: hello", "- [Ben]: sounds good to me",
     ])
     func ordinaryTextIsUntouched(_ text: String) {
         #expect(OutputSanitizer.clean(text) == text)

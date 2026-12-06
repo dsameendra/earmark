@@ -36,12 +36,15 @@ public struct ExportPackRunner: Sendable {
             let volume = (try? parent.resourceValues(forKeys: [.volumeNameKey]))?.volumeName ?? "this disk"
             throw PackError.notEnoughRoom(needed: needed, available: free, volume: volume)
         }
-        let staging = parent.appendingPathComponent(".Earmark export \(UUID().uuidString)", isDirectory: true)
+        Self.sweepStaleStaging(in: parent, now: policy.now)
+        let staging = parent.appendingPathComponent("\(Self.stagingPrefix)\(UUID().uuidString)", isDirectory: true)
         var zipTemp: URL?
         do {
             try fm.createDirectory(at: staging, withIntermediateDirectories: true)
             var skipped: [PackSkip] = []
             let written = try await writeFiles(plan, staging: staging, skipped: &skipped, progress: progress)
+            // Every file unreadable: no empty folder, archive or file named like a result.
+            guard !written.isEmpty else { throw PackError.nothingReadable }
             let result: PackResult
             if plan.isSingleFile, let name = written.first {
                 let target = unique(name, in: parent)
@@ -49,7 +52,7 @@ public struct ExportPackRunner: Sendable {
                 try? fm.removeItem(at: staging)
                 result = makeResult(parent.appendingPathComponent(target), plan, written, skipped, staging: nil, bytesFrom: parent.appendingPathComponent(target))
             } else if plan.container == .zip {
-                let temp = parent.appendingPathComponent(".Earmark export \(UUID().uuidString).zip")
+                let temp = parent.appendingPathComponent("\(Self.stagingPrefix)\(UUID().uuidString).zip")
                 zipTemp = temp
                 try await zip(written, from: staging, root: plan.rootName, to: temp, progress: progress, plan: plan)
                 let target = unique(plan.rootName + ".zip", in: parent)
@@ -73,6 +76,24 @@ public struct ExportPackRunner: Sendable {
             try? fm.removeItem(at: staging)
             if let zipTemp { try? fm.removeItem(at: zipTemp) }
             throw Self.map(error, needed: needed, parent: parent)
+        }
+    }
+
+    // MARK: Leftovers
+
+    static let stagingPrefix = ".Earmark export "
+    /// A run that is still going touches its staging folder every few seconds; anything this old is from a crash or a quit.
+    static let staleAfter: TimeInterval = 24 * 3600
+
+    /// Removes staging folders and archives an earlier run left behind (a crash, a force quit, a power cut).
+    static func sweepStaleStaging(in parent: URL, now: Date) {
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: parent.path) else { return }
+        for name in names where name.hasPrefix(stagingPrefix) {
+            let url = parent.appendingPathComponent(name)
+            let values = try? url.resourceValues(forKeys: [.contentModificationDateKey])
+            guard let changed = values?.contentModificationDate, now.timeIntervalSince(changed) > staleAfter else { continue }
+            try? fm.removeItem(at: url)
         }
     }
 
@@ -120,6 +141,10 @@ public struct ExportPackRunner: Sendable {
         var out: [Int: [ChatMessageID: String]] = [:]
         for file in plan.files {
             if case .chatPicture(let meeting, let message, let name) = file.work {
+                // A picture that is gone is not written, so the chat must not point at it.
+                guard let picture = plan.meetings[meeting].chat[message].picture,
+                    FileManager.default.fileExists(atPath: picture.url.path)
+                else { continue }
                 out[meeting, default: [:]][plan.meetings[meeting].chat[message].message.id] = name
             }
         }
@@ -146,7 +171,9 @@ public struct ExportPackRunner: Sendable {
                 meeting, messages: messages, format: format, choices: choices, pictureNames: pictureNames[index] ?? [:], calendar: policy.calendar
             ).write(to: url, options: .atomic)
         case .chatPicture(let index, let message, _):
-            guard let picture = plan.meetings[index].chat[message].picture else { return [] }
+            guard let picture = plan.meetings[index].chat[message].picture,
+                FileManager.default.fileExists(atPath: picture.url.path)
+            else { return [] }
             try FileManager.default.copyItem(at: picture.url, to: url)
         case .slidesPDF(let decks, let reduce):
             let missing = try await PackSlides.writePDF(decks, reduce: reduce, reducedWidth: policy.reducedWidth, to: url) { page, total in

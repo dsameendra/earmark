@@ -34,11 +34,23 @@ struct AutoSlidesPanel: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("meetings.autoSlides")
+        // Command-Z belongs to the notes. It undoes a deletion only while the keyboard is in this panel (a capture, Delete or
+        // Undo has focus); everywhere else the Undo button is the way, and it stays for \(AutoSlideCapture.undoSeconds) seconds.
+        .onKeyPress(characters: CharacterSet(charactersIn: "z"), phases: .down) { press in
+            guard press.modifiers == .command, auto.undoableID != nil else { return .ignored }
+            auto.undo()
+            return .handled
+        }
+        .onChange(of: auto.undoableID) {
+            if auto.undoableID != nil {
+                AccessibilityNotification.Announcement("Capture deleted. Undo is available for \(AutoSlideCapture.undoSeconds) seconds.").post()
+            }
+        }
     }
 
     private var header: some View {
         HStack {
-            Text("Capture slides automatically").font(.body.weight(.semibold)).foregroundStyle(DSColor.primaryText)
+            Text("Capture slides automatically").font(DSTypography.body.weight(.semibold)).foregroundStyle(DSColor.primaryText)
             Spacer()
             Toggle("Capture slides automatically", isOn: Binding(get: { auto.isOn && videoIsOn }, set: { auto.setOn($0) }))
                 .labelsHidden().toggleStyle(.switch)
@@ -62,7 +74,9 @@ struct AutoSlidesPanel: View {
             .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("meetings.autoSlides.sensitivity.detail")
-        if auto.isLimitReached {
+        if auto.isCaptureFailing {
+            failureNotice
+        } else if auto.isLimitReached {
             limitNotice
         } else {
             status("eye", "Watching the meeting window", tint: DSColor.success, id: "meetings.autoSlides.status")
@@ -86,7 +100,7 @@ struct AutoSlidesPanel: View {
     private var emptyState: some View {
         VStack(spacing: DSSpacing.xs) {
             Image(systemName: "eye").foregroundStyle(DSColor.secondaryText)  // stock-chrome: status glyph
-            Text("Nothing captured yet").font(.body.weight(.semibold)).foregroundStyle(DSColor.primaryText)
+            Text("Nothing captured yet").font(DSTypography.body.weight(.semibold)).foregroundStyle(DSColor.primaryText)
             Text("When the picture changes and holds still for a moment, Earmark saves it here with its time.")
                 .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -97,10 +111,25 @@ struct AutoSlidesPanel: View {
         .accessibilityIdentifier("meetings.autoSlides.empty")
     }
 
+    private var failureNotice: some View {
+        VStack(alignment: .leading, spacing: DSSpacing.xs) {
+            Label("Slides could not be saved. Automatic capture is paused.", systemImage: "exclamationmark.triangle")  // stock-chrome: notice glyph
+                .font(DSTypography.body.weight(.semibold)).foregroundStyle(DSColor.primaryText)
+            Text("Check that the disk has room. What you have is kept.")
+                .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText).fixedSize(horizontal: false, vertical: true)
+            Button("Try Again") { auto.retryAfterFailure() }
+                .accessibilityIdentifier("meetings.autoSlides.retry")
+        }
+        .padding(DSSpacing.sm)
+        .background(DSColor.accentTint, in: RoundedRectangle(cornerRadius: DSRadius.medium))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("meetings.autoSlides.failure")
+    }
+
     private var limitNotice: some View {
         VStack(alignment: .leading, spacing: DSSpacing.xs) {
             Label("\(auto.maximum) captures. Automatic capture is paused.", systemImage: "info.circle")  // stock-chrome: notice glyph
-                .font(.body.weight(.semibold)).foregroundStyle(DSColor.primaryText)
+                .font(DSTypography.body.weight(.semibold)).foregroundStyle(DSColor.primaryText)
             Text("Delete some, or raise the limit in Settings, Meetings. What you have is kept.")
                 .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText).fixedSize(horizontal: false, vertical: true)
             Button("Open Settings") { SettingsRequest.shared.section = "meetings" }
@@ -180,7 +209,7 @@ struct AutoSlidesPanel: View {
                 .accessibilityIdentifier("meetings.autoSlides.thumb.\(page)")
             }
             Label(AutoSlideCapture.clock(item.time), systemImage: "clock")  // stock-chrome: time glyph
-                .font(.caption2.monospacedDigit()).foregroundStyle(DSColor.secondaryText)
+                .font(DSTypography.timestamp).foregroundStyle(DSColor.secondaryText)
                 .labelStyle(.titleAndIcon).opacity(item.removed || item.time == nil ? 0 : 1)
         }
     }
@@ -224,10 +253,9 @@ struct AutoSlidesPanel: View {
         let time = auto.items.first { $0.id == id }?.time
         return HStack {
             Text(time.map { "Capture at \(AutoSlideCapture.clock($0)) deleted" } ?? "Capture deleted")
-                .font(.body).foregroundStyle(DSColor.paper)
+                .font(DSTypography.body).foregroundStyle(DSColor.paper)
             Spacer()
             Button("Undo", systemImage: "arrow.uturn.backward") { auto.undo() }  // stock-chrome: undo glyph
-                .keyboardShortcut("z", modifiers: .command)
                 .buttonStyle(.plain)
                 .foregroundStyle(DSColor.primaryText)
                 .padding(.horizontal, DSSpacing.sm).padding(.vertical, DSSpacing.xs)
@@ -245,6 +273,8 @@ struct AutoSlidesPanel: View {
 public struct AutoSlidesChip: View {
     private let auto: AutoSlideCapture
     private let videoIsOn: Bool
+    /// The newest capture's picture, shown beside the count for a moment so a capture visibly lands.
+    @State private var landed: CGImage?
 
     public init(workspace: WorkspaceModel, videoIsOn: Bool) {
         auto = workspace.autoSlides
@@ -252,12 +282,26 @@ public struct AutoSlidesChip: View {
     }
 
     public var body: some View {
-        Group {
+        HStack(spacing: DSSpacing.xs) {
+            if let landed {
+                Image(decorative: landed, scale: 1).resizable().scaledToFit()
+                    .frame(width: 28, height: 18)
+                    .overlay(RoundedRectangle(cornerRadius: DSRadius.small).strokeBorder(DSColor.accent, lineWidth: 1))
+                    .accessibilityHidden(true)
+                    .dsTransition(.glide)
+            }
             chip
         }
+        .dsAnimation(.glide, value: landed == nil)
         // Said to VoiceOver as it happens; no sound and no haptic.
         .onChange(of: auto.newestID) {
             if let text = auto.announcement { AccessibilityNotification.Announcement(text).post() }
+            guard let newest = auto.newestID, let picture = auto.items.last(where: { $0.id == newest })?.thumbnail else { return }
+            landed = picture
+            Task {
+                try? await Task.sleep(for: .seconds(3))
+                if auto.newestID == newest { landed = nil }
+            }
         }
     }
 

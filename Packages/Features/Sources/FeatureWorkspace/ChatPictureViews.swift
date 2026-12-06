@@ -172,7 +172,7 @@ struct PicturePreviewChip: View {
                             .accessibilityIdentifier("chat.picture.destination")
                     }
                     Spacer(minLength: 0)
-                    Button("Remove picture", systemImage: "xmark.circle.fill") { chat.removePicture() }  // stock-chrome: remove glyph
+                    Button("Remove Picture", systemImage: "xmark.circle.fill") { chat.removePicture() }  // stock-chrome: remove glyph
                         .labelStyle(.iconOnly).buttonStyle(.dsHoverIcon)
                         .help("Remove the picture")
                         .accessibilityIdentifier("chat.picture.remove")

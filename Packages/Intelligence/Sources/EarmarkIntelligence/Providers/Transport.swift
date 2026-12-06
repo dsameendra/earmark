@@ -44,6 +44,8 @@ public struct PinnedHostTransport: HTTPTransport {
         configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         // Idle time between bytes, not the whole answer.
         configuration.timeoutIntervalForRequest = 180
+        // A server that keeps the connection alive with pings never goes idle; no answer takes this long.
+        configuration.timeoutIntervalForResource = 1800
         session = URLSession(configuration: configuration, delegate: RefuseRedirects(), delegateQueue: nil)
     }
 

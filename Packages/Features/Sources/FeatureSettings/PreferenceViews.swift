@@ -859,9 +859,17 @@ extension StorageSettingsView {
     /// Thumbnails: on or off, the size of a recording's picture, what they take on disk, and Clear thumbnails.
     var thumbnailsSection: some View {
         Section("Thumbnails") {
-            Toggle("Show thumbnails", isOn: model.showThumbnails.binding)
+            Toggle(
+                "Show thumbnails",
+                isOn: Binding(
+                    get: { model.showThumbnails.value },
+                    set: { on in
+                        model.showThumbnails.update(on)
+                        Task { await model.setShowThumbnails(on) }
+                    })
+            )
                 .accessibilityIdentifier("settings.thumbnails.show")
-            Text("Turn off before sharing your screen. Cards show a type glyph instead, and nothing is made while it is off.")
+            Text("Turn off before sharing your screen. Cards show a type glyph instead, nothing is made while it is off, and the pictures already saved are removed.")
                 .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
             Picker("Grid size", selection: model.thumbnailGridSize.binding) {
                 Text("Comfortable").tag("comfortable")

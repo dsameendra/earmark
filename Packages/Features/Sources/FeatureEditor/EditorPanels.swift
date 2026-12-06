@@ -310,7 +310,7 @@ struct ExportSheet: View {
                 .frame(width: 240)
                 .frame(minHeight: 360, maxHeight: .infinity)
                 .dsSolidSurface(.inset, radius: DSRadius.card)
-                .accessibilityIdentifier("export.preview")
+                .accessibilityIdentifier("export.textPreview")
             }
             .frame(minHeight: 360, idealHeight: 420, maxHeight: 520)
             if let message = export.errorMessage {
@@ -338,12 +338,12 @@ struct ExportSheet: View {
                 if export.isWorking { ProgressView().controlSize(.small) }
                 Button("Cancel", role: .cancel, action: onClose)
                     .buttonStyle(.bordered).controlSize(.large).keyboardShortcut(.cancelAction)
-                    .accessibilityIdentifier("export.cancel")
+                    .accessibilityIdentifier("export.textSheet.cancel")
                 Button("Export \(export.options.format.rawValue.uppercased())…") { save() }
                     .dsProminentButton().tint(DSColor.accent).controlSize(.large)
                     .keyboardShortcut(.defaultAction).disabled(export.isWorking)
                     .focused($exportFocused)
-                    .accessibilityIdentifier("export.save")
+                    .accessibilityIdentifier("export.textSheet.save")
             }
         }
         .padding(DSSpacing.xl)

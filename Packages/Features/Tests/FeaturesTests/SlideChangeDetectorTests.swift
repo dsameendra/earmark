@@ -222,6 +222,16 @@ import Testing
         #expect(run.detector.paused)
     }
 
+    @Test func aCaptureThatCouldNotBeSavedIsOfferedAgain() {
+        var run = Run()
+        run.show(Self.slideA, for: 10)
+        #expect(run.captures.count == 1)
+        run.detector.rollbackLastCapture()
+        #expect(run.detector.captureCount == 0)
+        run.show(Self.slideA, for: 3)
+        #expect(run.captures.count == 2)
+    }
+
     @Test func deletingACaptureLetsItCarryOn() {
         var run = Run(.balanced, maximum: 1)
         run.show(Self.slideA, for: 20)

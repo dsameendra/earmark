@@ -149,7 +149,7 @@ struct CodexBackend: TextBackend {
         if let model, !CodexArguments.isPlainModelName(model) {
             throw IntelligenceError.unavailable(.provider(.codex, .modelUnavailable(String(model.prefix(40)))))
         }
-        await runtime.gate.acquire()
+        try await runtime.gate.acquire()
         do {
             try await runLocked(request, prompt: prompt, yield: yield)
             await runtime.gate.release()

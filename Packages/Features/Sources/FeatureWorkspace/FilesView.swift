@@ -22,8 +22,8 @@ struct FilesView: View {
                     .font(DSTypography.headline)
                 Spacer()
                 Menu {
-                    Button("Slides (PDF or images)…") { importerRole = .slides }
-                    Button("Reference file (PDF or images)…") { importerRole = .reference }
+                    Button("Slides (PDF or Pictures)…") { importerRole = .slides }
+                    Button("Reference File (PDF or Pictures)…") { importerRole = .reference }
                 } label: { Label("Add files", systemImage: "plus") }  // stock-chrome: add
                     .menuStyle(.borderlessButton).fixedSize()
                     .disabled(!files.canAdd || files.isImporting)
@@ -85,8 +85,8 @@ struct FilesView: View {
     private var empty: some View {
         EmptyState(
             systemImage: "doc.richtext", title: "Add slides or documents",  // stock-chrome: files glyph
-            message: "Attach a PDF or images to view slides instead of the video, summarise them and ask questions about them. For PowerPoint or Keynote, export to PDF first (File, Export To, PDF).",
-            actionTitle: files.canAdd ? "Add slides…" : nil,
+            message: "Attach a PDF or pictures to view slides instead of the video, summarise them and ask questions about them. For PowerPoint or Keynote, export to PDF first (File, Export To, PDF).",
+            actionTitle: files.canAdd ? "Add Slides…" : nil,
             action: files.canAdd ? { importerRole = .slides } : nil)
     }
 
@@ -94,7 +94,7 @@ struct FilesView: View {
         ScrollView {
             VStack(spacing: DSSpacing.sm) {
                 ForEach(files.attachments) { attachment in card(attachment).dsTransition() }
-                Text("PDF and images are supported. Files are copied into your library and read on this Mac. While the switch is on, their text is used in summaries and chat, and is sent to the provider you chose unless that is Apple Intelligence. Slide images are never sent. For PowerPoint or Keynote, export to PDF first.")
+                Text("PDF and pictures are supported. Files are copied into your library and read on this Mac. While the switch is on, their text is used in summaries and chat, and is sent to the provider you chose unless that is Apple Intelligence. A slide goes to a cloud AI only when you attach it to a chat message. For PowerPoint or Keynote, export to PDF first.")
                     .font(DSTypography.caption).foregroundStyle(DSColor.tertiaryText).padding(.top, DSSpacing.sm)
             }
             .padding(DSSpacing.md)

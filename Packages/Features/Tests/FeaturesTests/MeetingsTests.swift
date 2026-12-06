@@ -807,6 +807,8 @@ private final class TestClock: Sendable {
         _ = await eventually { !r.model.resumeFacts.networkUp }
         await r.model.handle(ended())
         #expect(await eventually { r.model.connection != nil })
+        // The call helper is still running: the app thinks it is in a call, so its sound is the call.
+        r.signals.send(.appInCall(true))
         r.signals.send(.appAudio(active: true))
         #expect(await eventually { r.model.connection == nil })
         #expect(await eventually { r.capture.connectionLog.withLock { $0 } == ["lost:networkDown", "resumed"] })
@@ -858,6 +860,7 @@ private final class TestClock: Sendable {
         await r.model.handle(ended())
         #expect(r.model.connection != nil)
         r.signals.send(.appPresent(true))
+        r.signals.send(.appInCall(true))
         r.signals.send(.appAudio(active: true))
         #expect(await eventually { r.model.connection == nil })
         #expect(r.capture.connectionLog.withLock { $0 } == ["lost:appRestarting", "resumed"])
@@ -875,6 +878,93 @@ private final class TestClock: Sendable {
         #expect(r.model.ending?.app == .zoom)
     }
 
+    @Test func wakingShowsItsOwnBannerAndChangeWaitTimeResizesTheWait() async {
+        let r = await rig()
+        r.signals.send(.willSleep)
+        #expect(await eventually { r.model.bannerState == .waiting(.sleep, asleep: true) })
+        r.signals.send(.didWake)
+        #expect(await eventually { r.model.bannerState == .woke })
+        #expect(r.model.bannerState.announcement(app: "Zoom", minutes: 10)?.contains("woke") == true)
+        await r.model.changeWaitTime(minutes: 30)
+        #expect(r.model.resumeWindowMinutes == 30)
+        #expect(r.model.connection?.window == 1800)
+    }
+
+    @Test func showTheGapAsksTheTranscriptToScrollToIt() async {
+        let r = await rig()
+        // A meeting that has no transcript yet has nothing to show.
+        if let id = r.model.liveDraftID {
+            #expect(r.model.requestGapReveal() == id)
+            #expect(GapRevealCenter.shared.take(key: id))
+            #expect(!GapRevealCenter.shared.take(key: id))
+        } else {
+            #expect(r.model.requestGapReveal() == nil)
+        }
+    }
+
+    @Test func keepRecordingAfterAWaitEndedClosesTheGap() async {
+        let r = await rig()
+        r.signals.send(.willSleep)
+        #expect(await eventually { r.model.connection?.reason == .sleep })
+        r.signals.send(.didWake)
+        #expect(await eventually { r.model.connection?.asleep == false })
+        await r.model.handle(ended())
+        #expect(r.model.ending?.app == .zoom)
+        await r.model.keepRecordingAfterEnd()
+        #expect(r.capture.connectionLog.withLock { $0 } == ["lost:sleep", "resumed"])
+        #expect(r.model.resumeNotice != nil)
+        #expect(r.model.ending == nil)
+    }
+
+    @Test func aLostConnectionAfterKeepRecordingNeverLeavesAnOpenGap() async {
+        let r = await rig()
+        await r.model.keepRecordingAfterEnd()
+        r.signals.send(.willSleep)
+        #expect(await eventually { r.model.connection?.reason == .sleep })
+        r.signals.send(.didWake)
+        #expect(await eventually { r.model.connection?.asleep == false })
+        r.clock.advance(3600)
+        await r.model.receive(.tick)
+        #expect(r.model.connection == nil)
+        #expect(r.model.ending == nil)
+        #expect(r.capture.connectionLog.withLock { $0 } == ["lost:sleep", "resumed"])
+    }
+
+    @Test func theResumedNoticeGoesByItselfAndEachBannerStateHasWordsForVoiceOver() async {
+        let r = await rig()
+        #expect(r.model.bannerState == .hidden)
+        r.signals.send(.network(up: false))
+        _ = await eventually { !r.model.resumeFacts.networkUp }
+        await r.model.handle(ended())
+        #expect(await eventually { r.model.bannerState == .waiting(.networkDown, asleep: false) })
+        let waiting = r.model.bannerState.announcement(app: "Zoom", minutes: 10)
+        #expect(waiting?.contains("Connection lost") == true && waiting?.contains("10 minutes") == true)
+        r.clock.advance(30)
+        await r.model.handle(started())
+        #expect(r.model.bannerState == .resumed)
+        #expect(r.model.bannerState.announcement(app: "Zoom", minutes: 10)?.contains("Back in the call") == true)
+        // It stays until its time is up, and then goes without anyone dismissing it.
+        #expect(
+            await eventually {
+                r.sleep.fire()
+                return r.model.resumeNotice == nil
+            })
+        #expect(r.model.bannerState == .hidden)
+        #expect(ConnectionBannerState.hidden.announcement(app: "Zoom", minutes: 10) == nil)
+    }
+
+    @Test func aTickBeforeTheDeadlineWaitsAgain() async {
+        let r = await rig()
+        r.signals.send(.network(up: false))
+        _ = await eventually { !r.model.resumeFacts.networkUp }
+        await r.model.handle(ended())
+        #expect(await eventually { r.sleep.count == 1 })
+        // The sleeping clock ran ahead of the date clock: the deadline is still in the future.
+        r.sleep.fire()
+        #expect(await eventually { r.sleep.count == 1 })
+        #expect(r.model.connection != nil)
+    }
+
     @Test func quittingWhileWaitingLosesNothing() async {
         let r = await rig()
         r.signals.send(.network(up: false))
@@ -890,7 +980,7 @@ private final class TestClock: Sendable {
     /// Written only when EARMARK_RENDER_DIR is set, for review against the mock-ups.
     private func render<V: View>(_ view: V, name: String, dark: Bool) throws {
         guard let directory = ProcessInfo.processInfo.environment["EARMARK_RENDER_DIR"] else { return }
-        let size = CGSize(width: 900, height: 120)
+        let size = CGSize(width: 760, height: 230)  // the narrowest content width: the banner wraps
         let host = NSHostingView(rootView: view.padding(16).frame(width: size.width, height: size.height).background(DSColor.paper))
         host.frame = CGRect(origin: .zero, size: size)
         let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)

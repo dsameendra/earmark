@@ -38,11 +38,21 @@ enum PackSlides {
 
     private static func drawPDFPage(_ pdf: CGPDFDocument, _ index: Int, in context: CGContext) -> Bool {
         guard let page = pdf.page(at: index + 1) else { return false }
-        var box = page.getBoxRect(.mediaBox)
+        // What a viewer shows: the crop box, turned the way the page says.
+        var box = shownRect(of: page)
+        guard box.width > 0, box.height > 0 else { return false }
         context.beginPage(mediaBox: &box)
+        context.concatenate(page.getDrawingTransform(.cropBox, rect: box, rotate: 0, preserveAspectRatio: true))
         context.drawPDFPage(page)
         context.endPage()
         return true
+    }
+
+    /// The page's size as shown (crop box, swapped for a page turned a quarter), starting at the origin.
+    static func shownRect(of page: CGPDFPage) -> CGRect {
+        let crop = page.getBoxRect(.cropBox)
+        let turned = abs(page.rotationAngle) % 180 == 90
+        return CGRect(x: 0, y: 0, width: turned ? crop.height : crop.width, height: turned ? crop.width : crop.height)
     }
 
     private static func drawPicture(_ url: URL, reduce: Bool, width: Int, in context: CGContext) -> Bool {
@@ -86,7 +96,7 @@ enum PackSlides {
             return true
         case .pdf:
             guard let pdf = CGPDFDocument(source.deck.location as CFURL), let pdfPage = pdf.page(at: page + 1) else { return false }
-            let box = pdfPage.getBoxRect(.mediaBox)
+            let box = shownRect(of: pdfPage)
             guard box.width > 0, box.height > 0 else { return false }
             let scale = min(2, 2400 / max(box.width, box.height))
             let pixelsWide = max(1, Int((box.width * scale).rounded()))
@@ -99,7 +109,7 @@ enum PackSlides {
             bitmap.setFillColor(CGColor(gray: 1, alpha: 1))
             bitmap.fill(CGRect(x: 0, y: 0, width: pixelsWide, height: pixelsHigh))
             bitmap.scaleBy(x: scale, y: scale)
-            bitmap.translateBy(x: -box.minX, y: -box.minY)
+            bitmap.concatenate(pdfPage.getDrawingTransform(.cropBox, rect: box, rotate: 0, preserveAspectRatio: true))
             bitmap.drawPDFPage(pdfPage)
             guard let image = bitmap.makeImage(),
                 let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)

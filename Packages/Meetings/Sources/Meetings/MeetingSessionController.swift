@@ -839,6 +839,8 @@ public actor MeetingSessionController {
         if !on { active?.videoAwaitsBrowser = false }
         guard let recorder = active?.recorder else { return }
         active?.info.recordsVideo = on
+        // The user's word during a gap replaces what video was doing before the call went away.
+        active?.gap?.videoWasOn = false
         await recorder.setVideo(on)
     }
 
@@ -850,6 +852,7 @@ public actor MeetingSessionController {
         guard let recorder = active?.recorder else { return }
         active?.videoAwaitsBrowser = false
         active?.info.recordsVideo = true
+        active?.gap?.videoWasOn = false
         await recorder.setVideoSource(source)
     }
 
@@ -863,7 +866,8 @@ public actor MeetingSessionController {
         active = state
         await state.recorder?.noteConnectionLost(at: time, reason: reason)
         // The window has nothing to show: video pauses and joins again when the call returns.
-        if videoWasOn { await state.recorder?.setVideo(false) }
+        // The call may have returned while noteConnectionLost was awaited: video was joined again then, so leave it on.
+        if videoWasOn, active?.gap?.start == time { await state.recorder?.setVideo(false) }
         broadcaster.send(.connectionLost(reason: reason))
     }
 

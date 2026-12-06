@@ -279,6 +279,22 @@ public final class MeetingsModel {
     /// "Back in the call": the same meeting resumed; seconds not recorded. Dismissed by the user or the next loss.
     public struct ResumeNotice: Equatable, Sendable {
         public var seconds: TimeInterval
+        let id = UUID()
+        public init(seconds: TimeInterval) { self.seconds = seconds }
+    }
+    /// The resumed notice goes by itself after this many seconds; the user can dismiss it sooner.
+    static let resumeNoticeSeconds: TimeInterval = 8
+    @ObservationIgnored private var noticeTask: Task<Void, Never>?
+
+    /// Which banner is up, for the view and for what VoiceOver hears.
+    public var bannerState: ConnectionBannerState {
+        if let waiting = connection {
+            if waiting.justWoke, !waiting.asleep { return .woke }
+            return .waiting(waiting.reason, asleep: waiting.asleep)
+        }
+        if waitExpired, ending != nil { return .expired }
+        if resumeNotice != nil { return .resumed }
+        return .hidden
     }
     public private(set) var resumeNotice: ResumeNotice?
     @ObservationIgnored private var resumeMachine = ConnectionResumeMachine()
@@ -1149,10 +1165,12 @@ public final class MeetingsModel {
     }
 
     /// "Keep recording": cancels the countdown and turns auto-stop off for the rest of this capture.
-    public func keepRecordingAfterEnd() {
+    public func keepRecordingAfterEnd() async {
         guard captureState.isActive else { return }
         keepRecording = true
         cancelEnding()
+        // A gap left open by the lost call ends here, so video and the transcript are not left waiting for a call.
+        await receive(.keepRecording)
     }
 
     // MARK: Connection loss and resume (N5)
@@ -1190,6 +1208,8 @@ public final class MeetingsModel {
         resumeMachine = ConnectionResumeMachine()
         connection = nil
         waitExpired = false
+        noticeTask?.cancel()
+        noticeTask = nil
         resumeNotice = nil
     }
 
@@ -1206,7 +1226,7 @@ public final class MeetingsModel {
             case .enteredWaiting(let waiting):
                 connection = waiting
                 waitExpired = false
-                resumeNotice = nil
+                dismissResumeNotice()
                 cancelEnding()
                 scheduleTick()
                 await capture?.connectionLost(reason: waiting.origin)
@@ -1228,6 +1248,7 @@ public final class MeetingsModel {
                 await capture?.connectionResumed()
                 let seconds = gap.duration(at: clock())
                 resumeNotice = ResumeNotice(seconds: seconds)
+                scheduleNoticeDismissal()
                 Task { [prompter] in
                     await prompter?.withdraw(app: app)
                     await prompter?.announceResumed(app: app, seconds: Int(seconds.rounded()))
@@ -1237,6 +1258,8 @@ public final class MeetingsModel {
                 waitExpired = gap != nil
                 tickTask?.cancel()
                 beginEnding(app)
+                // "Keep recording" was chosen earlier: no countdown runs, so the gap must not stay open with video paused.
+                if keepRecording { await receive(.keepRecording) }
             case .stopNow:
                 connection = nil
                 tickTask?.cancel()
@@ -1254,17 +1277,54 @@ public final class MeetingsModel {
         tickTask = Task { [weak self] in
             do { try await sleep(remaining) } catch { return }
             guard !Task.isCancelled else { return }
-            await self?.receive(.tick)
+            await self?.tickFired()
         }
+    }
+
+    /// The sleep ran on a clock that is not the one the deadline counts on, so the deadline may still be ahead: wait again.
+    private func tickFired() async {
+        await receive(.tick)
+        if let waiting = connection, !waiting.asleep, waiting.remaining(at: clock()) > 0 { scheduleTick() }
     }
 
     /// "Keep waiting" / "Wait 10 more minutes": a fresh wait, as long as the first.
     public func keepWaitingForCall() async { await receive(.keepWaiting) }
 
+    /// "Change Wait Time": this wait lasts `minutes` from when it began.
+    public func changeWaitTime(minutes: Int) async { await receive(.changeWait(minutes: minutes)) }
+
+    /// "Show the Gap": the transcript of this meeting should scroll to the newest gap when it opens. Returns the
+    /// transcript to open, nil when this meeting has none.
+    public func requestGapReveal() -> TranscriptID? {
+        guard let id = liveDraftID else { return nil }
+        GapRevealCenter.shared.request(key: id)
+        dismissResumeNotice()
+        return id
+    }
+
     /// Minutes of waiting this capture was given.
     public var resumeWindowMinutes: Int { resumeMachine.windowMinutes }
 
-    public func dismissResumeNotice() { resumeNotice = nil }
+    public func dismissResumeNotice() {
+        noticeTask?.cancel()
+        noticeTask = nil
+        resumeNotice = nil
+    }
+
+    private func scheduleNoticeDismissal() {
+        noticeTask?.cancel()
+        guard let shown = resumeNotice?.id else { return }
+        let sleep = sleep
+        noticeTask = Task { [weak self] in
+            do { try await sleep(Self.resumeNoticeSeconds) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.dismissResumeNotice(ifShowing: shown)
+        }
+    }
+
+    private func dismissResumeNotice(ifShowing id: UUID) {
+        if resumeNotice?.id == id { dismissResumeNotice() }
+    }
 
     // MARK: Detector events and policy
 
@@ -1324,7 +1384,7 @@ public final class MeetingsModel {
         case .record: await startCapture(app, mode: .transcribeAndRecord)
         case .transcribeOnly, .alwaysForApp: await startCapture(app, mode: .transcribeOnly)
         case .ignoreThisMeeting, .neverForApp: await dismissDetection(app)
-        case .keepRecording: keepRecordingAfterEnd()
+        case .keepRecording: await keepRecordingAfterEnd()
         case .keepWaiting: await keepWaitingForCall()
         }
     }

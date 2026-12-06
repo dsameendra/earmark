@@ -213,9 +213,8 @@ struct CompanionView: View {
             MeetingWarnings(model: model)
             Divider()
             Toggle(
-                "Show transcript",
                 isOn: Binding(get: { model.showsTranscriptPanel }, set: { model.setShowsTranscriptPanel($0) })
-            )
+            ) { SwitchLabel("Show transcript") }
             .toggleStyle(.switch).controlSize(.small)
             .accessibilityIdentifier("companion.showTranscript")
             OverlayToggle(model: model, identifier: "companion.overlay")
@@ -252,6 +251,7 @@ struct CompanionView: View {
             if case .capturing(_, _, let since) = model.captureState { MeetingTimer(since: since) }
             Button("Close", systemImage: "xmark") { model.closeCompanion() }  // stock-chrome: close glyph
                 .labelStyle(.iconOnly).buttonStyle(.dsHoverIcon)
+                .foregroundStyle(DSColor.secondaryText)
                 .help("Close for this meeting")
                 .accessibilityIdentifier("companion.close")
         }
@@ -342,8 +342,8 @@ struct CompanionGrip: View {
             return .handled
         }
         .accessibilityElement()
-        .accessibilityLabel("Move handle")
-        .accessibilityHint("Drag, or use the actions, to move the meeting controls")
+        .accessibilityLabel("Move meeting controls")
+        .accessibilityHint("Drag, use the actions, or hold Option and press an arrow key. Option-Home puts them back.")
         .accessibilityAction(named: "Move Left") { mover.nudge(.left) }
         .accessibilityAction(named: "Move Right") { mover.nudge(.right) }
         .accessibilityAction(named: "Move Up") { mover.nudge(.up) }

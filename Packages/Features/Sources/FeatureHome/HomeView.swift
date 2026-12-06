@@ -170,7 +170,7 @@ public struct HomeView: View {
     private func workingSheet(minimumHeight: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: DSSpacing.lg) {
             HStack {
-                Text("Working on").font(DSTypography.headline).accessibilityAddTraits(.isHeader)
+                Text("Working on").font(DSTypography.title2).accessibilityAddTraits(.isHeader)
                 Spacer()
                 if model.summary.isActive {
                     Button("Queue", action: actions.openQueue).buttonStyle(.dsLink)
@@ -194,7 +194,7 @@ public struct HomeView: View {
                 Text(status.isInstalled ? "\(status.name) is ready." : "\(status.name) is available to download.")
                     .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
             }
-            Text("\(model.hardwareDescription) · On-device processing")
+            Text("\(model.hardwareDescription) · Transcribes on this Mac")
                 .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
         }
         .padding(DSSpacing.xl)

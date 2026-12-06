@@ -84,27 +84,44 @@ public struct AttachmentFiles: AttachmentFileManaging {
         let fm = FileManager.default
         let count = attachment.pageCount
         func file(_ number: Int) -> URL { folder.appendingPathComponent(String(format: "%04d.png", number)) }
-        try? fm.removeItem(at: file(index + 1))
-        if index + 1 < count {
-            for number in (index + 2)...count where fm.fileExists(atPath: file(number).path) {
-                try fm.moveItem(at: file(number), to: file(number - 1))
+        // Nothing is deleted until everything else worked: the page waits aside, later pages move down one at a time, and any
+        // failure puts every file back.
+        let original = attachment
+        let originalPages = try await repository.pages(for: deck)
+        let aside = folder.appendingPathComponent(".removed-\(UUID().uuidString).png")
+        let hadPage = fm.fileExists(atPath: file(index + 1).path)
+        if hadPage { try fm.moveItem(at: file(index + 1), to: aside) }
+        var moved: [Int] = []
+        do {
+            if index + 1 < count {
+                for number in (index + 2)...count where fm.fileExists(atPath: file(number).path) {
+                    try fm.moveItem(at: file(number), to: file(number - 1))
+                    moved.append(number)
+                }
             }
+            var pages = originalPages
+            let removed = pages.first { $0.index == index }
+            pages.removeAll { $0.index == index }
+            pages = pages.map { page in
+                var shifted = page
+                if page.index > index { shifted.index -= 1 }
+                return shifted
+            }
+            pages.sort { $0.index < $1.index }
+            attachment.pageCount = count - 1
+            if let removed, !removed.text.isEmpty { attachment.recognizedPageCount = max(0, attachment.recognizedPageCount - 1) }
+            attachment.summary = nil
+            attachment.summarizedAt = nil
+            try await repository.save(attachment)
+            try await repository.replacePages(pages, for: deck)
+        } catch {
+            for number in moved.reversed() { try? fm.moveItem(at: file(number - 1), to: file(number)) }
+            if hadPage { try? fm.moveItem(at: aside, to: file(index + 1)) }
+            try? await repository.save(original)
+            try? await repository.replacePages(originalPages, for: deck)
+            throw error
         }
-        var pages = try await repository.pages(for: deck)
-        let removed = pages.first { $0.index == index }
-        pages.removeAll { $0.index == index }
-        pages = pages.map { page in
-            var moved = page
-            if page.index > index { moved.index -= 1 }
-            return moved
-        }
-        pages.sort { $0.index < $1.index }
-        attachment.pageCount = count - 1
-        if let removed, !removed.text.isEmpty { attachment.recognizedPageCount = max(0, attachment.recognizedPageCount - 1) }
-        attachment.summary = nil
-        attachment.summarizedAt = nil
-        try await repository.save(attachment)
-        try await repository.replacePages(pages, for: deck)
+        try? fm.removeItem(at: aside)
         return attachment
     }
 

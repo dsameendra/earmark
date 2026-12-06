@@ -162,6 +162,13 @@ struct AnthropicBackend: TextBackend {
         var error: Failure?
     }
 
+    /// The API has no code for this, so the message decides; wording and case may change, so a few forms are accepted.
+    static func isTooLong(_ message: String?) -> Bool {
+        let lower = (message ?? "").lowercased()
+        return lower.contains("too long") || lower.contains("maximum context") || lower.contains("context window")
+            || lower.contains("exceed") && lower.contains("token")
+    }
+
     static func refusal(
         exchange: HTTPExchange, model: String, status: Int, headers: [String: String], body: Data, attempt: Int
     ) -> HTTPExchange.Refusal {
@@ -171,7 +178,7 @@ struct AnthropicBackend: TextBackend {
         if headers["x-should-retry"] == "false" { retry = nil }
         let error: any Error
         switch status {
-        case 400 where failure?.message?.contains("prompt is too long") == true: error = ModelFailure.tooLong
+        case 400 where Self.isTooLong(failure?.message): error = ModelFailure.tooLong
         case 401: error = exchange.failure(.keyRejected)
         case 402: error = exchange.failure(.outOfCredit)
         case 404: error = exchange.failure(.modelUnavailable(model))

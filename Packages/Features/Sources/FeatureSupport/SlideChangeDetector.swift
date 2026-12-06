@@ -118,6 +118,15 @@ public struct SlideChangeDetector: Sendable {
     private var decidedThisRun = false
     private var lastCapture: TimeInterval?
     private var captureTimes: [TimeInterval] = []
+    /// What the last `.capture` replaced, so a save that failed can be taken back.
+    private struct Committed {
+        var reference: FrameGrid?
+        var recent: [FrameGrid]
+        var lastCapture: TimeInterval?
+        var captureTimes: [TimeInterval]
+        var captureCount: Int
+    }
+    private var beforeCapture: Committed?
 
     /// Brightness difference between two frames that still counts as "moving".
     private static let motionDelta = 12
@@ -207,6 +216,8 @@ public struct SlideChangeDetector: Sendable {
         }
         guard pacing(allows: time) else { return .none }
         decidedThisRun = true
+        beforeCapture = Committed(
+            reference: reference, recent: recent, lastCapture: lastCapture, captureTimes: captureTimes, captureCount: captureCount)
         reference = grid
         recent.append(grid)
         if recent.count > SlideCaptureTuning.duplicateMemory { recent.removeFirst() }
@@ -214,6 +225,19 @@ public struct SlideChangeDetector: Sendable {
         captureTimes = captureTimes.filter { time - $0 < Self.burstWindow } + [time]
         captureCount += 1
         return .capture
+    }
+
+    /// The picture that was just reported as `.capture` could not be saved: forget it, so the view is offered again while it
+    /// stays on the screen instead of counting as a duplicate for the rest of the meeting.
+    public mutating func rollbackLastCapture() {
+        guard let before = beforeCapture else { return }
+        beforeCapture = nil
+        reference = before.reference
+        recent = before.recent
+        lastCapture = before.lastCapture
+        captureTimes = before.captureTimes
+        captureCount = before.captureCount
+        decidedThisRun = false
     }
 
     /// The minimum interval, doubled and more while captures come in bursts.

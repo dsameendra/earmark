@@ -30,7 +30,7 @@ struct AIRolePickers: View {
         } header: {
             Text("Which AI")
         } footer: {
-            Text("Audio never leaves this Mac. If the chosen AI fails, Earmark tells you and does not switch to another one.")
+            Text("Audio never leaves this Mac. Text leaves only for an AI you add. If the chosen AI fails, Earmark tells you and does not switch to another one.")
         }
     }
 }
@@ -99,6 +99,11 @@ struct ProviderRow: View {
             VStack(alignment: .leading, spacing: DSSpacing.xxs) {
                 Text(verbatim: title).font(DSTypography.body.weight(.medium))
                 Text(verbatim: subtitle).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                if !ai.isOffered(row) {
+                    Text("This version of Earmark does not include it yet. There is nothing to set up.")
+                        .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                        .accessibilityIdentifier("\(identifier).reason")
+                }
                 if case .provider(.apple) = row, !apple.availability.isAvailable || !apple.hasService {
                     Text(verbatim: apple.statusDetail).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
@@ -154,9 +159,9 @@ struct ProviderRow: View {
             case .apple: "On this Mac · Default · Free"
             case .claudeAPI: "Anthropic · Billed to your API account"
             case .openAIAPI: "OpenAI · Billed separately from ChatGPT"
-            case .claudeCode: "Anthropic · Uses your Claude Code sign-in"
-            case .codex: "OpenAI · Uses your Codex sign-in"
-            case .chatGPTPlan: "OpenAI · Uses your ChatGPT plan"
+            case .claudeCode: "Anthropic · Runs the Claude Code on your Mac; text goes to Anthropic"
+            case .codex: "OpenAI · Runs the Codex on your Mac; text goes to OpenAI"
+            case .chatGPTPlan: "OpenAI · Uses your ChatGPT plan; text goes to OpenAI"
             }
         }
     }
@@ -265,8 +270,8 @@ struct ProviderDisclosure {
     var destination: String {
         switch provider {
         case .claudeAPI, .openAIAPI: "Sends text to \(IntelligenceCopy.host(provider) ?? IntelligenceCopy.recipient(provider))"
-        case .claudeCode: "Sends text to Anthropic through Claude Code on this Mac"
-        case .codex: "Sends text to OpenAI through Codex on this Mac"
+        case .claudeCode: "Sends text to Anthropic, through the Claude Code on your Mac"
+        case .codex: "Sends text to OpenAI, through the Codex on your Mac"
         case .chatGPTPlan: "Sends text to OpenAI with your ChatGPT sign-in"
         case .apple: IntelligenceCopy.destination(.apple)
         }
@@ -276,7 +281,7 @@ struct ProviderDisclosure {
     var terms: String? {
         switch provider {
         case .claudeCode:
-            "Anthropic's terms for an app that runs Claude Code on a subscription are unclear. Earmark runs the copy you installed, unchanged, and never signs you in, reads your login or passes it on. You decide whether this use suits your account."
+            "Anthropic's terms for an app that runs Claude Code on a subscription are unclear. Earmark runs the copy you installed, unchanged, and never signs you in, reads your login or passes it on. You decide whether this use suits your account. Claude Code may also send your global instructions (the file ~/.claude/CLAUDE.md) along with your text. Earmark has not been able to confirm that it does not, and cannot prevent it."
         case .codex:
             "OpenAI's terms do not say whether an app may run Codex for you. Earmark runs the copy you installed, unchanged, and never signs you in, reads your login or passes it on. You decide whether this use suits your account. Codex may also send your global instructions (the file ~/.codex/AGENTS.md) along with your text, which Earmark cannot prevent."
         case .chatGPTPlan:
@@ -290,6 +295,31 @@ struct ProviderDisclosure {
         case .codex: "OpenAI's terms and your instructions"
         case .chatGPTPlan: "Sign in with ChatGPT"
         default: "Anthropic's terms"
+        }
+    }
+
+    /// The three plain lines the sheet leads with; everything else is under Details. The command-line tools add a fourth, because
+    /// their own global instruction files may travel with the text and that must not be folded away.
+    var summary: [(label: String, text: String)] {
+        var lines = [
+            (label: "Sends", text: "Transcript text, speaker names and your notes"),
+            (label: "Not sent", text: "Audio and video"),
+            (label: "Cost", text: shortCost),
+        ]
+        if provider.usesCommandLine {
+            let file = provider == .claudeCode ? "CLAUDE.md" : "AGENTS.md"
+            lines.append((label: "Also", text: "Your global instruction file (\(file)) may be sent with your text. Details explain."))
+        }
+        return lines
+    }
+
+    var shortCost: String {
+        switch provider {
+        case .claudeAPI: "Billed to your Anthropic API account"
+        case .openAIAPI: "Billed to your OpenAI API account"
+        case .claudeCode: "Counts against your Claude plan"
+        case .codex, .chatGPTPlan: "Counts against your ChatGPT plan"
+        case .apple: "Free"
         }
     }
 
@@ -338,53 +368,76 @@ struct ConsentSheet: View {
     let ai: AIProvidersModel
     let provider: AIProviderID
     @Environment(\.openURL) private var openURL
+    @State private var detailsOpen = false
+    /// Return accepts only after the details were opened once; a click on Allow always works.
+    @State private var reviewed = false
 
     var body: some View {
         let words = ProviderDisclosure(provider: provider)
         SheetFrame(title: words.title, identifier: "settings.intelligence.consent") {
             ProviderBadge(words.destination, leavesMac: true)
-            ScrollView {
-                VStack(alignment: .leading, spacing: DSSpacing.md) {
-                    block("Leaves this Mac") {
-                        VStack(alignment: .leading, spacing: DSSpacing.xxs) {
-                            ForEach(IntelligenceCopy.leavesMacLines(for: provider), id: \.self) { line in
-                                HStack(alignment: .firstTextBaseline, spacing: DSSpacing.sm) {
-                                    Text(verbatim: "\u{2022}").accessibilityHidden(true)
-                                    Text(verbatim: line).fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
-                        }
+            VStack(alignment: .leading, spacing: DSSpacing.xs) {
+                ForEach(words.summary, id: \.label) { line in
+                    HStack(alignment: .firstTextBaseline, spacing: DSSpacing.sm) {
+                        Text(verbatim: line.label).font(DSTypography.body.weight(.semibold)).frame(width: 64, alignment: .leading)
+                        Text(verbatim: line.text).fixedSize(horizontal: false, vertical: true)
                     }
-                    block("Never leaves this Mac") { Text(verbatim: IntelligenceCopy.neverLeavesLine(for: provider)) }
-                    if let note = IntelligenceCopy.amendedConsentNote(for: provider) {
-                        block("Pictures") { Text(verbatim: note).accessibilityIdentifier("settings.intelligence.consent.picturesNote") }
-                    }
-                    block("Includes other people") { Text("A transcript holds what others said. Check that you may share it.") }
-                    block("Cost") { Text(verbatim: words.cost) }
-                    if let terms = words.terms {
-                        block(words.termsTitle) { Text(verbatim: terms).accessibilityIdentifier("settings.intelligence.consent.terms") }
-                    }
-                    block("What happens to it") {
-                        VStack(alignment: .leading, spacing: DSSpacing.xs) {
-                            Text(verbatim: words.afterwards)
-                            if let url = words.policyURL {
-                                Button { openURL(url) } label: { Text(verbatim: words.policyTitle).underline() }
-                                    .buttonStyle(.dsLink).font(DSTypography.caption)
-                                    .accessibilityIdentifier("settings.intelligence.consent.policy")
-                            }
-                        }
-                    }
+                    .accessibilityElement(children: .combine)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxHeight: 360)
+            .accessibilityIdentifier("settings.intelligence.consent.summary")
+            DisclosureGroup("Details", isExpanded: $detailsOpen) {
+                ScrollView {
+                    details(words).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 260)
+            }
+            .accessibilityIdentifier("settings.intelligence.consent.details")
+            .onChange(of: detailsOpen) { _, open in if open { reviewed = true } }
+            if !reviewed {
+                Text("Open Details before pressing Return to allow.").font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+            }
             HStack {
                 Spacer()
                 Button("Keep Apple Intelligence") { ai.dismissSheet() }.keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("settings.intelligence.consent.cancel")
                 Button("Allow and Use") { Task { await ai.acceptConsent() } }
-                    .dsProminentButton().keyboardShortcut(.defaultAction)
+                    .dsProminentButton().keyboardShortcut(reviewed ? KeyboardShortcut.defaultAction : nil)
                     .accessibilityIdentifier("settings.intelligence.consent.allow")
+            }
+        }
+    }
+
+    private func details(_ words: ProviderDisclosure) -> some View {
+        VStack(alignment: .leading, spacing: DSSpacing.md) {
+            block("Leaves this Mac") {
+                VStack(alignment: .leading, spacing: DSSpacing.xxs) {
+                    ForEach(IntelligenceCopy.leavesMacLines(for: provider), id: \.self) { line in
+                        HStack(alignment: .firstTextBaseline, spacing: DSSpacing.sm) {
+                            Text(verbatim: "\u{2022}").accessibilityHidden(true)
+                            Text(verbatim: line).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
+            block("Never leaves this Mac") { Text(verbatim: IntelligenceCopy.neverLeavesLine(for: provider)) }
+            if let note = IntelligenceCopy.amendedConsentNote(for: provider) {
+                block("Pictures") { Text(verbatim: note).accessibilityIdentifier("settings.intelligence.consent.picturesNote") }
+            }
+            block("Includes other people") { Text("A transcript holds what others said. Check that you may share it.") }
+            block("Cost") { Text(verbatim: words.cost) }
+            if let terms = words.terms {
+                block(words.termsTitle) { Text(verbatim: terms).accessibilityIdentifier("settings.intelligence.consent.terms") }
+            }
+            block("What happens to it") {
+                VStack(alignment: .leading, spacing: DSSpacing.xs) {
+                    Text(verbatim: words.afterwards)
+                    if let url = words.policyURL {
+                        Button { openURL(url) } label: { Text(verbatim: words.policyTitle).underline() }
+                            .buttonStyle(.dsLink).font(DSTypography.caption)
+                            .accessibilityIdentifier("settings.intelligence.consent.policy")
+                    }
+                }
             }
         }
     }

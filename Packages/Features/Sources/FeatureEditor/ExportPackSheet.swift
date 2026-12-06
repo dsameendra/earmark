@@ -28,7 +28,7 @@ public struct ExportPackSheet: View {
             case .failed(let message): FailedStep(model: model, message: message, onClose: onClose)
             }
         }
-        .frame(minWidth: 520, idealWidth: 620, maxWidth: 680)
+        .frame(minWidth: 520, idealWidth: 620, maxWidth: 680, maxHeight: 720)
         .background(DSColor.contentBackground)
         .task { await model.start() }
         .task(id: PlanKey(choices: model.choices, name: model.nameOverride, selection: model.chatSelection)) { await model.refreshPlan() }
@@ -139,6 +139,7 @@ public struct ExportPackSheet: View {
                     selection: $model.choices.container,
                     options: [.init("Folder", value: ExportContainer.folder), .init("Zip", value: ExportContainer.zip)],
                     identifier: "export.container")
+                    .frame(height: 30)
                 TextField("Name", text: $model.nameOverride, prompt: Text(model.plan?.rootName ?? "Name"))
                     .textFieldStyle(.roundedBorder).frame(minHeight: 28)
                     .accessibilityLabel("Name of the folder or archive")
@@ -553,20 +554,26 @@ private struct Notice: View {
 
 private struct LargeDeckStep: View {
     @Bindable var model: ExportPackModel
-    @State private var pick = ExportLargeDeckChoice.reduce
+    @State private var pick: ExportLargeDeckChoice?
 
     var body: some View {
         let issue = model.plan?.largeDeck.first
+        let choices = Self.choices(for: issue)
+        let selected = pick ?? choices.first ?? .keepFull
         StepFrame(title: "Large deck", subtitle: model.subtitle) {
-            if case .largeDeck(_, let slides, let bytes) = issue {
+            if case .largeDeck(_, let slides, let bytes, _) = issue {
                 Notice(bold: "This is a large deck.", text: "\(slides) slides would make a PDF of about \(PackSize.text(bytes)).")
             }
+            if case .largeDeck(_, _, _, false) = issue {
+                Text("These slides are PDF pages, which are kept as they are so their text stays sharp, so there is no smaller version.")
+                    .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+            }
             VStack(spacing: 0) {
-                ForEach(ExportLargeDeckChoice.allCases, id: \.self) { choice in
+                ForEach(choices, id: \.self) { choice in
                     Button { pick = choice } label: {
                         HStack(spacing: DSSpacing.md) {
-                            Image(systemName: pick == choice ? "largecircle.fill.circle" : "circle")  // stock-chrome: radio
-                                .foregroundStyle(pick == choice ? DSColor.accent : DSColor.secondaryText)
+                            Image(systemName: selected == choice ? "largecircle.fill.circle" : "circle")  // stock-chrome: radio
+                                .foregroundStyle(selected == choice ? DSColor.accent : DSColor.secondaryText)
                             VStack(alignment: .leading, spacing: DSSpacing.xxs) {
                                 Text(ExportPackText.title(choice)).font(DSTypography.body.weight(.medium))
                                 if choice == .reduce { Text("Recommended. Text stays sharp.").font(DSTypography.caption).foregroundStyle(DSColor.secondaryText) }
@@ -576,7 +583,7 @@ private struct LargeDeckStep: View {
                         .padding(DSSpacing.md).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityAddTraits(pick == choice ? .isSelected : [])
+                    .accessibilityAddTraits(selected == choice ? .isSelected : [])
                     .accessibilityIdentifier("export.largeDeck.\(choice.rawValue)")
                 }
             }
@@ -585,9 +592,15 @@ private struct LargeDeckStep: View {
             Spacer()
             Button("Cancel", role: .cancel) { model.backToChoices() }.buttonStyle(.bordered).controlSize(.large)
                 .keyboardShortcut(.cancelAction).accessibilityIdentifier("export.largeDeck.cancel")
-            Button("Continue") { model.chooseLargeDeck(pick) }.dsProminentButton().tint(DSColor.accent).controlSize(.large)
+            Button("Continue") { model.chooseLargeDeck(selected) }.dsProminentButton().tint(DSColor.accent).controlSize(.large)
                 .keyboardShortcut(.defaultAction).accessibilityIdentifier("export.largeDeck.continue")
         }
+    }
+
+    /// What can be chosen: Reduce only when some slides are pictures that it can scale down.
+    static func choices(for issue: PackIssue?) -> [ExportLargeDeckChoice] {
+        if case .largeDeck(_, _, _, false) = issue { return ExportLargeDeckChoice.allCases.filter { $0 != .reduce } }
+        return ExportLargeDeckChoice.allCases
     }
 }
 
@@ -596,7 +609,7 @@ private struct MissingFilesStep: View {
 
     var body: some View {
         let issues = model.plan?.missingFiles ?? []
-        StepFrame(title: "Some slides are missing", subtitle: model.subtitle) {
+        StepFrame(title: "Some files are missing", subtitle: model.subtitle) {
             Notice(bold: "Some attached files can no longer be found.", text: "The rest are fine.")
             VStack(alignment: .leading, spacing: DSSpacing.sm) {
                 ForEach(Array(issues.enumerated()), id: \.offset) { _, issue in
@@ -610,7 +623,7 @@ private struct MissingFilesStep: View {
                 }
             }
             .padding(DSSpacing.md).frame(maxWidth: .infinity, alignment: .leading).dsSolidSurface(.inset, radius: DSRadius.large)
-            Text("Export what is here, or relink the missing files on the Slides tab first.")
+            Text("Export what is here, or relink the missing files on the Files tab first.")
                 .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
         } footer: {
             Text("Skipping \(skipCount(issues)) item\(skipCount(issues) == 1 ? "" : "s")").font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
@@ -673,7 +686,7 @@ private struct FinishedStep: View {
                     }
                 } else {
                     VStack(spacing: DSSpacing.sm) {
-                        Image(systemName: "checkmark.circle").font(.system(size: 34)).foregroundStyle(DSColor.success)  // stock-chrome: success
+                        Image(systemName: "checkmark.circle").font(DSTypography.title1).foregroundStyle(DSColor.success)  // stock-chrome: success
                             .accessibilityHidden(true)
                         Text("Saved \(result.files.count) file\(result.files.count == 1 ? "" : "s"), \(PackSize.text(result.bytes))")
                             .font(DSTypography.headline)

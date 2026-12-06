@@ -31,6 +31,7 @@ struct LibraryFilterBar: View {
                 tagMenu
                 folderMenu
             }
+            .controlSize(.small)
             .padding(.horizontal, DSSpacing.lg)
             .padding(.vertical, DSSpacing.sm)
         }

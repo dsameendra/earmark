@@ -230,7 +230,7 @@ struct AvailableRow: View {
             Button("Transcribe") { Task { await model.startCapture(item, mode: .transcribeOnly) } }
                 .disabled(busy)
                 .accessibilityIdentifier("meetings.available.\(item.id).transcribe")
-            Button("Transcribe and record") { Task { await model.startCapture(item, mode: .transcribeAndRecord) } }
+            Button("Transcribe and Record") { Task { await model.startCapture(item, mode: .transcribeAndRecord) } }
                 .dsProminentButton().tint(DSColor.recording)
                 .disabled(busy)
                 .accessibilityIdentifier("meetings.available.\(item.id).record")

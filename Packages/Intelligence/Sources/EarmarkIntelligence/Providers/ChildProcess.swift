@@ -56,6 +56,7 @@ final class ChildProcess: @unchecked Sendable {
     private var pid: pid_t = 0
     private var reaped = false
     private var stopReason: ChildEnd?
+    private var stoppedAt: UInt64?
     private var lastActivity = DispatchTime.now().uptimeNanoseconds
     private var handlerError: (any Error)?
 
@@ -90,7 +91,10 @@ final class ChildProcess: @unchecked Sendable {
     private func stop(_ reason: ChildEnd) {
         lock.lock()
         defer { lock.unlock() }
-        if stopReason == nil { stopReason = reason }
+        if stopReason == nil {
+            stopReason = reason
+            stoppedAt = DispatchTime.now().uptimeNanoseconds
+        }
         guard pid > 0, !reaped else { return }
         kill(-pid, SIGTERM)
         let group = pid
@@ -99,6 +103,24 @@ final class ChildProcess: @unchecked Sendable {
             lock.lock()
             defer { lock.unlock() }
             if !reaped { kill(-group, SIGKILL) }
+        }
+    }
+
+    /// Waits for `descriptor` to have something to read. False when the run was stopped, the grace period and a little more have
+    /// passed and the pipe is still silent: something that left the process group (a `setsid` descendant) holds it open, so its end
+    /// of file may never come and the run must finish without it.
+    private func readable(_ descriptor: Int32) -> Bool {
+        var request = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
+        while true {
+            let ready = poll(&request, 1, 100)
+            if ready > 0 { return true }
+            if ready < 0, errno != EINTR { return true }
+            lock.lock()
+            let since = stoppedAt
+            lock.unlock()
+            guard let since else { continue }
+            let patience = limits.grace.nanoseconds + 500_000_000
+            if DispatchTime.now().uptimeNanoseconds &- since > patience { return false }
         }
     }
 
@@ -191,8 +213,8 @@ final class ChildProcess: @unchecked Sendable {
             done.leave()
         }
         done.enter()
-        Thread.detachNewThread { [limits] in
-            Self.drain(stderrRead, into: errorBytes, limit: limits.stderrBytes)
+        Thread.detachNewThread { [self, limits] in
+            drain(stderrRead, into: errorBytes, limit: limits.stderrBytes)
             close(stderrRead)
             done.leave()
         }
@@ -208,9 +230,12 @@ final class ChildProcess: @unchecked Sendable {
             while waitpid(group, &wait, 0) < 0, errno == EINTR {}
             lock.lock()
             reaped = true
+            // A reader still waiting on a pipe something outside the group holds open gets the same patience as after a stop.
+            if stoppedAt == nil { stoppedAt = DispatchTime.now().uptimeNanoseconds }
             lock.unlock()
             watchdog.cancel()
-            done.wait()
+            // Bounded: a reader or the input writer that something outside the group keeps blocked is left behind.
+            _ = done.wait(timeout: .now() + .seconds(3))
             completion(.success(result(waitStatus: wait, stderr: errorBytes.text)))
         }
     }
@@ -282,9 +307,10 @@ final class ChildProcess: @unchecked Sendable {
         }
     }
 
-    private static func drain(_ descriptor: Int32, into buffer: ErrorBuffer, limit: Int) {
+    private func drain(_ descriptor: Int32, into buffer: ErrorBuffer, limit: Int) {
         var chunk = [UInt8](repeating: 0, count: 8192)
         while true {
+            guard readable(descriptor) else { return }
             let count = chunk.withUnsafeMutableBytes { read(descriptor, $0.baseAddress, $0.count) }
             if count < 0, errno == EINTR { continue }
             if count <= 0 { return }
@@ -297,6 +323,7 @@ final class ChildProcess: @unchecked Sendable {
         var pending = Data()
         var total = 0
         while true {
+            guard readable(descriptor) else { break }
             let count = chunk.withUnsafeMutableBytes { read(descriptor, $0.baseAddress, $0.count) }
             if count < 0, errno == EINTR { continue }
             if count <= 0 { break }

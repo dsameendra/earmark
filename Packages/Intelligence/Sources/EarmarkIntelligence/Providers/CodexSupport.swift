@@ -61,14 +61,18 @@ enum CodexProbeOutcome: Sendable, Equatable {
 /// The environment of a run: built from nothing. No API key, token, base URL, proxy or `CODEX_*` variable of the user's is passed
 /// on. `HOME` is the real one because Codex finds its own sign-in under it (Earmark never opens that file).
 enum CodexEnvironment {
-    static func make(runtime: CodexRuntime, executable: URL, scratch: URL) -> [String: String] {
+    /// `codexHome` is set only for the feature check: `features list` has no `--ignore-user-config`, so it reads a Codex home that
+    /// holds no `config.toml`, which is what a run sees with that flag. Auth is not needed to list features.
+    static func make(runtime: CodexRuntime, executable: URL, scratch: URL, codexHome: URL? = nil) -> [String: String] {
         let folders = [executable.deletingLastPathComponent().path, "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
         var seen = Set<String>()
         let path = folders.filter { seen.insert($0).inserted }.joined(separator: ":")
-        return [
+        var environment = [
             "HOME": runtime.home.path, "USER": NSUserName(), "LOGNAME": NSUserName(), "PATH": path, "TMPDIR": scratch.path + "/",
             "LANG": "en_US.UTF-8", "TERM": "dumb", "NO_COLOR": "1",
         ]
+        if let codexHome { environment["CODEX_HOME"] = codexHome.path }
+        return environment
     }
 }
 
@@ -147,9 +151,11 @@ enum CodexProbe {
             name: "codex", chosen: chosen, folders: runtime.searchFolders, home: runtime.home, shellLookup: runtime.shellLookup)
     }
 
-    private static func run(_ arguments: [String], url: URL, runtime: CodexRuntime, scratch: URL) async -> (ChildResult, [String])? {
+    private static func run(
+        _ arguments: [String], url: URL, runtime: CodexRuntime, scratch: URL, codexHome: URL? = nil
+    ) async -> (ChildResult, [String])? {
         let lines = LineCollector()
-        let environment = CodexEnvironment.make(runtime: runtime, executable: url, scratch: scratch)
+        let environment = CodexEnvironment.make(runtime: runtime, executable: url, scratch: scratch, codexHome: codexHome)
         guard
             let result = try? await ChildProcess.run(
                 executable: url, arguments: arguments, environment: environment, directory: scratch, input: Data(),
@@ -183,7 +189,14 @@ enum CodexProbe {
         case .unreadable: return .failed(.serviceError(code: "status"))
         }
 
-        guard let (featureRun, featureLines) = await run(CodexArguments.featureCheck(), url: url, runtime: runtime, scratch: folder),
+        // The run passes --ignore-user-config; `features list` cannot, so it reads an empty Codex home instead (same effect).
+        let cleanHome = folder.appending(path: "codex-home")
+        guard (try? FileManager.default.createDirectory(at: cleanHome, withIntermediateDirectories: false)) != nil else {
+            return .failed(.serviceError(code: "scratch"))
+        }
+        guard
+            let (featureRun, featureLines) = await run(
+                CodexArguments.featureCheck(), url: url, runtime: runtime, scratch: folder, codexHome: cleanHome),
             featureRun.end == .exited(0)
         else { return .failed(.serviceError(code: "features")) }
         guard lockdownHolds(featureLines) else { return .failed(.unsafe) }

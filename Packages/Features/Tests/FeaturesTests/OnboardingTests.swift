@@ -129,7 +129,7 @@ struct OnboardingFlowTests {
         #expect(OnboardingStep.languages.progressText == "Step 2 of 5")
         #expect(OnboardingStep.welcome.primaryTitle == "Get started")
         #expect(OnboardingStep.ready.primaryTitle == "Open Earmark")
-        #expect(OnboardingHighlight.welcome.map(\.id) == ["private", "fast", "languages"])
+        #expect(OnboardingHighlight.welcome.map(\.id) == ["private", "ai", "fast", "languages"])
         #expect(OnboardingHighlight.welcome.allSatisfy { !$0.systemImage.isEmpty })
     }
 

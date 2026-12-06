@@ -63,7 +63,7 @@ final class FakeBrowser: CallbackReceiver, Sendable {
         }
     }
 
-    func begin(path: String) async throws -> PendingCallback {
+    func begin(path: String, state _: String) async throws -> PendingCallback {
         state.withLock { $0.began += 1 }
         return PendingCallback(
             port: 51515,
@@ -306,6 +306,26 @@ struct ChatGPTTokenTests {
         #expect(try store.load() == nil)
         await #expect(throws: issue(.signedOut)) { _ = try await auth.accessToken() }
         #expect(transport.requests.count == 1)
+    }
+
+    @Test func aBadRequestThatIsNotInvalidGrantKeepsTheSignIn() async throws {
+        let store = stored(expiresIn: -10)
+        let transport = FakeTransport([.error(400, #"{"error":"invalid_request"}"#)])
+        await #expect(throws: issue(.serviceError(code: "token 400"))) { _ = try await make(store: store, transport: transport).accessToken() }
+        #expect(try store.load()?.access == "access-old")
+        let empty = FakeTransport([.error(400, "")])
+        await #expect(throws: issue(.serviceError(code: "token 400"))) { _ = try await make(store: store, transport: empty).accessToken() }
+        #expect(try store.load() != nil)
+    }
+
+    @Test func onlyTheReturnCarryingThisSignInsStateIsDelivered() {
+        let ok = "GET /auth/callback?code=c&state=right HTTP/1.1"
+        #expect(OAuthRequests.isReturn(ok, state: "right"))
+        #expect(!OAuthRequests.isReturn(ok, state: "other"))
+        #expect(!OAuthRequests.isReturn("GET /auth/callback?code=c HTTP/1.1", state: "right"))
+        #expect(!OAuthRequests.isReturn("GET /auth/callback?code=c&state=wrong HTTP/1.1", state: "right"))
+        #expect(!OAuthRequests.isReturn("GET /elsewhere?state=right HTTP/1.1", state: "right"))
+        #expect(!OAuthRequests.isReturn("POST /auth/callback?state=right HTTP/1.1", state: "right"))
     }
 
     @Test func aRefreshThatFailsForAnyOtherReasonKeepsTheSignIn() async throws {

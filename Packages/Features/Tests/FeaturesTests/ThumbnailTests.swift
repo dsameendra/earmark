@@ -135,6 +135,24 @@ struct ThumbnailDiskCacheTests {
         #expect(await cache.totalBytes() == 0)
     }
 
+    @Test func aPictureMadeWhileItsEntryWasRemovedIsNotKept() async throws {
+        let folder = try ThumbnailFixtures.tempFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cache = ThumbnailDiskCache(directory: folder, byteLimit: 1_000_000)
+        let (gone, other) = (TranscriptID(), TranscriptID())
+        let goneStart = await cache.generation(for: gone)
+        let otherStart = await cache.generation(for: other)
+        await cache.remove([gone])
+        await cache.store(record("late"), for: gone, ifGeneration: goneStart)
+        await cache.store(record("fine"), for: other, ifGeneration: otherStart)
+        #expect(await cache.load(gone) == nil)
+        #expect(await cache.load(other)?.fingerprint == "fine")
+        let beforeClear = await cache.generation(for: other)
+        _ = await cache.removeAll()
+        await cache.store(record("later"), for: other, ifGeneration: beforeClear)
+        #expect(await cache.load(other) == nil)
+    }
+
     @Test func theCacheStaysWithinItsLimitAndDropsTheOldestFirst() async throws {
         let folder = try ThumbnailFixtures.tempFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -173,8 +191,9 @@ struct ConcurrencyGateTests {
         let gate = ConcurrencyGate(limit: 2)
         let hold = FakeGenerator.Gate()
         let ran = Counter()
-        let tasks = (0..<6).map { _ in
-            Task { await gate.run { await ran.increment(); await hold.wait() } }
+        // Tasks do not start in array order, so each one reports which it is; the ones that did not get a turn are cancelled.
+        let tasks = (0..<6).map { index in
+            Task { await gate.run { await ran.increment(index); await hold.wait() } }
         }
         // Two run and four wait; yielding is enough, no timing is involved.
         while true {
@@ -183,7 +202,8 @@ struct ConcurrencyGateTests {
             if running == 2 && waiting == 4 { break }
             await Task.yield()
         }
-        for task in tasks.suffix(4) { task.cancel() }
+        let started = await ran.indices
+        for (index, task) in tasks.enumerated() where !started.contains(index) { task.cancel() }
         while await gate.waitingCount > 0 { await Task.yield() }
         await hold.release()
         var finished = 0
@@ -208,7 +228,11 @@ struct ConcurrencyGateTests {
 
 actor Counter {
     private(set) var value = 0
-    func increment() { value += 1 }
+    private(set) var indices: Set<Int> = []
+    func increment(_ index: Int? = nil) {
+        value += 1
+        if let index { indices.insert(index) }
+    }
 }
 
 // MARK: The service
@@ -297,6 +321,27 @@ struct ThumbnailServiceTests {
         await hold.release()
         let (a, b) = await (one, two)
         #expect(a != nil && b != nil && generator.callCount == 1 && service.pendingWork == 0)
+    }
+
+    @Test func aJobThatClearAllDroppedDoesNotPutItsPictureBackInMemory() async throws {
+        let folder = try ThumbnailFixtures.tempFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let item = Transcript(title: "Dropped", source: .meeting)
+        let resolver = FakeResolver()
+        resolver.set(video(item.id, "d"), for: item.id)
+        let generator = FakeGenerator()
+        let hold = FakeGenerator.Gate()
+        generator.hold(hold)
+        let service = make(folder: folder, resolver: resolver, generator: generator)
+        let loading = Task { await service.load(item, preferVideoFrame: false) }
+        while generator.callCount == 0 { await Task.yield() }
+        await service.clearAll()
+        await hold.release()
+        _ = await loading.value
+        while generator.inFlight > 0 { await Task.yield() }
+        for _ in 0..<200 { await Task.yield() }
+        #expect(service.memoryCount == 0)
+        #expect(service.cached(item.id, preferVideoFrame: false) == nil)
     }
 
     @Test func aCardThatScrollsAwayCancelsItsWaitingJob() async throws {
@@ -394,12 +439,30 @@ struct LibraryThumbnailSettingTests {
         #expect(resolver.planRequests == 1)
         #expect(await store.value(for: SettingsKey.libraryShowThumbnails, as: Bool.self) == false)
         await library.setShowsThumbnails(true)
-        #expect(library.cachedThumbnail(for: item) != nil)
+        // Hiding removed the saved pictures; the card makes it again.
+        #expect(library.cachedThumbnail(for: item) == nil)
+        #expect(await library.loadThumbnail(for: item) != nil)
         // A new Library reads the saved choice.
         await store.set(false, for: SettingsKey.libraryShowThumbnails)
         let reopened = model(store: store, service: service, items: [item])
         await reopened.start()
         #expect(!reopened.showsThumbnails)
+    }
+
+    @Test func hidingThumbnailsInTheLibraryRemovesTheSavedPictures() async throws {
+        let folder = try ThumbnailFixtures.tempFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let item = Transcript(title: "Talk", source: .meeting)
+        let resolver = FakeResolver()
+        resolver.set(
+            ThumbnailPlan(kind: .videoFrame, input: .video(URL(fileURLWithPath: "/tmp/v.mov")), fingerprint: "k"), for: item.id)
+        let service = ThumbnailService(resolver: resolver, generator: FakeGenerator(), cache: ThumbnailDiskCache(directory: folder))
+        let library = model(store: InMemorySettingsStore(), service: service, items: [item])
+        _ = await service.load(item, preferVideoFrame: false)
+        #expect(await service.cacheBytes() > 0)
+        await library.setShowsThumbnails(false)
+        #expect(await service.cacheBytes() == 0)
+        #expect(service.memoryCount == 0)
     }
 
     @Test func densityAndPictureChoiceAreSavedAndSwitchingRefreshesTheCards() async throws {
@@ -453,5 +516,28 @@ struct LibraryThumbnailSettingTests {
         await storage.confirmMove()
         #expect(service.cached(item.id, preferVideoFrame: false) == nil)
         #expect(await service.cacheBytes() == 0)
+    }
+
+    @Test func turningShowThumbnailsOffRemovesTheSavedPictures() async throws {
+        let folder = try ThumbnailFixtures.tempFolder()
+        let base = try ThumbnailFixtures.tempFolder()
+        defer { for url in [folder, base] { try? FileManager.default.removeItem(at: url) } }
+        let item = Transcript(title: "Talk", source: .meeting)
+        let resolver = FakeResolver()
+        resolver.set(
+            ThumbnailPlan(kind: .videoFrame, input: .video(URL(fileURLWithPath: "/tmp/v.mov")), fingerprint: "k"), for: item.id)
+        let service = ThumbnailService(resolver: resolver, generator: FakeGenerator(), cache: ThumbnailDiskCache(directory: folder))
+        let storage = StorageSettingsModel(
+            store: InMemorySettingsStore(), models: StaticModels(), transcripts: nil, clearCaches: { 0 }, thumbnails: service,
+            defaultBase: base, cachesDirectory: nil, databaseFiles: [], activate: { _ in })
+        _ = await service.load(item, preferVideoFrame: false)
+        #expect(await service.cacheBytes() > 0)
+        await storage.setShowThumbnails(true)
+        #expect(await service.cacheBytes() > 0)
+        await storage.setShowThumbnails(false)
+        #expect(storage.showThumbnails.value == false)
+        #expect(await service.cacheBytes() == 0)
+        #expect(service.memoryCount == 0)
+        #expect(service.cached(item.id, preferVideoFrame: false) == nil)
     }
 }

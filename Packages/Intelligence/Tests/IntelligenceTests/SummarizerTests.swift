@@ -61,16 +61,18 @@ struct SummarizerTests {
         #expect(model.composeCalls.isEmpty)
     }
 
-    @Test func aMergeThatCannotBeReadKeepsTheDigests() async throws {
+    @Test func aMergeGroupTheSystemDeclinesStopsTheSummaryInsteadOfDroppingIt() async {
         let model = ScriptedModel(contextTokens: 4096)
         let long = String(repeating: "a long point worth keeping ", count: 40)
         model.digestHandler = { text in
             if text.contains("Key points:") { throw ModelFailure.declined }  // only a merge level sees rendered digests
             return ChunkDigest(keyPoints: [long])
         }
-        _ = try await Summarizer(model: model).run(style: .meeting, lines: lines(count: 400), notes: "", files: "") { _, _ in }
+        await #expect(throws: ModelFailure.declined) {
+            _ = try await Summarizer(model: model).run(style: .meeting, lines: lines(count: 400), notes: "", files: "") { _, _ in }
+        }
         #expect(model.digestInputs.contains { $0.contains("Key points:") })
-        #expect(model.composeCalls.first?.material.contains("a long point") == true)
+        #expect(model.composeCalls.isEmpty)
     }
 
     @Test func unreadableFilesDoNotCostTheTranscriptItsSummary() async throws {

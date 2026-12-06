@@ -164,7 +164,8 @@ public struct ShellView: View {
         case .live: LiveView(model: model.live).shellContentWidth()
         case .library:
             LibraryView(
-                model: model.library, searchFocusToken: model.librarySearchFocusToken, onOpenTranscript: { model.openTranscript($0) }
+                model: model.library, searchFocusToken: model.librarySearchFocusToken, onOpenTranscript: { model.openTranscript($0) },
+                onAddFiles: { model.isImporterPresented = true }
             ).shellContentWidth()
         case .recentlyDeleted:
             LibraryView(

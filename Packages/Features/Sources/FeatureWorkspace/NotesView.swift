@@ -77,6 +77,13 @@ struct NotesView: View {
             .accessibilityIdentifier("notes.summarize")
     }
 
+    /// Names who writes the summary, and that a cloud provider's cost is shown before anything is sent.
+    static func summarizeHelp(route: AIRoute) -> String {
+        let who = IntelligenceCopy.routeName(route)
+        if route.provider.isOnDevice { return "Write a summary of this recording into the notes, with \(who) on this Mac" }
+        return "Write a summary with \(who). The cost is shown before anything is sent."
+    }
+
     // MARK: Notices
 
     @ViewBuilder private var notices: some View {
@@ -84,7 +91,7 @@ struct NotesView: View {
             notice(symbol: "sparkles", tint: DSColor.accentTint) {
                 Text(verbatim: summaryNoticeText)
                 Spacer(minLength: DSSpacing.sm)
-                Button("Undo summary") { Task { await notes.undoSummary() } }.buttonStyle(.bordered).controlSize(.small)
+                Button("Undo Summary") { Task { await notes.undoSummary() } }.buttonStyle(.bordered).controlSize(.small)
                     .accessibilityIdentifier("notes.undoSummary")
                 Button("Dismiss", systemImage: "xmark") { notes.dismissSummaryNotice() }.labelStyle(.iconOnly).buttonStyle(.dsHoverIcon)
             }
@@ -331,7 +338,7 @@ struct NotesHistory: View {
             HStack {
                 Text("History").font(DSTypography.headline)
                 Spacer()
-                Button("Save version") { Task { await notes.saveCheckpoint() } }.controlSize(.small).accessibilityIdentifier("notes.history.save")
+                Button("Save Version") { Task { await notes.saveCheckpoint() } }.controlSize(.small).accessibilityIdentifier("notes.history.save")
             }
             if notes.versions.isEmpty {
                 Text("Versions appear here when you summarise or restore.").font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)

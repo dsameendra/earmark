@@ -78,6 +78,8 @@ public enum SettingsKey {
     public static let meetingShowsTranscript = "meetings.showTranscript"
     /// `Double`; width in points of the panel beside the notes on the running meeting screen (1.2.4 N1; default 370).
     public static let meetingPanelWidth = "meetings.panelWidth"
+    /// The divider's "Drag to resize" hint has been shown once.
+    public static let meetingPanelDividerHintSeen = "meetings.panelDividerHintSeen"
     /// `MeetingVideoQuality` for window video. Absent means the suggestion for this Mac's memory.
     public static let meetingVideoQuality = "meetings.videoQuality"
     /// `Bool`; automatic slide capture while video records (1.2.4 N4; default `true`).

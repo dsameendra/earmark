@@ -74,4 +74,11 @@ import Testing
         let stored = defaults.double(forKey: MeetingPanelWidth.storageKey)
         #expect(MeetingPanelWidth.resolve(stored: stored, container: 1200, gap: gap) == 412)
     }
+
+    @Test func aResetInANarrowWindowStoresTheDefaultNotTheClampedWidth() {
+        let narrow = MeetingPanelWidth.resolve(stored: MeetingPanelWidth.resetStored, container: 700, gap: 12)
+        #expect(narrow == MeetingPanelWidth.minimum)
+        #expect(MeetingPanelWidth.resetStored == Double(MeetingPanelWidth.defaultWidth))
+        #expect(MeetingPanelWidth.resolve(stored: MeetingPanelWidth.resetStored, container: 1400, gap: 12) == 370)
+    }
 }

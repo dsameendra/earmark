@@ -7,6 +7,7 @@ import SwiftUI
 /// green once resumed. Every state has a glyph and words, never colour alone.
 struct ConnectionBanner: View {
     let model: MeetingsModel
+    @Environment(\.openMeetingTranscript) private var openTranscript
 
     // Written out for Swift 6.3, where a private property makes the memberwise initialiser private.
     init(model: MeetingsModel) { self.model = model }
@@ -17,8 +18,19 @@ struct ConnectionBanner: View {
     }
 
     var body: some View {
+        content
+            // The banner appears without any action: VoiceOver is told, once for each state.
+            .onChange(of: model.bannerState) {
+                let minutes = model.resumeWindowMinutes
+                if let text = model.bannerState.announcement(app: appName, minutes: minutes) {
+                    AccessibilityNotification.Announcement(text).post()
+                }
+            }
+    }
+
+    @ViewBuilder private var content: some View {
         if let waiting = model.connection {
-            waitingBanner(waiting)
+            if model.bannerState == .woke { wokeBanner(waiting) } else { waitingBanner(waiting) }
         } else if model.waitExpired, let ending = model.ending {
             expiredBanner(ending)
         } else if let notice = model.resumeNotice {
@@ -29,13 +41,36 @@ struct ConnectionBanner: View {
     private func waitingBanner(_ waiting: ConnectionWaiting) -> some View {
         banner(
             glyph: waiting.asleep ? "moon" : "wifi.slash", tone: DSColor.warning, identifier: "meetings.connection.waiting",
-            title: ConnectionResumeText.title, detail: ConnectionResumeText.detail(waiting, app: appName)
+            title: ConnectionResumeText.title, detail: ConnectionResumeText.detail(waiting, app: appName),
+            status: { if !waiting.asleep { TimeLeft(waiting: waiting) } }
         ) {
-            if !waiting.asleep { TimeLeft(waiting: waiting) }
             Button("Stop and Save") { Task { await model.stopCapture() } }
                 .accessibilityIdentifier("meetings.connection.stopAndSave")
-            Button("Keep Waiting") { Task { await model.keepWaitingForCall() } }
+            Button("Wait \(Int(waiting.window / 60)) More Minutes") { Task { await model.keepWaitingForCall() } }
                 .accessibilityIdentifier("meetings.connection.keepWaiting")
+            waitTimeMenu(waiting)
+        }
+    }
+
+    /// "Change Wait Time...": how long this wait lasts, counted from when the call was lost.
+    private func waitTimeMenu(_ waiting: ConnectionWaiting) -> some View {
+        Menu("Change Wait Time…") {
+            ForEach(ConnectionResumeText.waitChoices, id: \.self) { minutes in
+                Button("\(minutes) minutes") { Task { await model.changeWaitTime(minutes: minutes) } }
+                    .accessibilityIdentifier("meetings.connection.waitTime.\(minutes)")
+            }
+        }
+        .accessibilityIdentifier("meetings.connection.changeWaitTime")
+    }
+
+    private func wokeBanner(_ waiting: ConnectionWaiting) -> some View {
+        banner(
+            glyph: "sun.max", tone: DSColor.warning, identifier: "meetings.connection.woke", title: ConnectionResumeText.wokeTitle,
+            detail: ConnectionResumeText.wokeDetail, status: { TimeLeft(waiting: waiting) }
+        ) {
+            Button("Stop and Save") { Task { await model.stopCapture() } }
+                .accessibilityIdentifier("meetings.connection.woke.stopAndSave")
+            waitTimeMenu(waiting)
         }
     }
 
@@ -48,11 +83,12 @@ struct ConnectionBanner: View {
         ) {
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 let left = max(0, Int(ending.deadline.timeIntervalSince(context.date).rounded()))
-                Text("Stopping in \(left) s").font(DSTypography.caption).monospacedDigit().foregroundStyle(DSColor.warning)
+                Label("Stopping in \(left) s", systemImage: "timer")  // stock-chrome: countdown glyph
+                    .font(DSTypography.caption.weight(.semibold)).monospacedDigit().foregroundStyle(DSColor.warning)
             }
             .accessibilityIdentifier("meetings.connection.expiredCountdown")
             Button("Stop Now") { Task { await model.stopCapture() } }
-                .buttonStyle(EmberButtonStyle())
+                .dsProminentButton()
                 .accessibilityIdentifier("meetings.connection.stopNow")
             Button("Wait \(minutes) More Minutes") { Task { await model.keepWaitingForCall() } }
                 .accessibilityIdentifier("meetings.connection.waitMore")
@@ -61,32 +97,49 @@ struct ConnectionBanner: View {
 
     private func resumedBanner(_ notice: MeetingsModel.ResumeNotice) -> some View {
         banner(
-            glyph: "checkmark", tone: DSColor.success, identifier: "meetings.connection.resumed",
+            glyph: "checkmark.circle", tone: DSColor.success, identifier: "meetings.connection.resumed",
             title: ConnectionResumeText.resumed,
             detail: "Notes, transcript and files continue. "
                 + ConnectionResumeText.notRecorded(seconds: Int(notice.seconds.rounded()))
         ) {
+            Button("Show the Gap") {
+                if let id = model.requestGapReveal() { openTranscript?(id) }
+            }
+            .accessibilityIdentifier("meetings.connection.showGap")
             Button("Dismiss") { model.dismissResumeNotice() }
+                .buttonStyle(.dsLink)
                 .accessibilityIdentifier("meetings.connection.dismiss")
         }
     }
 
-    private func banner<Actions: View>(
-        glyph: String, tone: Color, identifier: String, title: String, detail: String, @ViewBuilder actions: () -> Actions
+    private func banner<Status: View, Actions: View>(
+        glyph: String, tone: Color, identifier: String, title: String, detail: String,
+        @ViewBuilder status: () -> Status = { EmptyView() }, @ViewBuilder actions: () -> Actions
     ) -> some View {
         // Wide: one row. Narrow (the floating controls): the words, then the actions underneath.
         let words = VStack(alignment: .leading, spacing: DSSpacing.xs) {
             Text(title).font(DSTypography.body.weight(.semibold)).foregroundStyle(DSColor.primaryText)
             Text(detail).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
+            status()
         }
         let icon = Image(systemName: glyph).font(DSTypography.body).foregroundStyle(tone).accessibilityHidden(true)
+        // Secondary buttons are all bordered at one size; a banner marks at most one primary action.
+        let actionRow = HStack(spacing: DSSpacing.sm) { actions() }
         return ViewThatFits(in: .horizontal) {
             HStack(alignment: .center, spacing: DSSpacing.md) {
                 icon
                 words
                 Spacer(minLength: DSSpacing.sm)
-                HStack(spacing: DSSpacing.sm) { actions() }
+                actionRow
+            }
+            // The words wrap at a readable measure, so this layout is used whenever the actions fit under them.
+            VStack(alignment: .leading, spacing: DSSpacing.sm) {
+                HStack(alignment: .top, spacing: DSSpacing.sm) {
+                    icon
+                    words.frame(maxWidth: 520, alignment: .leading)
+                }
+                actionRow
             }
             VStack(alignment: .leading, spacing: DSSpacing.sm) {
                 HStack(alignment: .top, spacing: DSSpacing.sm) {
@@ -96,11 +149,14 @@ struct ConnectionBanner: View {
                 VStack(alignment: .leading, spacing: DSSpacing.sm) { actions() }
             }
         }
+        .buttonStyle(.bordered)
+        .controlSize(.regular)
         .padding(DSSpacing.md)
         .background(tone.opacity(0.12), in: RoundedRectangle(cornerRadius: DSRadius.medium))
         .overlay(RoundedRectangle(cornerRadius: DSRadius.medium).strokeBorder(tone.opacity(0.5), lineWidth: 1))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(identifier)
+        .dsTransition(.glide)
     }
 }
 
@@ -111,7 +167,7 @@ private struct TimeLeft: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let left = waiting.remaining(at: context.date)
-            VStack(alignment: .trailing, spacing: DSSpacing.xs) {
+            VStack(alignment: .leading, spacing: DSSpacing.xs) {
                 HStack(spacing: DSSpacing.xs) {
                     Text("Waiting up to \(ConnectionResumeText.timeLeft(waiting.window))")
                         .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
@@ -125,5 +181,17 @@ private struct TimeLeft: View {
             .accessibilityLabel("\(ConnectionResumeText.timeLeft(left)) left to wait")
         }
         .accessibilityIdentifier("meetings.connection.timeLeft")
+    }
+}
+
+private struct OpenMeetingTranscriptKey: EnvironmentKey {
+    static let defaultValue: (@MainActor @Sendable (TranscriptID) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    /// Opens a meeting's transcript; set by the running meeting's screen.
+    var openMeetingTranscript: (@MainActor @Sendable (TranscriptID) -> Void)? {
+        get { self[OpenMeetingTranscriptKey.self] }
+        set { self[OpenMeetingTranscriptKey.self] = newValue }
     }
 }

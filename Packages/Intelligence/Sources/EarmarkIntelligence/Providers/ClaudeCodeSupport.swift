@@ -1,26 +1,48 @@
 import AppCore
 import Foundation
 
-/// One run of the user's `claude` at a time.
+/// One run of the user's `claude` at a time. A request that is waiting for its turn leaves the queue the moment it is cancelled.
 actor ClaudeCodeRunGate {
     private var busy = false
-    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var nextTicket = 0
+    private var waiters: [(ticket: Int, continuation: CheckedContinuation<Void, any Error>)] = []
 
-    func acquire() async {
+    func acquire() async throws {
+        try Task.checkCancellation()
         if !busy {
             busy = true
             return
         }
-        await withCheckedContinuation { waiters.append($0) }
+        let ticket = nextTicket
+        nextTicket += 1
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                } else {
+                    waiters.append((ticket, continuation))
+                }
+            }
+        } onCancel: {
+            Task { await self.leave(ticket) }
+        }
+    }
+
+    private func leave(_ ticket: Int) {
+        guard let index = waiters.firstIndex(where: { $0.ticket == ticket }) else { return }
+        waiters.remove(at: index).continuation.resume(throwing: CancellationError())
     }
 
     func release() {
         if waiters.isEmpty {
             busy = false
         } else {
-            waiters.removeFirst().resume()
+            waiters.removeFirst().continuation.resume()
         }
     }
+
+    /// How many requests wait behind the running one.
+    var queued: Int { waiters.count }
 }
 
 /// Where Earmark looks for the user's own Claude Code, how long it lets it run and the oldest version it accepts. Earmark never

@@ -70,13 +70,17 @@ struct MeetingWarnings: View {
                 Text("Meeting ended, stopping in \(left) s").font(DSTypography.body).monospacedDigit()
             }
             Spacer(minLength: DSSpacing.sm)
-            Button("Keep recording") { model.keepRecordingAfterEnd() }
+            Button("Keep Recording") { Task { await model.keepRecordingAfterEnd() } }
                 .accessibilityIdentifier("meetings.current.keepRecording")
         }
         .padding(DSSpacing.md)
         .background(DSColor.accentTint, in: RoundedRectangle(cornerRadius: DSRadius.medium))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("meetings.current.ending")
+        .onAppear {
+            let seconds = max(0, Int(ending.deadline.timeIntervalSinceNow.rounded()))
+            AccessibilityNotification.Announcement("Meeting ended. Stopping in \(seconds) seconds. Keep recording to carry on.").post()
+        }
     }
 }
 
@@ -95,7 +99,7 @@ struct MeetingCaptureStateRow: View {
             Group {
                 if unknown {
                     HStack(spacing: DSSpacing.sm) {
-                        Button("Choose the browser") { openPicker(app) }
+                        Button("Choose the Browser") { openPicker(app) }
                             .accessibilityIdentifier("meetings.state.chooseBrowser")
                     }
                 } else {
@@ -167,16 +171,16 @@ struct VideoProblemRow: View {
                 .accessibilityIdentifier("meetings.video.choose")
         }
         if !wasPicked {
-            Button("Try the meeting window again") { Task { await model.useMeetingWindow() } }
+            Button("Try the Meeting Window Again") { Task { await model.useMeetingWindow() } }
                 .fixedSize()
                 .accessibilityIdentifier("meetings.video.retry")
         } else if model.videoState != .windowClosed {
             // The same pick again: nothing else is recorded in its place.
-            Button("Try again") { Task { await model.setVideo(true) } }
+            Button("Try Again") { Task { await model.setVideo(true) } }
                 .fixedSize()
                 .accessibilityIdentifier("meetings.video.retry")
         }
-        Button("Turn video off") { Task { await model.setVideo(false) } }
+        Button("Turn Video Off") { Task { await model.setVideo(false) } }
             .fixedSize()
             .accessibilityIdentifier("meetings.video.turnOff")
     }
@@ -298,7 +302,7 @@ struct TranscriptionPausedRow: View {
             Text(MeetingSourceText.pausedNote(recording: model.isRecording))
                 .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
-            Button("Resume transcription") { Task { await model.setTranscriptionPaused(false) } }
+            Button("Resume Transcription") { Task { await model.setTranscriptionPaused(false) } }
                 .accessibilityIdentifier("meetings.transcription.resume")
         }
         .padding(DSSpacing.md)
@@ -314,21 +318,27 @@ struct CaptionTakeoverButton: View {
     let model: MeetingsModel
 
     var body: some View {
-        Button("Stop captions and transcribe this meeting") { Task { await model.stopCaptionsAndTranscribe() } }
+        Button("Stop Captions and Transcribe This Meeting") { Task { await model.stopCaptionsAndTranscribe() } }
             .accessibilityIdentifier("meetings.current.takeOverCaptions")
     }
 }
 
 /// The floating caption overlay. Hiding it never stops transcription or recording.
+/// The label of a switch in a stack of switches: one minimum width, so the switches line up in a column.
+struct SwitchLabel: View {
+    private let title: String
+    init(_ title: String) { self.title = title }
+    var body: some View { Text(title).frame(minWidth: 128, alignment: .leading) }
+}
+
 struct OverlayToggle: View {
     let model: MeetingsModel
     let identifier: String
 
     var body: some View {
         Toggle(
-            "Floating overlay",
             isOn: Binding(get: { model.overlayEnabled ?? false }, set: { value in Task { await model.setOverlay(value) } })
-        )
+        ) { SwitchLabel("Floating overlay") }
         .toggleStyle(.switch).controlSize(.small)
         .disabled(model.overlayEnabled == nil)
         .help(model.overlayEnabled == nil ? "The floating overlay is not available here" : "Captions over other windows")
@@ -357,7 +367,7 @@ struct LiveMeetingView: View {
                 MeetingWarnings(model: model)
                 HStack(alignment: .top, spacing: 0) {
                     MeetingNotesColumn(model: model)
-                        .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(minWidth: 240, maxWidth: .infinity, maxHeight: .infinity)
                     MeetingPanelDivider(storedWidth: $panelWidth, container: rowWidth, label: "\(model.inspectorTab.title) panel")
                         .frame(maxHeight: .infinity)
                     MeetingInspector(model: model)
@@ -373,6 +383,7 @@ struct LiveMeetingView: View {
         // Slides can be dropped anywhere on the meeting, and a PDF never reaches the window's "transcribe this file" drop.
         .dropDestination(for: URL.self) { urls, _ -> Bool in model.addSlides(urls) }
         .accessibilityElement(children: .contain)
+        .environment(\.openMeetingTranscript, { [onOpenTranscript] id in onOpenTranscript(id) })
         .accessibilityLabel("Current meeting")
         .accessibilityIdentifier("meetings.current")
     }
@@ -454,7 +465,7 @@ struct LiveMeetingHeader: View {
                     .help("Bookmark this moment")
                     .accessibilityIdentifier("meetings.current.bookmark")
                 if model.liveDraftID != nil {
-                    Button("Transcript view", symbol: MeetingsSymbol.openTranscript, action: openTranscript)
+                    Button("Transcript View", symbol: MeetingsSymbol.openTranscript, action: openTranscript)
                         .help("The full transcript while the meeting runs")
                         .accessibilityIdentifier("meetings.current.workspace")
                 }
@@ -583,19 +594,18 @@ struct LiveMeetingSources: View {
     private var captions: some View {
         VStack(alignment: .leading, spacing: DSSpacing.xs) {
             Toggle(
-                "Show transcript",
                 isOn: Binding(get: { model.showsTranscriptPanel }, set: { model.setShowsTranscriptPanel($0) })
-            )
+            ) { SwitchLabel("Show transcript") }
             .toggleStyle(.switch).controlSize(.small)
             .accessibilityIdentifier("meetings.current.showTranscript")
             if model.canPauseTranscription && !model.transcriptionPaused {
-                Button("Pause transcription") { Task { await model.setTranscriptionPaused(true) } }
+                Button("Pause Transcription") { Task { await model.setTranscriptionPaused(true) } }
                     .controlSize(.small)
                     .help("The recording carries on")
                     .accessibilityIdentifier("meetings.current.pauseTranscription")
             }
             OverlayToggle(model: model, identifier: "meetings.current.overlay")
-            Toggle("Floating controls", isOn: Binding(get: { model.companionEnabled }, set: { model.setCompanion($0) }))
+            Toggle(isOn: Binding(get: { model.companionEnabled }, set: { model.setCompanion($0) })) { SwitchLabel("Floating controls") }
                 .toggleStyle(.switch).controlSize(.small)
                 .help("A small panel with Stop and a quick note, shown while Earmark is not in front")
                 .accessibilityIdentifier("meetings.current.companion")
@@ -650,6 +660,7 @@ struct MeetingInspector: View {
             DSSegmentedControl(
                 selection: Binding(get: { model.inspectorTab }, set: { model.inspectorTab = $0 }),
                 options: MeetingInspectorTab.allCases.map { .init($0.title, value: $0) }, identifier: "meetings.inspector.tabs")
+                .frame(height: 30)
             content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .padding(DSSpacing.sm)
@@ -755,7 +766,7 @@ public struct MeetingReturnBar: View {
             .toggleStyle(.switch).controlSize(.small)
             .accessibilityIdentifier("meetings.return.showTranscript")
             OverlayToggle(model: model, identifier: "meetings.return.overlay")
-            Button("Back to meeting", action: onReturn).accessibilityIdentifier("meetings.return.back")
+            Button("Back to Meeting", action: onReturn).accessibilityIdentifier("meetings.return.back")
             Button("Stop", systemImage: MeetingsSymbol.stop) { Task { await model.stopCapture() } }
                 .dsProminentButton().tint(DSColor.recording)
                 .accessibilityIdentifier("meetings.return.stop")

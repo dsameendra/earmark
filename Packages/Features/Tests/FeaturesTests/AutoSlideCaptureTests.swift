@@ -40,7 +40,11 @@ private final class FolderSlideFiles: AttachmentFileManaging, @unchecked Sendabl
         return saved
     }
 
+    /// Makes the next removals fail, as a disk that refuses would.
+    nonisolated(unsafe) var failsRemoval = false
+
     func removePage(_ index: Int, of deck: AttachmentID, transcript: TranscriptID) async throws -> AppCore.Attachment? {
+        if failsRemoval { throw AppError.persistence(reason: "disk") }
         guard var saved = try await repository.attachments(for: transcript).first(where: { $0.id == deck }), index >= 0,
             index < saved.pageCount
         else { return nil }
@@ -164,6 +168,24 @@ struct AutoSlideCaptureTests {
         await page.stop()
     }
 
+    @Test("a save that keeps failing pauses capture with a notice instead of retrying every half second")
+    func failingSavesPause() async {
+        let rig = rig()
+        let page = await page(rig, clock: { 1 }, picture: { slideA })
+        var asked = 0
+        page.autoSlides.pictureSource = {
+            asked += 1
+            return nil
+        }
+        var time = 0.0
+        await show(slideA, for: 60, from: &time, to: page.autoSlides)
+        #expect(asked == AutoSlideCapture.failureLimit)
+        #expect(page.autoSlides.isCaptureFailing && page.autoSlides.announcement != nil)
+        page.autoSlides.retryAfterFailure()
+        #expect(!page.autoSlides.isCaptureFailing)
+        await page.stop()
+    }
+
     @Test("switched off for this meeting it captures nothing")
     func off() async {
         let rig = rig()
@@ -243,6 +265,45 @@ struct AutoSlideCaptureTests {
         #expect(after.pageCount == 2 && rig.files.fileCount(of: after) == 2)
         let links = try await rig.services.workspace.attachments.links(for: deck.id)
         #expect(links.map(\.page) == [0, 1] && links.map(\.time) == [10, 200])
+        await page.stop()
+    }
+
+    @Test("a deletion that fails brings the slide back instead of hiding it for good")
+    func failedDeletionRestores() async throws {
+        let rig = rig()
+        var clock = 10.0
+        var showing = slideA
+        let page = await page(rig, clock: { clock }, picture: { showing })
+        let auto = page.autoSlides
+        var time = 0.0
+        await show(slideA, for: 4, from: &time, to: auto)
+        clock = 100
+        showing = slideB
+        await show(slideB, for: 12, from: &time, to: auto)
+        #expect(auto.count == 2)
+        rig.files.failsRemoval = true
+        auto.remove(auto.items[0].id)
+        await auto.flush()
+        #expect(auto.items.count == 2 && auto.items.allSatisfy { !$0.removed })
+        #expect(auto.count == 2 && auto.undoableID == nil)
+        #expect(page.autoDeck?.pageCount == 2)
+        await page.stop()
+    }
+
+    @Test("a view whose picture could not be saved is captured when the picture comes")
+    func unsavedPictureIsRetried() async throws {
+        let rig = rig()
+        let page = await page(rig, clock: { 10 }, picture: { slideA })
+        let auto = page.autoSlides
+        var available = false
+        auto.pictureSource = { available ? png(of: slideA) : nil }
+        var time = 0.0
+        await show(slideA, for: 6, from: &time, to: auto)
+        #expect(auto.count == 0)
+        available = true
+        auto.retryAfterFailure()
+        await show(slideA, for: 2, from: &time, to: auto)
+        #expect(auto.count == 1)
         await page.stop()
     }
 

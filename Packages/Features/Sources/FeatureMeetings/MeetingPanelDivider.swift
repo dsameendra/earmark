@@ -20,6 +20,8 @@ struct MeetingPanelDivider: View {
     @State private var hovering = false
     @State private var readout: Readout?
     @FocusState private var focused: Bool
+    /// The first time the divider appears it says what it is for, once.
+    @AppStorage(SettingsKey.meetingPanelDividerHintSeen) private var hintSeen = false
 
     private struct Readout: Equatable {
         var title: String
@@ -39,7 +41,7 @@ struct MeetingPanelDivider: View {
             .accessibilityElement()
             .accessibilityLabel("\(label) width")
             .accessibilityValue(MeetingPanelWidth.valueText(width))
-            .accessibilityHint("Adjust to resize. Activate with the arrow keys, Home resets.")
+            .accessibilityHint("Adjust to resize. With the divider focused, the left and right arrow keys resize it and Home resets.")
             .accessibilityAdjustableAction { direction in
                 move(direction == .increment ? .wider : .narrower, large: false)
             }
@@ -61,6 +63,17 @@ struct MeetingPanelDivider: View {
             .focusEffectDisabled()
             .onKeyPress(phases: [.down, .repeat]) { press in key(press) }
             .help("Drag to resize, double-click to reset")
+            .task { await showHintOnce() }
+    }
+
+    private static let hint = Readout(title: "Drag to resize", detail: "Double-click resets", isDefault: false)
+
+    private func showHintOnce() async {
+        guard !hintSeen else { return }
+        hintSeen = true
+        readout = Self.hint
+        try? await Task.sleep(for: .seconds(5))
+        if readout == Self.hint { readout = nil }
     }
 
     // MARK: Drawing
@@ -76,14 +89,15 @@ struct MeetingPanelDivider: View {
             }
             Capsule()
                 .fill(handleFill)
-                .frame(width: dragging ? 5 : 4, height: active ? 44 : 0)
+                .frame(width: dragging ? 5 : 4, height: active ? 44 : 24)
                 .overlay {
                     if focused && !dragging {
                         Capsule().strokeBorder(DSColor.accent, lineWidth: 2).padding(-4)
                     }
                 }
         }
-        .opacity(active || highContrast ? 1 : 0)
+        // A faint grip is always there, so the divider can be found before it is hovered.
+        .opacity(active || highContrast ? 1 : 0.55)
         .dsAnimation(.glide, value: active)
         .allowsHitTesting(false)
     }
@@ -152,7 +166,7 @@ struct MeetingPanelDivider: View {
     }
 
     private func reset() {
-        set(MeetingPanelWidth.clamp(MeetingPanelWidth.defaultWidth, container: container, gap: gap))
+        set(CGFloat(MeetingPanelWidth.resetStored))
     }
 
     /// A keyboard or reset change glides, and cuts under Reduce Motion. No haptic: it is not a drag.
@@ -160,7 +174,7 @@ struct MeetingPanelDivider: View {
         if reduceMotion {
             storedWidth = Double(value)
         } else {
-            withAnimation(.smooth(duration: 0.2)) { storedWidth = Double(value) }
+            withAnimation(DSMotion.glide.animation()) { storedWidth = Double(value) }
         }
     }
 

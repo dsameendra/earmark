@@ -614,6 +614,8 @@ public final class LibraryModel {
     public func setShowsThumbnails(_ on: Bool) async {
         showsThumbnails = on
         await services.settings.set(on, for: SettingsKey.libraryShowThumbnails)
+        // Hiding is for screen sharing: no saved picture may stay behind, as when it is turned off in Settings.
+        if !on { await services.thumbnails?.clearAll() }
     }
 
     public func setDensity(_ value: LibraryDensity) async {

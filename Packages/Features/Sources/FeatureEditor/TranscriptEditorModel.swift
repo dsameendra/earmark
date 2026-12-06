@@ -61,7 +61,13 @@ public final class TranscriptEditorModel {
     public private(set) var listFocusToken = 0
     /// Speaker-coloured regions for the scrubber, rebuilt only when segments change.
     public private(set) var speakerRegions: [SpeakerRegion] = []
-    public internal(set) var bookmarks: [TranscriptBookmark] = [] { didSet { bookmarkCache = nil; syncSessionRibbon() } }
+    public internal(set) var bookmarks: [TranscriptBookmark] = [] {
+        didSet {
+            bookmarkCache = nil
+            syncSessionRibbon()
+            revealRequestedGap()
+        }
+    }
     public internal(set) var highlights: [TextHighlight] = []
     public private(set) var persistenceError: String?
     /// Unseen live-to-offline speaker relabel (DIA-AC-06); `nil` once acknowledged or when nothing changed.

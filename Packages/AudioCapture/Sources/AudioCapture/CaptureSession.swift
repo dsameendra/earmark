@@ -146,6 +146,23 @@ actor CaptureSession {
         }
     }
 
+    /// Takes `backend` on although it could not be started, so that `restart` can try it again later. Nothing is
+    /// delivered until one works; the timeline counts from now, so the missing stretch keeps its place.
+    func beginFailed(backend: any AudioCaptureBackend) {
+        guard !stopped, !running else { return }
+        holdPlace(CaptureFormat(sampleRate: Self.targetRate, isWaiting: true))
+        self.backend = backend
+        running = true
+        let interval = config.pollInterval
+        pumpTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                await self.pump()
+                try? await Task.sleep(for: interval)
+            }
+        }
+    }
+
     /// Tears down and re-creates the backend stream (hot-plug / route change) without ending the session. The chunk
     /// timeline (`startSeconds`) continues across the restart, and jumps forward by the time that was lost.
     func restart(deviceUID: String?) async throws {

@@ -8,7 +8,16 @@ public struct LiveAudioLane: Sendable {
     public var source: any AudioSource
     /// Whether streaming diarization should run on this lane (the "Them" / mixed lane; never the "You" lane).
     public var diarize: Bool
-    public init(label: String? = nil, source: any AudioSource, diarize: Bool = true) {
+    /// Changes what this lane hears while it runs; nil for a lane that cannot be changed (the microphone).
+    public var retarget: (@Sendable (ComputerAudio) async throws -> Void)?
+    /// Builds this lane's capture again now; nil where there is nothing to retry.
+    public var retry: (@Sendable () async -> Void)?
+    public init(
+        label: String? = nil, source: any AudioSource, diarize: Bool = true,
+        retarget: (@Sendable (ComputerAudio) async throws -> Void)? = nil, retry: (@Sendable () async -> Void)? = nil
+    ) {
+        self.retarget = retarget
+        self.retry = retry
         self.label = label
         self.source = source
         self.diarize = diarize
@@ -111,7 +120,8 @@ public enum LiveSessionEvent: Sendable, Equatable {
     case captureProblem(AppError)
     /// Audio is arriving again after a source reported silence.
     case captureResumed
-    /// A computer-audio lane is waiting for its app, quiet, reconnecting or perhaps not permitted (SCR-022).
+    /// A computer-audio lane is waiting for its app, quiet, reconnecting, interrupted or perhaps not permitted
+    /// (SCR-022). `.running` says that whichever of these was last said is over.
     case captureState(AudioSourceHealth)
     /// More than `maxLiveSpeakers` speakers; extras are labelled "More speakers".
     case speakerLimitReached

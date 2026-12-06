@@ -458,25 +458,71 @@ struct LiveSessionOrchestratorTests {
         try await rig.orchestrator.start(LiveSessionConfig(source: .system))
         rig.source.report(.interrupted)
         rig.source.report(.running)
-        #expect(await waitUntil { events.all.count == 2 })
-        #expect(events.all == [.captureProblem(.other("Computer audio stopped. Earmark is retrying.")), .captureResumed])
+        #expect(await waitUntil { events.all.count == 3 })
+        #expect(events.all == [.captureState(.interrupted), .captureResumed, .captureState(.running)])
         _ = await rig.orchestrator.stop()
     }
 
-    @Test("The capture states of computer audio are relayed, and sound after them is said to be back")
+    private static let zoomOnly = LiveSessionConfig(
+        source: .computer(.chosen([CapturedApp(bundleID: "us.zoom.xos", name: "Zoom")]), microphone: nil))
+
+    @Test("The capture states of computer audio are relayed, and sound after a fault is said to be back")
     func captureStates() async throws {
         let rig = makeRig(script: [])
         let events = Recorder(rig.orchestrator.events())
-        try await rig.orchestrator.start(LiveSessionConfig(source: .system))
+        try await rig.orchestrator.start(Self.zoomOnly)
         rig.source.report(.quiet)
         rig.source.report(.waitingForApp)
         rig.source.report(.reconnecting)
         rig.source.report(.running)
-        #expect(await waitUntil { events.all.count == 4 })
+        #expect(await waitUntil { events.all.count == 5 })
         let expected: [LiveSessionEvent] = [
             .captureState(.quiet), .captureState(.waitingForApp), .captureState(.reconnecting), .captureResumed,
+            .captureState(.running),
         ]
         #expect(events.all == expected)
+        _ = await rig.orchestrator.stop()
+    }
+
+    @Test("Sound after normal quiet or waiting only clears the state; nothing says it is back")
+    func normalQuietIsNotAnnounced() async throws {
+        let rig = makeRig(script: [])
+        let events = Recorder(rig.orchestrator.events())
+        try await rig.orchestrator.start(Self.zoomOnly)
+        rig.source.report(.waitingForApp)
+        rig.source.report(.quiet)
+        rig.source.report(.running)
+        #expect(await waitUntil { events.all.count == 3 })
+        #expect(events.all == [.captureState(.waitingForApp), .captureState(.quiet), .captureState(.running)])
+        _ = await rig.orchestrator.stop()
+    }
+
+    @Test("The computer lane is changed and retried in the running session, and a failed change keeps the old choice")
+    func changeAndRetry() async throws {
+        let source = ManualAudioSource(tag: .app(bundleID: "us.zoom.xos"))
+        let heard = Mutex<[ComputerAudio]>([])
+        let retries = Mutex(0)
+        let lane = LiveAudioLane(
+            source: source,
+            retarget: { audio in
+                if audio.mode == .allExcept { throw AppError.deviceUnavailable }
+                heard.withLock { $0.append(audio) }
+            },
+            retry: { retries.withLock { $0 += 1 } })
+        let rig = makeRig(script: [], lanes: [lane])
+        let events = Recorder(rig.orchestrator.events())
+        await #expect(throws: AppError.self) { try await rig.orchestrator.changeComputerAudio(to: .allApps) }
+        try await rig.orchestrator.start(Self.zoomOnly)
+        await #expect(throws: AppError.self) { try await rig.orchestrator.changeComputerAudio(to: .allExcept([])) }
+        try await rig.orchestrator.changeComputerAudio(to: .allApps)
+        await rig.orchestrator.retryComputerAudio()
+        #expect(heard.withLock { $0 } == [.allApps])
+        #expect(retries.withLock { $0 } == 1)
+        // All apps now: nothing playing anywhere is not news.
+        source.report(.quiet)
+        source.report(.waitingForApp)
+        #expect(await waitUntil { !events.all.isEmpty })
+        #expect(events.all == [.captureState(.waitingForApp)])
         _ = await rig.orchestrator.stop()
     }
 

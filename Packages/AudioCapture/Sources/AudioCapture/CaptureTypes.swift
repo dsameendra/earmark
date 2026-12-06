@@ -270,3 +270,8 @@ public final class ScriptedCaptureBackend: AudioCaptureBackend, @unchecked Senda
         return push([Float](repeating: value, count: Int(seconds * rate)), hostTime: hostTime)
     }
 }
+
+/// A capture that can be asked to try again now (the Retry action of plan 3.3).
+public protocol RetryableAudioSource: Sendable {
+    func retry() async
+}

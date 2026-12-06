@@ -20,6 +20,8 @@ final class SessionContext {
     var cancelRequested = false
 
     var lanes: [LiveAudioLane] = []
+    /// What the computer lane is asked to hear now.
+    lazy var computerAudio: ComputerAudio? = config.source.computerAudio
     var store: CaptionLineStore
     var timeline = LiveSpeakerTimeline()
     var diarizedLanes: Set<Int> = []

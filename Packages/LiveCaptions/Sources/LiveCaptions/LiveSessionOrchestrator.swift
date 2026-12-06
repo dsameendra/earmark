@@ -158,6 +158,22 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
         return id
     }
 
+    /// SCR-022: changes what the running session's computer lane hears. Never widens on failure: the lane keeps what
+    /// it had.
+    public func changeComputerAudio(to audio: ComputerAudio) async throws {
+        guard let ctx = session, ctx.phase == .running, let retarget = ctx.lanes.lazy.compactMap(\.retarget).first else {
+            throw AppError.other("The audio source cannot be changed in this session.")
+        }
+        try await retarget(audio)
+        ctx.computerAudio = audio
+    }
+
+    /// The Retry of the capture states: the computer lane is built again now.
+    public func retryComputerAudio() async {
+        guard let ctx = session, ctx.phase == .running else { return }
+        for lane in ctx.lanes { await lane.retry?() }
+    }
+
     /// Pauses transcription: audio keeps flowing from the source but is discarded until `resume()`.
     public func pause() {
         guard currentState == .running, !pauseGate.isPaused else { return }
@@ -262,7 +278,10 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
         let source = lane.source
         ctx.auxTasks.append(
             Task {
+                // A fault was said, so sound coming back is news. A source that waits or is quiet is not a fault.
                 var silent = false
+                // A capture state is showing and has to be cleared.
+                var stated = false
                 for await health in source.health {
                     switch health {
                     case .silent:
@@ -280,16 +299,20 @@ public actor LiveSessionOrchestrator: LiveSessionControlling {
                     case .interrupted:
                         load.report(lane: index, waiting: 0, session: loadSession)
                         silent = true  // `.running` then says that sound is back
-                        self.eventBus.send(.captureProblem(.other(Self.interruptedMessage)))
+                        stated = true
+                        self.eventBus.send(.captureState(.interrupted))
                     case .waitingForApp, .quiet, .reconnecting, .permissionSuspected:
                         // Nothing playing anywhere is not news, unless it follows a warning.
-                        if health == .quiet, source.tag == .system, !silent { continue }
+                        if health == .quiet, ctx.computerAudio?.mode != .chosenApps, !stated { continue }
                         load.report(lane: index, waiting: 0, session: loadSession)
-                        silent = true  // `.running` then says that sound is back
+                        if health == .reconnecting || health == .permissionSuspected { silent = true }
+                        stated = true
                         self.eventBus.send(.captureState(health))
                     case .running:
                         if silent { self.eventBus.send(.captureResumed) }
+                        if stated { self.eventBus.send(.captureState(.running)) }
                         silent = false
+                        stated = false
                     }
                 }
             })

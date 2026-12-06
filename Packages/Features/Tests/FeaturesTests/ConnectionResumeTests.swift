@@ -64,9 +64,20 @@ struct ConnectionResumeTests {
         #expect(effects == [.resumed(ConnectionGap(start: at(15), end: at(130), reason: .networkDown))])
     }
 
+    @Test func audioAfterTheCallWasReportedOverIsNotTheCallUnlessAHelperStillRuns() {
+        var m = ConnectionResumeMachine()
+        _ = m.apply(.network(up: false), at: at(0))
+        _ = m.apply(.callEnded, at: at(15))
+        #expect(m.apply(.appAudio(active: true), at: at(50)).isEmpty)
+        #expect(m.isWaiting)
+        _ = m.apply(.appInCall(true), at: at(60))
+        guard case .resumed? = m.apply(.appAudio(active: true), at: at(70)).first else { Issue.record("no resume"); return }
+    }
+
     @Test func audioReturningWhileProcessAliveResumes() {
         var m = ConnectionResumeMachine()
         _ = m.apply(.network(up: false), at: at(0))
+        _ = m.apply(.appInCall(true), at: at(10))
         _ = m.apply(.callEnded, at: at(15))
         let effects = m.apply(.appAudio(active: true), at: at(50))
         guard case .resumed(let gap)? = effects.first else { Issue.record("no resume"); return }

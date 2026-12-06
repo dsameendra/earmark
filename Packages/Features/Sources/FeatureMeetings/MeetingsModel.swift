@@ -1258,6 +1258,8 @@ public final class MeetingsModel {
                 waitExpired = gap != nil
                 tickTask?.cancel()
                 beginEnding(app)
+                // "Keep recording" was chosen earlier: no countdown runs, so the gap must not stay open with video paused.
+                if keepRecording { await receive(.keepRecording) }
             case .stopNow:
                 connection = nil
                 tickTask?.cancel()

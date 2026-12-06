@@ -807,6 +807,8 @@ private final class TestClock: Sendable {
         _ = await eventually { !r.model.resumeFacts.networkUp }
         await r.model.handle(ended())
         #expect(await eventually { r.model.connection != nil })
+        // The call helper is still running: the app thinks it is in a call, so its sound is the call.
+        r.signals.send(.appInCall(true))
         r.signals.send(.appAudio(active: true))
         #expect(await eventually { r.model.connection == nil })
         #expect(await eventually { r.capture.connectionLog.withLock { $0 } == ["lost:networkDown", "resumed"] })
@@ -858,6 +860,7 @@ private final class TestClock: Sendable {
         await r.model.handle(ended())
         #expect(r.model.connection != nil)
         r.signals.send(.appPresent(true))
+        r.signals.send(.appInCall(true))
         r.signals.send(.appAudio(active: true))
         #expect(await eventually { r.model.connection == nil })
         #expect(r.capture.connectionLog.withLock { $0 } == ["lost:appRestarting", "resumed"])
@@ -911,6 +914,20 @@ private final class TestClock: Sendable {
         #expect(r.capture.connectionLog.withLock { $0 } == ["lost:sleep", "resumed"])
         #expect(r.model.resumeNotice != nil)
         #expect(r.model.ending == nil)
+    }
+
+    @Test func aLostConnectionAfterKeepRecordingNeverLeavesAnOpenGap() async {
+        let r = await rig()
+        await r.model.keepRecordingAfterEnd()
+        r.signals.send(.willSleep)
+        #expect(await eventually { r.model.connection?.reason == .sleep })
+        r.signals.send(.didWake)
+        #expect(await eventually { r.model.connection?.asleep == false })
+        r.clock.advance(3600)
+        await r.model.receive(.tick)
+        #expect(r.model.connection == nil)
+        #expect(r.model.ending == nil)
+        #expect(r.capture.connectionLog.withLock { $0 } == ["lost:sleep", "resumed"])
     }
 
     @Test func theResumedNoticeGoesByItselfAndEachBannerStateHasWordsForVoiceOver() async {

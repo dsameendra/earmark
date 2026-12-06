@@ -171,6 +171,9 @@ public struct ConnectionResumeMachine: Sendable, Equatable {
         case .appAudio(let active):
             appAudioActive = active
             guard active, appPresent, let current = waiting, !current.asleep else { return [] }
+            // Sound after the call was reported over is not the call: the app's own stream can outlive it. Only a call
+            // helper still running, or the detector saying the call started, brings it back.
+            guard !current.callEnded || appInCall else { return [] }
             return resume(at: now)
         case .outputDeviceChanged:
             deviceChangedAt = now

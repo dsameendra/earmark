@@ -71,6 +71,14 @@ private struct EditorContent: View {
             return model.playback.canPlay || workspace.isLive
         }
         workspace.seek = { [weak model] time in _ = model?.playback.seek(to: time) }
+        // The frame at the playhead, from the recording's own video. A recording with no video has none.
+        workspace.screenUnavailableReason = { [weak model] in
+            model?.playback.isVideo == true ? nil : "This recording has no video."
+        }
+        workspace.screenFrame = { [weak model] in
+            guard let model, model.playback.isVideo, let engine = model.playback.engine as? AVPlayerEngine else { return nil }
+            return await engine.frame(at: model.playback.currentTime)
+        }
         workspace.onSuperseded = { final in onNavigate(final) }
         _workspace = State(initialValue: workspace)
         _model = State(initialValue: model)

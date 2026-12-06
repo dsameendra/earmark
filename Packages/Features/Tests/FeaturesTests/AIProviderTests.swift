@@ -448,11 +448,12 @@ struct ProviderWorkspaceTests {
         #expect(!workspace.writeWithChoices.contains(.apple))
     }
 
-    @Test func aRequestWithAnImageForAProviderThatCannotReadItIsRefusedBeforeSending() {
+    @Test func aRequestCarriesItsPicturesAndOnlyTheAPIProvidersReadThem() {
         let request = ChatRequest(
             transcriptID: transcript, question: "What is on this slide?", scope: .everything,
             images: [AIImageAttachment(kind: .slide, png: Data([0]), label: "Slide 1")])
         #expect(request.images.count == 1)
-        #expect(!AIProviderID.allCases.contains { $0.canReadImages })
+        // Only the API providers are sent the picture; the others are sent text read from it (SCR-028).
+        #expect(AIProviderID.allCases.filter(\.canReadImages) == [.claudeAPI, .openAIAPI])
     }
 }

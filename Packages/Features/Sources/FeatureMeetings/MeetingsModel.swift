@@ -799,6 +799,14 @@ public final class MeetingsModel {
         page.currentTime = { [clock] in began.map { max(0, clock().timeIntervalSince($0)) } }
         page.hasClock = { began != nil }
         page.onOpenSource = { [weak self] source in self?.show(source) }
+        // A picture for chat comes from the video of the recorded window only, and only while it is recording.
+        page.screenUnavailableReason = { [weak self] in
+            self?.videoState == .recording ? nil : "Video is off for this meeting."
+        }
+        page.screenFrame = { [weak self] in
+            guard let self, videoState == .recording else { return nil }
+            return await capture?.videoFrame()
+        }
         await page.start()
         // The meeting ended while the page was loading.
         if workspace !== page { await page.stop() }

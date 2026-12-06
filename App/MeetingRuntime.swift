@@ -735,6 +735,11 @@ struct MeetingFinalization: Sendable {
             if let draftID, draftID != result.transcriptID {
                 // Which provider wrote the chat answers and summary on the draft goes to the final transcript with them.
                 await AIProvenance(store: settings).move(from: draftID, to: result.transcriptID)
+                let pictures = ChatPictureStore(root: {
+                    LibraryLocation.attachmentsRoot(
+                        base: LibraryLocation.base(custom: await settings.value(for: SettingsKey.libraryLocation, as: String.self)))
+                })
+                await pictures.move(from: draftID, to: result.transcriptID)
                 await carryHighlights(from: draftID, lines: draftLines, to: result.transcriptID, directory: context.job.input)
             }
             let draft = result.meeting.transcriptID

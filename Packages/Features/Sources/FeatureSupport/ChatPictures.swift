@@ -172,7 +172,7 @@ public enum PictureCompression {
                 bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
         else { return image }
         let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-        context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        context.setFillColor(gray: 1, alpha: 1)
         context.fill(rect)
         context.draw(image, in: rect)
         return context.makeImage() ?? image

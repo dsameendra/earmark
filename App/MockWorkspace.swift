@@ -42,6 +42,7 @@
             }
             workspace.intelligence = intelligence
             workspace.aiProviders = ScriptedAIProviders(ready: ready)
+            workspace.chatPictures = ChatPictureStore(root: { FileManager.default.temporaryDirectory.appendingPathComponent("earmark-ui-attachments") })
             return workspace
         }
 

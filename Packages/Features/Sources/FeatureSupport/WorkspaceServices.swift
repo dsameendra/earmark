@@ -189,6 +189,8 @@ public struct ScriptedIntelligence: IntelligenceServicing {
     public var failure: IntelligenceError?
     /// The estimate shown for a request that is not run by Apple Intelligence.
     public var estimatedDollars: Double? = 0.08
+    /// Called with every chat request, so a test can see what a question carried (pictures included).
+    public var onAnswer: (@Sendable (ChatRequest) -> Void)?
 
     public init(
         state: IntelligenceAvailability = .available,
@@ -274,6 +276,7 @@ public struct ScriptedIntelligence: IntelligenceServicing {
     public func answer(_ request: ChatRequest) -> AsyncThrowingStream<ChatEvent, any Error> {
         let (text, sources, route) = (answer, answerSources, resolved(request.providerOverride))
         let failure = route.provider == .apple ? nil : failure
+        onAnswer?(request)
         return AsyncThrowingStream { continuation in
             continuation.yield(.started(route))
             if let failure {

@@ -39,11 +39,6 @@ extension IntelligenceCopy {
     /// The question of the sheet that asks before the first picture goes to a provider.
     public static func pictureConsentTitle(_ provider: AIProviderID) -> String { "Send this picture to \(recipient(provider))?" }
 
-    public static func pictureConsentHeadline(_ provider: AIProviderID) -> String {
-        let host = provider == .claudeAPI ? "api.anthropic.com" : "api.openai.com"
-        return "Sends the picture to \(host) with your question"
-    }
-
     public static let pictureConsentBody =
         "Earmark sends the recorded window as it looks now, only this once. The picture is saved with this chat on this Mac and deleted when the transcript is. Change this later in Settings, Intelligence."
 }

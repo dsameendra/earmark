@@ -338,8 +338,11 @@ final class AppEnvironment {
         let providerManager = ProviderManager(environment: AIComposition.environment(settings: settings))
         settingsDependencies.aiProviders = providerManager
         services.workspace.aiProviders = providerManager
+        let chatPictures = services.workspace.chatPictures
         settingsDependencies.clearAllChats = {
             try? await database.chat.clearAll()
+            // So do the pictures attached to chat questions (SCR-028).
+            await chatPictures?.clearAll()
             // Which provider wrote each answer goes with the answers.
             let provenance = AIProvenance(store: settings)
             for transcript in (try? await database.transcripts.list(LibraryQuery())) ?? [] { await provenance.clearChat(of: transcript.id) }
@@ -361,6 +364,7 @@ final class AppEnvironment {
             folders: database.folders, notes: database.notes, attachments: attachments, chat: database.chat,
             intelligence: AIComposition.service(database: database, settings: settings),
             files: AttachmentFiles(root: root, repository: attachments))
+        workspace.chatPictures = ChatPictureStore(root: root)
         workspace.attachmentPurge = AttachmentPurge(root: root, paths: { (try? await attachments.relativePaths(purging: $0)) ?? [] })
         return workspace
     }

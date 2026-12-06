@@ -111,6 +111,12 @@ extension IntelligenceCopy {
         return lines
     }
 
+    /// The picture consent sheet's first line; the host is named here, where provider hosts may be written.
+    public static func pictureConsentHeadline(_ provider: AIProviderID) -> String {
+        let host = provider == .claudeAPI ? "api.anthropic.com" : "api.openai.com"
+        return "Sends the picture to \(host) with your question"
+    }
+
     /// What never leaves. For a provider sent pictures this is the amended list (SCR-028).
     public static func neverLeavesLine(for provider: AIProviderID) -> String {
         provider.canReadImages

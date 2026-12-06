@@ -19,9 +19,11 @@ public struct CaptureFeatures: Sendable, Equatable {
         case faceTimeEntry
         /// Choosing video with the system content picker.
         case systemContentPicker
-        /// Only the tap's buffers are read, never the output device's own input.
+        /// Only the tap's buffers are read, never the output device's own input; a tap that cannot be told apart from it
+        /// gets an aggregate without the device. Off, every buffer is averaged.
         case b06TapBuffersOnly
-        /// The capture is rebuilt when the aggregate's rate or stream layout changes.
+        /// The aggregate's own rate is used (off, the tap's), and the capture is rebuilt when its rate or stream layout
+        /// changes.
         case b07AggregateRate
         /// The aggregate does not wait for the first sound before delivering.
         case b10NoAutoStart

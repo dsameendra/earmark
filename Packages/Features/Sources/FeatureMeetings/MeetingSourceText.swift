@@ -41,6 +41,22 @@ public enum MeetingSourceText {
         return note
     }
 
+    /// The running meeting's computer audio, as its session resolved it. Only without any status is it worked out from
+    /// the choice the meeting started with.
+    public static func runningComputerAudio(
+        _ selection: LiveSourceSelection?, choice: MeetingSourceChoice, app: MeetingApp, targetBundleID: String?
+    ) -> String {
+        guard let selection else { return computerAudioName(choice, app: app, targetBundleID: targetBundleID) }
+        return AudioSourceText.computerName(selection.computerAudio)
+    }
+
+    /// The one app (or apps) a transcribe-only meeting hears from the computer; nil when it hears all of them or none.
+    public static func onlyHeard(_ audio: AppCore.ComputerAudio?) -> String? {
+        guard let audio, audio.mode == .chosenApps else { return nil }
+        if audio.apps.isEmpty { return "the browser you choose" }
+        return audio.apps.map(AudioSourceText.name(of:)).joined(separator: ", ")
+    }
+
     public static let chooseAudio = "Choose a microphone or computer audio"
 
     /// What the next capture would hear, in a sentence or two. `followsChoice` says the live transcript hears the same

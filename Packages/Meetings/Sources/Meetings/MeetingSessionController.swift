@@ -24,8 +24,8 @@ public protocol MeetingAudioSourceProviding: Sendable {
     func captionLanguage(for app: MeetingApp) -> LanguageMode?
     /// True when the live transcript hears the meeting's computer-audio choice through the recording's own captures (N7).
     var transcriptFollowsMeetingChoice: Bool { get }
-    /// While true, live-caption lanes being created are taken from the recording's captures.
-    func shareCapturesWithCaptions(_ on: Bool) async
+    /// Runs `operation`; live-caption lanes it creates are taken from the recording's captures.
+    func withSharedCaptures(_ operation: @Sendable () async throws -> Void) async throws
     /// The meeting is over: its captures are not handed out again.
     func endSharedCaptures() async
     /// Changes what a running computer-audio source of these hears.
@@ -42,7 +42,7 @@ extension MeetingAudioSourceProviding {
     public func capturedAudio(for app: MeetingApp) -> CapturedAudioInfo? { nil }
     public func captionLanguage(for app: MeetingApp) -> LanguageMode? { nil }
     public var transcriptFollowsMeetingChoice: Bool { false }
-    public func shareCapturesWithCaptions(_ on: Bool) async {}
+    public func withSharedCaptures(_ operation: @Sendable () async throws -> Void) async throws { try await operation() }
     public func endSharedCaptures() async {}
     public func retarget(_ source: any AudioSource, to audio: ComputerAudio) async throws {
         guard let source = source as? any RetargetableAudioSource else {
@@ -163,6 +163,8 @@ public actor MeetingSessionController {
     private var stopping: Meeting?
     /// The meeting's live session is starting and not yet recorded on `active`; it already belongs to the meeting.
     private var liveStartPending = false
+    /// Whether the meeting whose live session is starting also records.
+    private var pendingStartRecords = false
     private var startingMeetingID: MeetingID?
     /// The app whose session is being started, and whether the detector reported its meeting over meanwhile. Without
     /// this an `.ended` that lands while the (slow, suspending) start is in flight is dropped and the recording runs on.
@@ -262,6 +264,25 @@ public actor MeetingSessionController {
         let running = await live.activeTranscriptID()
         return running != nil && running == state.liveTranscriptID
     }
+    /// Whether the live session's capture states and device changes are the meeting's: it is the meeting's own and no
+    /// recorder runs, whose sources would otherwise speak for the meeting.
+    public func liveReportsCapture() async -> Bool {
+        if liveStartPending { return !pendingStartRecords }
+        guard await ownsLiveSession() else { return false }
+        return active?.recorder == nil
+    }
+
+    /// What the running meeting is asked to hear.
+    public var currentCapturedAudio: CapturedAudioInfo? { active?.meeting.capturedAudio }
+
+    /// The browser a choice of computer audio names, when it names exactly one.
+    public static func browserChosen(in audio: ComputerAudio) -> String? {
+        guard audio.mode == .chosenApps, audio.apps.count == 1, let id = audio.apps.first?.bundleID,
+            BrowserSignature.defaults.contains(where: { $0.captureBundleID == id })
+        else { return nil }
+        return id
+    }
+
     /// Recording folders owned by this controller right now (running, or about to be created); crash recovery skips them.
     public var activeRecordingDirectories: [URL] { [active?.directory, startingDirectory].compactMap { $0 } }
 
@@ -371,6 +392,7 @@ public actor MeetingSessionController {
         } else if transcribe, let live {
             do {
                 liveStartPending = true
+                pendingStartRecords = state.recorder != nil
                 let sharesClock = try await startLive(live, state)
                 // Remember which live session is this meeting's, so stopping the meeting never touches another one.
                 state.startedLive = true
@@ -409,14 +431,17 @@ public actor MeetingSessionController {
         let config = await liveConfig(for: state)
         var shares = false
         if let origin = state.captureOrigin { shares = await sources.shareCaptureOrigin(origin) }
-        // Only a running recording has captures to lend.
-        if state.recorder != nil, state.followsChoice { await sources.shareCapturesWithCaptions(true) }
-        do { try await live.start(config) } catch {
-            await sources.shareCapturesWithCaptions(false)
+        do {
+            // Only a running recording has captures to lend.
+            if state.recorder != nil, state.followsChoice {
+                try await sources.withSharedCaptures { try await live.start(config) }
+            } else {
+                try await live.start(config)
+            }
+        } catch {
             if shares { _ = await sources.shareCaptureOrigin(nil) }
             throw error
         }
-        await sources.shareCapturesWithCaptions(false)
         if shares { _ = await sources.shareCaptureOrigin(nil) }
         return shares
     }
@@ -470,6 +495,10 @@ public actor MeetingSessionController {
         } else {
             throw refused
         }
+        // A browser call that did not know its browser can record the window of the one now chosen.
+        if state.info.app == .meet || state.info.app == .browser, let browser = Self.browserChosen(in: audio) {
+            await state.recorder?.setVideoTarget(browser)
+        }
         state.quietIsNews.set(audio.mode == .chosenApps)
         guard var current = active, current.info.meetingID == meetingID else { return }
         var asked = current.meeting.capturedAudio ?? CapturedAudioInfo(microphone: true, computerAudio: nil)
@@ -499,6 +528,7 @@ public actor MeetingSessionController {
         if await Self.isBusy(live) { _ = await live.stop() }
         guard active?.info.meetingID == meetingID else { return false }
         liveStartPending = true
+        pendingStartRecords = true
         let sharesClock: Bool
         do { sharesClock = try await startLive(live, state) } catch {
             broadcaster.send(.liveTranscriptUnavailable(message: "Live transcription failed to start: \(error)"))

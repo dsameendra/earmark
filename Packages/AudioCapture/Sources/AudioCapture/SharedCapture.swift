@@ -9,8 +9,9 @@ public final class SharedCapture: Sendable {
 
     private struct State {
         var sources: [Lane: SharedAudioSource] = [:]
-        var lending = false
     }
+    /// The capture lent to the work now running; see ``lending(_:)``.
+    @TaskLocal private static var borrower: ObjectIdentifier?
     private let isEnabled: Bool
     private let state = Mutex(State())
 
@@ -24,12 +25,16 @@ public final class SharedCapture: Sendable {
         return shared.branch()
     }
 
-    /// While true, ``lent(_:)`` hands out branches: the live session starting now is the meeting's own.
-    public func lend(_ on: Bool) { state.withLock { $0.lending = on } }
+    /// Runs `operation`, in which ``lent(_:)`` hands out branches: the meeting starting its own live session. Only work
+    /// done as part of `operation` borrows, so a session someone else starts meanwhile makes its own captures.
+    public func lending(_ operation: @Sendable () async throws -> Void) async throws {
+        try await Self.$borrower.withValue(ObjectIdentifier(self)) { try await operation() }
+    }
 
     /// Another consumer of the meeting's capture; nil when none is lent or it has ended, so the caller makes its own.
     public func lent(_ lane: Lane) -> SharedAudioBranch? {
-        let shared = state.withLock { $0.lending ? $0.sources[lane] : nil }
+        guard Self.borrower == ObjectIdentifier(self) else { return nil }
+        let shared = state.withLock { $0.sources[lane] }
         guard let shared, !shared.isClosed else { return nil }
         return shared.branch()
     }

@@ -449,7 +449,6 @@ struct LiveMeetingSources: View {
 
     /// As started, not as the ready card says now.
     private var choice: MeetingSourceChoice { model.captureChoice }
-    private var audio: MeetingSourceChoice.ComputerAudio { choice.computerAudio }
 
     var body: some View {
         VStack(alignment: .leading, spacing: DSSpacing.sm) {
@@ -494,12 +493,7 @@ struct LiveMeetingSources: View {
 
     private var onlyApp: String? {
         guard model.transcriptFollowsChoice else { return nil }
-        if current.app == .meet || current.app == .browser, model.captureTargetBundleID == nil { return nil }
-        if let heard = model.runningAudio, heard.isValid {
-            guard heard.mode == .chosenApps else { return nil }
-            return heard.apps.map(AudioSourceText.name(of:)).joined(separator: ", ")
-        }
-        return MeetingSourceText.meetingAppName(current.app, targetBundleID: model.captureTargetBundleID)
+        return MeetingSourceText.onlyHeard(model.runningAudio)
     }
 
     /// The choice as the meeting hears it now, which a change mid-meeting moves away from how it started.
@@ -515,10 +509,8 @@ struct LiveMeetingSources: View {
     }
 
     private var computerAudio: String {
-        // A transcribe-only meeting has the live transcript alone, which hears everything.
-        guard records || onlyApp != nil else { return audio == .off ? "Off" : "All apps" }
-        if let heard = model.runningAudio { return AudioSourceText.computerName(heard) }
-        return MeetingSourceText.computerAudioName(choice, app: current.app, targetBundleID: model.captureTargetBundleID)
+        MeetingSourceText.runningComputerAudio(
+            model.captureStatus.selection, choice: choice, app: current.app, targetBundleID: model.captureTargetBundleID)
     }
 
     private var note: String {

@@ -46,7 +46,11 @@ private final class FakeSources: MeetingAudioSourceProviding {
     var transcriptFollowsMeetingChoice: Bool { follows.withLock { $0 } }
     let retargets = Mutex<[ComputerAudio]>([])
     func retarget(_ source: any AudioSource, to audio: ComputerAudio) async throws { retargets.withLock { $0.append(audio) } }
-    func shareCapturesWithCaptions(_ on: Bool) async { sharing.withLock { $0.append(on ? "lend" : "stop lending") } }
+    func withSharedCaptures(_ operation: @Sendable () async throws -> Void) async throws {
+        sharing.withLock { $0.append("lend") }
+        defer { sharing.withLock { $0.append("stop lending") } }
+        try await operation()
+    }
     func endSharedCaptures() async { sharing.withLock { $0.append("end") } }
     func capturedAudio(for app: MeetingApp) -> CapturedAudioInfo? { asked.withLock { $0 } }
     func captionLanguage(for app: MeetingApp) -> LanguageMode? { language.withLock { $0 } }
@@ -73,7 +77,7 @@ private final class FakeSources: MeetingAudioSourceProviding {
     }
     func remoteSource(for app: MeetingApp) -> any AudioSource {
         StubSource(
-            tag: .app(bundleID: app.bundleIDs[0]), failure: remoteFailure, name: "remote", log: log, healthFeed: remoteHealth,
+            tag: .app(bundleID: app.bundleIDs.first ?? "browser"), failure: remoteFailure, name: "remote", log: log, healthFeed: remoteHealth,
             hold: remoteDelay.withLock { $0 })
     }
 }
@@ -152,6 +156,8 @@ private final class FakeRecorder: BookmarkingRecorder {
     func addBookmark(at time: TimeInterval, note: String) async { state.withLock { $0.bookmarks.append((time, note)) } }
     let liveStart = Mutex<TimeInterval?>(nil)
     func setLiveStartOffset(_ seconds: TimeInterval) async { liveStart.withLock { $0 = seconds } }
+    let videoTargets = Mutex<[String]>([])
+    func setVideoTarget(_ bundleID: String) async { videoTargets.withLock { $0.append(bundleID) } }
 }
 
 private actor FakeJobs: JobQueue {
@@ -490,10 +496,50 @@ struct ControllerTests {
         #expect(audio == Self.zoomOnly.computerAudio)
         #expect(microphone != nil)
         await rig.controller.stopSession()
-        var expected = ["stop lending", "end"]
-        if record { expected.insert("lend", at: 0) }
+        let expected: [String] = record ? ["lend", "stop lending", "end"] : ["end"]
         let told = rig.sources.sharing.withLock { $0 }
         #expect(told == expected)
+    }
+
+    @Test("live capture states speak for the meeting only when nothing records", arguments: [true, false])
+    func liveStatesNeverOverrideTheRecorder(record: Bool) async {
+        let rig = Rig()
+        #expect(await rig.controller.liveReportsCapture() == false)
+        await rig.controller.startSession(app: .zoom, transcribe: true, record: record)
+        #expect(await rig.controller.liveReportsCapture() == !record)
+        await rig.controller.stopSession()
+        #expect(await rig.controller.liveReportsCapture() == false)
+    }
+
+    @Test("choosing a browser mid-call gives the recorder its window")
+    func chosenBrowserBecomesTheVideoTarget() async throws {
+        let rig = Rig()
+        rig.sources.asked.withLock { $0 = CapturedAudioInfo(microphone: true, computerAudio: .chosen([])) }
+        await rig.controller.startSession(app: .meet, transcribe: false, record: true)
+        try await rig.controller.changeComputerAudio(to: .chosen([CapturedApp(bundleID: "us.zoom.xos", name: "Zoom")]))
+        #expect(rig.recorder.videoTargets.withLock { $0 }.isEmpty)
+        let firefox = CapturedApp(bundleID: "org.mozilla.firefox", name: "Firefox")
+        try await rig.controller.changeComputerAudio(to: .chosen([firefox]))
+        #expect(rig.recorder.videoTargets.withLock { $0 } == ["org.mozilla.firefox"])
+        #expect(await rig.controller.currentCapturedAudio?.computerAudio == .chosen([firefox]))
+        await rig.controller.stopSession()
+    }
+
+    @Test("a meeting's browser is looked up once, however often it is asked for")
+    func browserIsResolvedOncePerSession() {
+        let probes = Mutex(0)
+        let apps = SessionMeetingApps { _, _ in
+            let probe = probes.withLock { count -> Int in
+                count += 1
+                return count
+            }
+            return [CapturedApp(bundleID: "browser.\(probe)", name: "Browser")]
+        }
+        let first = apps.begin(.meet, chosen: nil)
+        #expect(apps.apps(for: .meet, chosen: nil) == first)
+        #expect(apps.apps(for: .meet, chosen: nil) == first)
+        #expect(probes.withLock { $0 } == 1)
+        #expect(apps.begin(.meet, chosen: nil) != first)  // the next session looks again
     }
 
     @Test("an unknown browser is waited for: the transcript hears nothing else from the computer")

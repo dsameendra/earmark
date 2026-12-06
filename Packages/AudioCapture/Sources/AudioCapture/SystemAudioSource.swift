@@ -428,8 +428,17 @@ actor SystemAudioController {
             succeeded(covering: covered)
         } catch {
             guard !stopped else { return }
+            // With an attempt already waiting nothing is tried now, so the dead capture is said at once.
+            if backoff != nil { interrupt(error) }
             await restart(backend)
         }
+    }
+
+    private func interrupt(_ error: any Error) {
+        guard !interrupted else { return }
+        interrupted = true
+        channels.healthContinuation.yield(.interrupted)
+        channels.errorContinuation.yield((error as? AppError) ?? .deviceUnavailable)
     }
 
     private func succeeded(covering: Int) {
@@ -503,11 +512,7 @@ actor SystemAudioController {
             succeeded(covering: covered)
         } catch {
             guard !stopped else { return }
-            if !interrupted {
-                interrupted = true
-                channels.healthContinuation.yield(.interrupted)
-                channels.errorContinuation.yield((error as? AppError) ?? .deviceUnavailable)
-            }
+            interrupt(error)
             wait()
         }
     }

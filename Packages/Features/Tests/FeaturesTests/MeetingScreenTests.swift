@@ -259,3 +259,21 @@ struct MeetingScreenTests {
         #expect(model.sourceChoice(for: .teams) == MeetingSourceChoice())
     }
 }
+
+@Suite struct RunningSourceTextTests {
+    private let chrome = CapturedApp(bundleID: "com.google.Chrome", name: "Chrome")
+
+    // The running screen says what the session resolved, never what the choice would resolve to now.
+    @Test func theSessionsResolvedComputerAudioIsShown() {
+        func shown(_ selection: LiveSourceSelection?) -> String {
+            MeetingSourceText.runningComputerAudio(selection, choice: MeetingSourceChoice(), app: .meet, targetBundleID: nil)
+        }
+        #expect(shown(LiveSourceSelection(microphone: true, computerAudio: .allApps)) == "All apps")
+        #expect(shown(LiveSourceSelection(microphone: true, computerAudio: nil)) == "Off")
+        #expect(shown(LiveSourceSelection(microphone: true, computerAudio: .chosen([chrome]))) != "Meeting browser")
+        #expect(shown(nil) == "Meeting browser")
+        #expect(MeetingSourceText.onlyHeard(.allApps) == nil)
+        #expect(MeetingSourceText.onlyHeard(.chosen([])) == "the browser you choose")
+        #expect(MeetingSourceText.onlyHeard(.chosen([chrome])) != nil)
+    }
+}

@@ -172,9 +172,9 @@ import Testing
         let source = SystemAudioSource(
             target: .system, configuration: testConfiguration(), backends: [tap], restartDelays: [.milliseconds(600)])
         let chunks = Recorder(try await source.start())
-        tap.emit(.configurationChanged)
+        tap.emit(.failed(reason: "stream"))
         #expect(await chunks.wait { _ in tap.snapshot.startCount == 2 })
-        tap.emit(.configurationChanged)
+        tap.emit(.failed(reason: "stream"))
         try await Task.sleep(for: .milliseconds(150))
         #expect(tap.snapshot.startCount == 2)
         #expect(await chunks.wait { _ in tap.snapshot.startCount == 3 })

@@ -132,12 +132,29 @@ private func times(_ stream: AsyncStream<AudioChunk>) async -> [TimeInterval] {
 }
 
 @Suite(.timeLimit(.minutes(1))) struct SharedCaptureTests {
-    @Test func notEnabledTheSourceIsUntouchedAndNothingIsLent() {
+    @Test func notEnabledTheSourceIsUntouchedAndNothingIsLent() async throws {
         let source = HandSource()
         let capture = SharedCapture(isEnabled: false)
         #expect(capture.share(source, as: .microphone) as AnyObject === source)
-        capture.lend(true)
-        #expect(capture.lent(.microphone) == nil)
+        try await capture.lending { #expect(capture.lent(.microphone) == nil) }
+    }
+
+    @Test func onlyTheWorkItIsLentToBorrows() async throws {
+        let capture = SharedCapture(isEnabled: true)
+        _ = capture.share(HandSource(), as: .computer)
+        let (entered, enter) = AsyncStream.makeStream(of: Void.self)
+        let (release, done) = AsyncStream.makeStream(of: Void.self)
+        let meeting = Task {
+            try await capture.lending {
+                #expect(capture.lent(.computer) != nil)
+                enter.yield()
+                for await _ in release { break }
+            }
+        }
+        for await _ in entered { break }
+        #expect(capture.lent(.computer) == nil)  // someone else's session starting at the same time
+        done.yield()
+        try await meeting.value
     }
 
     @Test func theRecorderAndTheCaptionsReadOneCapture() async throws {
@@ -146,10 +163,13 @@ private func times(_ stream: AsyncStream<AudioChunk>) async -> [TimeInterval] {
         let recorder = capture.share(source, as: .computer)
         let recorded = Recorder(try await recorder.start())
         #expect(capture.lent(.computer) == nil)  // the user's own captions are not the meeting's
-        capture.lend(true)
-        #expect(capture.lent(.microphone) == nil)
-        let captions = try #require(capture.lent(.computer))
-        capture.lend(false)
+        let borrowed = Mutex<SharedAudioBranch?>(nil)
+        try await capture.lending {
+            #expect(capture.lent(.microphone) == nil)
+            let branch = capture.lent(.computer)
+            borrowed.withLock { $0 = branch }
+        }
+        let captions = try #require(borrowed.withLock { $0 })
         let heard = Recorder(try await captions.start())
         source.send(4)
         #expect(await recorded.wait { $0.count == 1 })
@@ -158,8 +178,9 @@ private func times(_ stream: AsyncStream<AudioChunk>) async -> [TimeInterval] {
         await recorder.stop()
         await captions.stop()
         #expect(source.stops.withLock { $0 } == 1)
-        capture.lend(true)
-        #expect(capture.lent(.computer) == nil)  // ended: the next session makes its own
+        try await capture.lending {
+            #expect(capture.lent(.computer) == nil)  // ended: the next session makes its own
+        }
         capture.end()
     }
 }

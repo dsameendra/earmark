@@ -40,8 +40,8 @@ public final class ScriptedAIProviders: AIProviderManaging {
         if provider.usesCommandLine {
             status.issue = consent == nil ? .consentNeeded : commandLineIssue
             if consent != nil, commandLineIssue != .notInstalled {
-                status.executable = URL(filePath: "/usr/local/bin/claude")
-                status.version = "2.1.336"
+                status.executable = URL(filePath: provider == .codex ? "/usr/local/bin/codex" : "/usr/local/bin/claude")
+                status.version = provider == .codex ? "0.171.0" : "2.1.336"
                 status.account = .subscription
             }
             return status

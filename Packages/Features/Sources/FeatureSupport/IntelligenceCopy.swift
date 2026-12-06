@@ -48,14 +48,33 @@ public enum IntelligenceCopy {
 
     /// What to do about a command-line tool's problem. Earmark does not do it for the user.
     public static func nextStep(_ issue: AIProviderIssue?, of provider: AIProviderID) -> String? {
-        guard provider == .claudeCode else { return nil }
+        switch provider {
+        case .claudeCode: claudeCodeNextStep(issue)
+        case .codex: codexNextStep(issue)
+        default: nil
+        }
+    }
+
+    private static func claudeCodeNextStep(_ issue: AIProviderIssue?) -> String? {
         switch issue {
-        case .notInstalled?: return "Install Claude Code, then choose Check Again. If it is somewhere unusual, choose its location."
-        case .signedOut?: return "Sign in yourself: run \"claude auth login\" in Terminal, then choose Check Again. Earmark never signs in for you."
-        case .unsupportedVersion?: return "Update Claude Code (\"claude update\" in Terminal), then choose Check Again."
-        case .unsafe?: return "Earmark stopped it because it tried to do more than write text. Check its configuration and managed settings."
-        case nil: return "Earmark runs your own copy with every tool, plugin and setting switched off, and never reads or passes on your login."
-        default: return nil
+        case .notInstalled?: "Install Claude Code, then choose Check Again. If it is somewhere unusual, choose its location."
+        case .signedOut?: "Sign in yourself: run \"claude auth login\" in Terminal, then choose Check Again. Earmark never signs in for you."
+        case .unsupportedVersion?: "Update Claude Code (\"claude update\" in Terminal), then choose Check Again."
+        case .unsafe?: "Earmark stopped it because it tried to do more than write text. Check its configuration and managed settings."
+        case nil: "Earmark runs your own copy with every tool, plugin and setting switched off, and never reads or passes on your login."
+        default: nil
+        }
+    }
+
+    private static func codexNextStep(_ issue: AIProviderIssue?) -> String? {
+        switch issue {
+        case .notInstalled?: "Install Codex, then choose Check Again. If it is somewhere unusual, choose its location."
+        case .signedOut?: "Sign in yourself: run \"codex login\" in Terminal, then choose Check Again. Earmark never signs in for you."
+        case .unsupportedVersion?: "Update Codex (\"codex update\" in Terminal), then choose Check Again."
+        case .unsafe?:
+            "Earmark could not confirm that this version of Codex has its command tool switched off, so it will not send anything through it. A newer version may allow it."
+        case nil: "Earmark runs your own copy read-only with its tools and your settings switched off, and never reads or passes on your login. Global instructions in ~/.codex/AGENTS.md may still be sent."
+        default: nil
         }
     }
 

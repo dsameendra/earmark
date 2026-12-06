@@ -266,11 +266,18 @@ struct ProviderDisclosure {
         }
     }
 
-    /// Only for Claude Code: what the owner decided must be said plainly.
+    /// For the command-line tools: what the owner decided must be said plainly.
     var terms: String? {
-        guard provider == .claudeCode else { return nil }
-        return "Anthropic's terms for an app that runs Claude Code on a subscription are unclear. Earmark runs the copy you installed, unchanged, and never signs you in, reads your login or passes it on. You decide whether this use suits your account."
+        switch provider {
+        case .claudeCode:
+            "Anthropic's terms for an app that runs Claude Code on a subscription are unclear. Earmark runs the copy you installed, unchanged, and never signs you in, reads your login or passes it on. You decide whether this use suits your account."
+        case .codex:
+            "OpenAI's terms do not say whether an app may run Codex for you. Earmark runs the copy you installed, unchanged, and never signs you in, reads your login or passes it on. You decide whether this use suits your account. Codex may also send your global instructions (the file ~/.codex/AGENTS.md) along with your text, which Earmark cannot prevent."
+        default: nil
+        }
     }
+
+    var termsTitle: String { provider == .codex ? "OpenAI's terms and your instructions" : "Anthropic's terms" }
 
     var cost: String {
         switch provider {
@@ -336,7 +343,7 @@ struct ConsentSheet: View {
                     block("Includes other people") { Text("A transcript holds what others said. Check that you may share it.") }
                     block("Cost") { Text(verbatim: words.cost) }
                     if let terms = words.terms {
-                        block("Anthropic's terms") { Text(verbatim: terms).accessibilityIdentifier("settings.intelligence.consent.terms") }
+                        block(words.termsTitle) { Text(verbatim: terms).accessibilityIdentifier("settings.intelligence.consent.terms") }
                     }
                     block("What happens to it") {
                         VStack(alignment: .leading, spacing: DSSpacing.xs) {
@@ -613,7 +620,7 @@ struct CommandLineSheet: View {
                 if let path = status.executable { row("Location", (path.path as NSString).abbreviatingWithTildeInPath) }
                 if let version = status.version { row("Version", version) }
                 if let account = status.account, account != .unknown {
-                    row("Signed in with", account == .subscription ? "claude.ai subscription" : "API key")
+                    row("Signed in with", signedInWith(account))
                 }
                 row("Limits", "Counts against your plan")
             }
@@ -629,6 +636,12 @@ struct CommandLineSheet: View {
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.unixExecutable, .item]) { result in
             if case .success(let url) = result { Task { await ai.setExecutable(url, for: provider) } }
         }
+    }
+
+    private func signedInWith(_ account: AIProviderStatus.Account) -> String {
+        guard account == .subscription else { return "API key" }
+        if provider == .codex { return "ChatGPT plan" }
+        return "claude.ai subscription"
     }
 
     private func row(_ name: String, _ value: String) -> some View {

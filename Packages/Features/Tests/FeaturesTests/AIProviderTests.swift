@@ -1,5 +1,5 @@
 import AppCore
-import FeatureSettings
+@testable import FeatureSettings
 import FeatureSupport
 import FeatureWorkspace
 import Foundation
@@ -181,6 +181,26 @@ struct AIProvidersModelTests {
         #expect(second.rowStatus(.provider(.claudeCode)).text == "Ready")
         second.choose(.claudeCode, for: .summaries)
         #expect(second.route(for: .summaries) == AIRoute(provider: .claudeCode))
+    }
+
+    @Test func codexHasItsOwnRowStepsAndDisclosureAndNeverALogin() async {
+        let offered: [AIProviderID] = [.apple, .claudeAPI, .openAIAPI, .codex]
+        let unsafe = ScriptedAIProviders(offered: offered, ready: [.codex], commandLineIssue: .unsafe)
+        let (model, _, _) = await make(unsafe)
+        #expect(model.rowStatus(.provider(.codex)).text == "Stopped for safety")
+        #expect(model.actionTitle(.provider(.codex)) == "Manage…")
+        model.choose(.codex, for: .chat)
+        #expect(model.setup == .codex)
+        #expect(model.route(for: .chat) == .apple)
+        let signIn = IntelligenceCopy.nextStep(.signedOut, of: .codex) ?? ""
+        #expect(signIn.contains("codex login") && signIn.contains("never signs in for you"))
+        #expect((IntelligenceCopy.nextStep(.unsafe, of: .codex) ?? "").contains("will not send anything"))
+        #expect((IntelligenceCopy.nextStep(nil, of: .codex) ?? "").contains("AGENTS.md"))
+        let words = ProviderDisclosure(provider: .codex)
+        #expect((words.terms ?? "").contains("~/.codex/AGENTS.md"))
+        #expect(words.termsTitle.contains("OpenAI"))
+        #expect(ProviderDisclosure(provider: .claudeCode).termsTitle == "Anthropic's terms")
+        #expect(ProviderDisclosure(provider: .claudeAPI).terms == nil)
     }
 
     @Test func claudeCodeStartsOffAndAskedForConsentFirst() async {

@@ -40,5 +40,5 @@ extension IntelligenceCopy {
     public static func pictureConsentTitle(_ provider: AIProviderID) -> String { "Send this picture to \(recipient(provider))?" }
 
     public static let pictureConsentBody =
-        "Earmark sends the recorded window as it looks now, only this once. The picture is saved with this chat on this Mac and deleted when the transcript is. Change this later in Settings, Intelligence."
+        "Earmark sends only the picture you attached: the recorded window or a slide, never your whole display. Allowing pictures covers later ones for this provider until you withdraw it in Settings, Intelligence. The picture is saved with this chat on this Mac and deleted when the transcript is."
 }

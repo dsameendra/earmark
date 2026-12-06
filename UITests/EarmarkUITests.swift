@@ -1237,4 +1237,69 @@ final class EarmarkUITests: XCTestCase {
         XCTAssertTrue(app.checkBoxes["settings.intelligence.auto"].exists || app.switches["settings.intelligence.auto"].exists)
         capture(app, "settings-intelligence")
     }
+
+    // MARK: AI providers (scripted stand-ins: no key, Keychain item, request or process is involved)
+
+    func testIntelligenceSettingsListsProvidersAndAskingForConsentComesBeforeAKey() throws {
+        let app = launch(appearance: "light")
+        defer { app.terminate() }
+        app.typeKey(",", modifierFlags: .command)
+        let section = app.buttons["settings.section.intelligence"]
+        XCTAssertTrue(section.waitForExistence(timeout: 8))
+        section.click()
+        for id in ["apple", "claude-api", "openai-api", "claude-code", "codex", "chatgpt-plan"] {
+            XCTAssertTrue(app.descendants(matching: .any)["settings.intelligence.provider.\(id)"].waitForExistence(timeout: 5), id)
+        }
+        XCTAssertTrue(app.descendants(matching: .any)["settings.intelligence.summaries.destination"].exists)
+        // Set Up opens the consent sheet first; Keep Apple Intelligence changes nothing.
+        app.buttons["settings.intelligence.provider.claude-api.manage"].click()
+        XCTAssertTrue(app.descendants(matching: .any)["settings.intelligence.consent"].waitForExistence(timeout: 5))
+        capture(app, "settings-intelligence-consent")
+        app.buttons["settings.intelligence.consent.cancel"].click()
+        XCTAssertFalse(app.descendants(matching: .any)["settings.intelligence.consent"].waitForExistence(timeout: 1))
+        // Allow and Use then asks for the key; a key the scripted manager rejects is not kept.
+        app.buttons["settings.intelligence.provider.claude-api.manage"].click()
+        app.buttons["settings.intelligence.consent.allow"].click()
+        let field = app.secureTextFields["settings.intelligence.key.field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.click()
+        field.typeText("wrong")
+        app.buttons["settings.intelligence.key.test"].click()
+        XCTAssertTrue(app.descendants(matching: .any)["settings.intelligence.key.rejected"].waitForExistence(timeout: 5))
+        capture(app, "settings-intelligence-key-rejected")
+    }
+
+    func testChatNamesTheProviderAndAnOfflineFailureOffersRetryAndAppleOnce() throws {
+        let app = launch(
+            appearance: "light", arguments: ["-EarmarkTestProvider", "claude-api", "-EarmarkTestIntelligenceError", "offline"])
+        defer { app.terminate() }
+        openWeeklySync(app)
+        app.buttons["Chat"].click()
+        XCTAssertTrue(app.descendants(matching: .any)["chat.destination"].waitForExistence(timeout: 5))
+        let input = app.textFields["chat.input"]
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.click()
+        input.typeText("What is still open?\r")
+        XCTAssertTrue(app.descendants(matching: .any)["chat.error"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["chat.error.retry"].exists)
+        capture(app, "chat-offline")
+        // Apple answers this one question, and the answer says so. Nothing switched by itself before this click.
+        app.buttons["chat.error.useApple"].click()
+        let answer = app.descendants(matching: .any)["chat.message.assistant"]
+        XCTAssertTrue(answer.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["chat.message.provider"].exists)
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "chat.message.user").count, 1)
+    }
+
+    func testSummariseSheetNamesTheProviderBeforeAnythingIsSent() throws {
+        let app = launch(appearance: "light", arguments: ["-EarmarkTestProvider", "claude-api"])
+        defer { app.terminate() }
+        openWeeklySync(app)
+        app.buttons["Notes"].click()
+        app.buttons["notes.summarize"].click()
+        XCTAssertTrue(app.descendants(matching: .any)["summarize.sheet"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["summarize.destination"].exists)
+        XCTAssertTrue(app.buttons["summarize.run"].label.contains("Send and Summarise"))
+        capture(app, "summarise-cloud")
+    }
 }

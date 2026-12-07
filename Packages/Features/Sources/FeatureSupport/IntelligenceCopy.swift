@@ -75,8 +75,8 @@ public enum IntelligenceCopy {
         case .signedOut?: "Sign in yourself: run \"codex login\" in Terminal, then choose Check Again. Earmark never signs in for you."
         case .unsupportedVersion?: "Update Codex (\"codex update\" in Terminal), then choose Check Again."
         case .unsafe?:
-            "Earmark could not confirm that this version of Codex has its command tool switched off, so it will not send anything through it. A newer version may allow it."
-        case nil: "Earmark runs your own copy read-only with its tools and your settings switched off, and never reads or passes on your login. Global instructions in ~/.codex/AGENTS.md may still be sent."
+            "Earmark could not confirm that its safety sandbox holds for this copy of Codex (or that its other tools are off), so it will not send anything through it. A script wrapper or a newer version may not work."
+        case nil: "Earmark runs your own copy in a restricted sandbox with its tools and your settings switched off, and never reads or passes on your login. If it says you are signed out after you signed in, run \"codex\" once in Terminal, then choose Check Again."
         default: nil
         }
     }

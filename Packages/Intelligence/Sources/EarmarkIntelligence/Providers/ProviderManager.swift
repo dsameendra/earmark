@@ -20,7 +20,6 @@ public struct ProviderManager: AIProviderManaging {
         }
         status.consent = await environment.consent(provider)
         if provider.usesCommandLine { return await commandLineStatus(status) }
-        if provider.usesSignIn { return await signInStatus(status) }
         status.account = .apiKey
         do {
             let key = try environment.secrets?.key(for: provider)
@@ -58,44 +57,6 @@ public struct ProviderManager: AIProviderManaging {
         return status
     }
 
-    /// Sign in with ChatGPT. Without OpenAI's approval nothing else can be checked; then consent; then whether a sign-in is stored.
-    private func signInStatus(_ start: AIProviderStatus) async -> AIProviderStatus {
-        var status = start
-        guard let auth = environment.chatGPT, auth.isConfigured else {
-            status.issue = .needsApproval
-            return status
-        }
-        if status.consent == nil {
-            status.issue = .consentNeeded
-            return status
-        }
-        do {
-            if try await auth.hasTokens() { status.account = .subscription } else { status.issue = .signedOut }
-        } catch {
-            status.issue = .keychainUnreadable
-        }
-        return status
-    }
-
-    public func signIn(_ provider: AIProviderID) async -> AIProviderStatus {
-        var status = await self.status(of: provider)
-        // Consent comes first, and nothing opens while there is an issue other than being signed out.
-        guard provider.usesSignIn, let auth = environment.chatGPT, status.issue == .signedOut else { return status }
-        do {
-            try await auth.signIn()
-        } catch {
-            // A denied or abandoned sign-in leaves the user signed out; a failure says why.
-            if case IntelligenceError.unavailable(.provider(_, let issue)) = error { status.issue = issue }
-            return status
-        }
-        return await self.status(of: provider)
-    }
-
-    public func signOut(_ provider: AIProviderID) async {
-        guard provider.usesSignIn else { return }
-        await environment.chatGPT?.signOut()
-    }
-
     private func codexStatus(_ start: AIProviderStatus, chosen: String?) async -> AIProviderStatus {
         var status = start
         if status.consent == nil {
@@ -127,7 +88,7 @@ public struct ProviderManager: AIProviderManaging {
     }
 
     public func models(for provider: AIProviderID) async throws -> [AIModelInfo] {
-        guard provider != .apple, !provider.usesCommandLine, !provider.usesSignIn else { return [] }
+        guard provider != .apple, !provider.usesCommandLine else { return [] }
         let status = await status(of: provider)
         if let issue = status.issue { throw IntelligenceError.unavailable(.provider(provider, issue)) }
         guard let key = try environment.secrets?.key(for: provider), let exchange = environment.exchange(provider) else {

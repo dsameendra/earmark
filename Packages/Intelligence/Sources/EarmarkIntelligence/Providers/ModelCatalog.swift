@@ -20,13 +20,6 @@ enum ModelCatalog {
                 info("gpt-6.1-terra", "gpt-6.1-terra", 1_050_000, 1, 5),
                 info("gpt-6.2-astra", "gpt-6.2-astra", 1_050_000, 8, 40),
             ]
-        case .chatGPTPlan:
-            // Which models a plan may use is OpenAI's list ("models and inference" page); these are the API's suggestions, with no
-            // price because the plan pays. To be checked by the owner before the first live sign-in.
-            [
-                AIModelInfo(id: "gpt-6.2-sol", name: "gpt-6.2-sol", contextTokens: 1_050_000),
-                AIModelInfo(id: "gpt-6-luna", name: "gpt-6-luna", contextTokens: 1_050_000),
-            ]
         case .apple, .claudeCode, .codex: []
         }
     }
@@ -68,7 +61,7 @@ enum ModelCatalog {
         switch provider {
         case .claudeAPI: AnthropicBackend.host
         case .openAIAPI: OpenAIBackend.host
-        case .apple, .claudeCode, .codex, .chatGPTPlan: nil
+        case .apple, .claudeCode, .codex: nil
         }
     }
 

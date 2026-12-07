@@ -13,7 +13,7 @@ struct AIProvidersTests {
 
     @Test func identifiersAreStableSettingValues() {
         let raw = AIProviderID.allCases.map(\.rawValue)
-        #expect(raw == ["apple", "claude-api", "openai-api", "claude-code", "codex", "chatgpt-plan"])
+        #expect(raw == ["apple", "claude-api", "openai-api", "claude-code", "codex"])
         #expect(AISettingsKey.route(.chat) == "intelligence.route.chat")
         #expect(AISettingsKey.model(.claudeAPI, .summaries) == "intelligence.model.claude-api.summaries")
         #expect(AISettingsKey.consent(.openAIAPI) == "intelligence.consent.openai-api")
@@ -27,18 +27,22 @@ struct AIProvidersTests {
         #expect(!consent.allowsAutomaticSummaries)
     }
 
-    @Test func commandLineToolsAreOffUntilTheirGatePasses() {
-        // Claude Code passed GA4 (2026-12-07); Codex and Sign in with ChatGPT are still off in a release build.
-        #expect(AIFeatures.releaseDefaults == AIFeatures(enabled: [.claudeCode]))
-        #expect(AIFeatures.releaseDefaults.allows(.claudeCode))
-        #expect(!AIFeatures.releaseDefaults.allows(.codex) && !AIFeatures.releaseDefaults.allows(.chatGPTPlan))
+    @Test func commandLineToolsAreOnInReleasesAfterTheirGatesPassed() {
+        // Claude Code passed GA4 and Codex passed GA5 (2026-12-07, Codex inside its sandbox).
+        #expect(AIFeatures.releaseDefaults == AIFeatures(enabled: [.claudeCode, .codex]))
+        #expect(AIFeatures.releaseDefaults.allows(.claudeCode) && AIFeatures.releaseDefaults.allows(.codex))
         for provider in AIProviderID.allCases {
-            #expect(AIFeatures.off.allows(provider) == !(provider.usesCommandLine || provider.usesSignIn))
+            #expect(AIFeatures.off.allows(provider) == !provider.usesCommandLine)
         }
         #expect(AIFeatures(enabled: [.codex]).allows(.codex))
         #expect(!AIFeatures(enabled: [.codex]).allows(.claudeCode))
-        #expect(AIFeatures(enabled: [.chatGPTPlan]).allows(.chatGPTPlan))
-        #expect(!AIFeatures(enabled: [.codex]).allows(.chatGPTPlan))
-        #expect(AIProviderID.chatGPTPlan.usesSignIn && !AIProviderID.chatGPTPlan.usesAPIKey && !AIProviderID.chatGPTPlan.canReadImages && AIProviderID.claudeAPI.canReadImages && AIProviderID.openAIAPI.canReadImages && !AIProviderID.apple.canReadImages)
+        #expect(AIProviderID.claudeAPI.canReadImages && AIProviderID.openAIAPI.canReadImages && !AIProviderID.apple.canReadImages)
+    }
+
+    @Test func aRemovedProviderCannotBeDecodedAndItsNoticeKeyIsStable() {
+        // Sign in with ChatGPT was removed in 1.2.5 (SCR-031): a saved route naming it no longer decodes.
+        let saved = Data(#"{"provider":"chatgpt-plan","model":"gpt-6.2-sol"}"#.utf8)
+        #expect((try? JSONDecoder().decode(AIRoute.self, from: saved)) == nil)
+        #expect(AISettingsKey.removedProviderNotice == "intelligence.removedProviderNotice")
     }
 }

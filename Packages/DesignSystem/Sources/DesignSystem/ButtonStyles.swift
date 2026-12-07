@@ -10,6 +10,14 @@ extension View {
 
 /// In a window that is not active, and when disabled, the system draws the prominent button without its fill, where the
 /// on-accent colour cannot be read. The label then takes an ordinary text colour.
+extension View {
+    /// A plain secondary button: a neutral bordered capsule with primary text, for the quiet action beside a prominent one
+    /// (the default style takes the accent and reads as a link on a tinted card).
+    public func dsSecondaryButton() -> some View {
+        buttonStyle(.bordered).tint(DSColor.secondaryText).foregroundStyle(DSColor.primaryText)
+    }
+}
+
 private struct DSProminentButtonModifier: ViewModifier {
     @Environment(\.appearsActive) private var appearsActive
     @Environment(\.isEnabled) private var isEnabled

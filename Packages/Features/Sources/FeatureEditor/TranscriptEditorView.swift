@@ -234,7 +234,9 @@ private struct EditorContent: View {
     /// (or that shifts a little when the layout changes) cannot flip the layout back and forth on every pass.
     private func updateLayoutWidth(_ width: CGFloat) {
         guard width > 0 else { return }
-        if abs(width - editorWidth) >= 1 { editorWidth = width }
+        // A 1 pt change is layout rounding, not a resize: acting on it let the stage width and the measured width chase each other
+        // (the page measured 1208, then 1209, forever) and froze the main thread on any recording with slides.
+        if abs(width - editorWidth) >= 2 { editorWidth = width }
         let limit = isWide ? DSLayout.stageColumnsMinWidth - 40 : DSLayout.stageColumnsMinWidth + 40
         let wide = width >= limit
         if wide != isWide { isWide = wide }
@@ -244,7 +246,7 @@ private struct EditorContent: View {
     private var mainArea: some View {
         if usesColumns {
             let gap = DSSpacing.md
-            let stageWidth = min(max(editorWidth * stageFraction, 300), max(300, editorWidth - 420 - gap * 2))
+            let stageWidth = min(max(editorWidth * stageFraction, 300), max(300, editorWidth - 420 - gap * 2)).rounded(.down)
             HStack(spacing: 0) {
                 VStack(spacing: DSSpacing.md) {
                     stageColumn.clipShape(RoundedRectangle(cornerRadius: DSRadius.panel))

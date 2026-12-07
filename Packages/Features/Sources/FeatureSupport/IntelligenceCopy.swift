@@ -64,7 +64,7 @@ public enum IntelligenceCopy {
         case .signedOut?: "Sign in yourself: run \"claude auth login\" in Terminal, then choose Check Again. Earmark never signs in for you."
         case .unsupportedVersion?: "Update Claude Code (\"claude update\" in Terminal), then choose Check Again."
         case .unsafe?: "Earmark stopped it because it tried to do more than write text. Check its configuration and managed settings."
-        case nil: "Earmark runs your own copy with every tool, plugin and setting switched off, and never reads or passes on your login. Global instructions in ~/.claude/CLAUDE.md may still be sent."
+        case nil: "Earmark runs your own copy with every tool, plugin and setting switched off, and never reads or passes on your login. Your global instruction file (~/.claude/CLAUDE.md) was not loaded in Earmark's safety check."
         default: nil
         }
     }

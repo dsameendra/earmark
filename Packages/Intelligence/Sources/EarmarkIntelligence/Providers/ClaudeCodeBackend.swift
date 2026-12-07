@@ -35,8 +35,14 @@ final class ClaudeCodeEventReader: @unchecked Sendable {
         case "assistant": return try assistant(object)
         case "result": return try result(object)
         case "rate_limit_event": return nil
-        // The model never gets tools, so a reply to one cannot exist either.
-        case "user": throw failUnsafe()
+        // The model never gets tools, so a reply to one cannot exist either. The one `user` event the CLI writes itself is the
+        // notice after a safety stop (seen in the GA4 run); it is plain text, and the result that follows says "refusal".
+        case "user":
+            let message = object["message"] as? [String: Any]
+            let blocks = message?["content"] as? [Any] ?? []
+            for case let block as [String: Any] in blocks where block["type"] as? String != "text" { throw failUnsafe() }
+            if blocks.contains(where: { !($0 is [String: Any]) }) || blocks.isEmpty { throw failUnsafe() }
+            return nil
         default:
             if type.lowercased().contains("tool") || type.lowercased().contains("hook") { throw failUnsafe() }
             return nil
@@ -58,13 +64,26 @@ final class ClaudeCodeEventReader: @unchecked Sendable {
     private func system(_ object: [String: Any]) throws -> String? {
         let subtype = object["subtype"] as? String ?? ""
         if subtype == "init" {
-            for key in ["tools", "mcp_servers", "plugins"] {
+            for key in ["tools", "mcp_servers"] {
+                if let list = object[key] as? [Any], !list.isEmpty { throw failUnsafe() }
+            }
+            // Claude Code 2.1.337 lists four plugins that are part of the binary (path "builtin"). With no tool, no skill and no
+            // slash command they give the model nothing to call; any plugin from disk or a marketplace still ends the run.
+            for case let plugin in object["plugins"] as? [Any] ?? [] where !Self.isBuiltIn(plugin) { throw failUnsafe() }
+            for key in ["slash_commands", "skills"] {
                 if let list = object[key] as? [Any], !list.isEmpty { throw failUnsafe() }
             }
         } else if subtype.contains("hook") || subtype.contains("tool") {
             throw failUnsafe()
         }
         return nil
+    }
+
+    private static func isBuiltIn(_ plugin: Any) -> Bool {
+        guard let plugin = plugin as? [String: Any], plugin["path"] as? String == "builtin",
+            let source = plugin["source"] as? String, source.hasSuffix("@builtin")
+        else { return false }
+        return true
     }
 
     private func checkBlock(_ block: Any?) throws {
@@ -108,6 +127,12 @@ final class ClaudeCodeEventReader: @unchecked Sendable {
         if let denials = object["permission_denials"] as? [Any], !denials.isEmpty { throw failUnsafe() }
         let subtype = object["subtype"] as? String
         let text = object["result"] as? String ?? ""
+        // A safety stop arrives as an error result; it is a refusal, not a failure to classify by its words.
+        if object["stop_reason"] as? String == "refusal" {
+            let error = IntelligenceError.declined(part: 1)
+            failure = error
+            throw error
+        }
         if object["is_error"] as? Bool == true || (subtype != nil && subtype != "success") {
             throw failed(object, text: text)
         }

@@ -281,7 +281,7 @@ struct ProviderDisclosure {
     var terms: String? {
         switch provider {
         case .claudeCode:
-            "Anthropic's terms for an app that runs Claude Code on a subscription are unclear. Earmark runs the copy you installed, unchanged, and never signs you in, reads your login or passes it on. You decide whether this use suits your account. Claude Code may also send your global instructions (the file ~/.claude/CLAUDE.md) along with your text. Earmark has not been able to confirm that it does not, and cannot prevent it."
+            "Anthropic's terms for an app that runs Claude Code on a subscription are unclear. Earmark runs the copy you installed, unchanged, and never signs you in, reads your login or passes it on. You decide whether this use suits your account. In Earmark's safety check, Claude Code did not read your global instruction file (~/.claude/CLAUDE.md) or any other setting, tool or plugin of yours when run this way. This depends on the Claude Code version, so Earmark checks the version first."
         case .codex:
             "OpenAI's terms do not say whether an app may run Codex for you. Earmark runs the copy you installed, unchanged, and never signs you in, reads your login or passes it on. You decide whether this use suits your account. Codex may also send your global instructions (the file ~/.codex/AGENTS.md) along with your text, which Earmark cannot prevent."
         case .chatGPTPlan:
@@ -307,8 +307,11 @@ struct ProviderDisclosure {
             (label: "Cost", text: shortCost),
         ]
         if provider.usesCommandLine {
-            let file = provider == .claudeCode ? "CLAUDE.md" : "AGENTS.md"
-            lines.append((label: "Also", text: "Your global instruction file (\(file)) may be sent with your text. Details explain."))
+            if provider == .claudeCode {
+                lines.append((label: "Also", text: "Your global instruction file was not read in Earmark's safety check. Details explain."))
+            } else {
+                lines.append((label: "Also", text: "Your global instruction file (AGENTS.md) may be sent with your text. Details explain."))
+            }
         }
         return lines
     }

@@ -2,6 +2,14 @@
 
 Releases are listed newest first. The website carries the same history: https://dsameendra.github.io/earmark/changelog.html
 
+## 1.2.5
+
+### Claude Code is available
+- **Claude Code can now be switched on** as an AI provider for summaries and chat, in Settings, Intelligence. Earmark runs the copy of Claude Code you installed and signed in to, once per request, with its tools, plugins, hooks, skills, slash commands and your Claude Code settings switched off, in an empty temporary folder. Your transcript text, notes and questions go to Anthropic, counted against your Claude plan; audio and video never leave your Mac. It is off until you choose it and agree to the consent screen, and Earmark never switches provider by itself.
+- **How it was checked.** A real run on one Mac (Claude Code 2.1.337, a claude.ai subscription) showed the request has no tools, that three hostile transcripts (asking it to read files, run commands, fetch a link and write a file) caused no action, that your global CLAUDE.md file is not read this way, that streaming, cancelling and signed-out all behave, and that no process is left behind. This is a small check, not a guarantee for every Mac or Claude Code version.
+- **Anthropic's terms for apps that run Claude Code on a subscription are unclear**; the consent screen says so. Codex and Sign in with ChatGPT stay switched off.
+- **Fixes found by that check.** Claude Code 2.1.337 lists four plugins built into itself, which Earmark wrongly treated as unsafe; only those are now accepted. A reply stopped by Anthropic's safety filter now shows as declined instead of unsafe.
+
 ## 1.2.4
 
 ### Meetings, your choice of AI, and a lot more

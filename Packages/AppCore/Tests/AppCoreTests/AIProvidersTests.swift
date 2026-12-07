@@ -28,7 +28,10 @@ struct AIProvidersTests {
     }
 
     @Test func commandLineToolsAreOffUntilTheirGatePasses() {
-        #expect(AIFeatures.releaseDefaults == AIFeatures.off)
+        // Claude Code passed GA4 (2026-12-07); Codex and Sign in with ChatGPT are still off in a release build.
+        #expect(AIFeatures.releaseDefaults == AIFeatures(enabled: [.claudeCode]))
+        #expect(AIFeatures.releaseDefaults.allows(.claudeCode))
+        #expect(!AIFeatures.releaseDefaults.allows(.codex) && !AIFeatures.releaseDefaults.allows(.chatGPTPlan))
         for provider in AIProviderID.allCases {
             #expect(AIFeatures.off.allows(provider) == !(provider.usesCommandLine || provider.usesSignIn))
         }

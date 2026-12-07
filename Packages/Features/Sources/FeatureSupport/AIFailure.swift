@@ -90,7 +90,7 @@ public struct AIFailure: Equatable, Sendable {
         case .notInstalled, .unsupportedVersion, .unsafe:
             // The fix and "Check Again" are in Settings, so the bar says what to do and goes there.
             return make(.signedOut, said, IntelligenceCopy.nextStep(issue, of: provider) ?? "", [.openSettings, .useApple])
-        case .disabledInBuild, .needsApproval:
+        case .disabledInBuild:
             // Nothing in Settings can change this, so there is no button that leads there.
             return make(.signedOut, said, "", [.useApple])
         case .modelUnavailable:
@@ -175,7 +175,7 @@ public struct AIFailureBar: View {
         switch provider {
         case .claudeAPI, .claudeCode: URL(string: "https://console.anthropic.com/settings/billing")
         case .openAIAPI, .codex: URL(string: "https://platform.openai.com/settings/organization/billing/overview")
-        case .apple, .chatGPTPlan: nil
+        case .apple: nil
         }
     }
 

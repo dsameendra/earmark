@@ -1269,7 +1269,7 @@ final class EarmarkUITests: XCTestCase {
         let section = app.buttons["settings.section.intelligence"]
         XCTAssertTrue(section.waitForExistence(timeout: 8))
         section.click()
-        for id in ["apple", "claude-api", "openai-api", "claude-code", "codex", "chatgpt-plan"] {
+        for id in ["apple", "claude-api", "openai-api", "claude-code", "codex"] {
             XCTAssertTrue(app.descendants(matching: .any)["settings.intelligence.provider.\(id)"].waitForExistence(timeout: 5), id)
         }
         XCTAssertTrue(app.descendants(matching: .any)["settings.intelligence.summaries.destination"].exists)

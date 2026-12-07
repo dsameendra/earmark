@@ -136,8 +136,7 @@ struct AutoSummaryTests {
 @MainActor
 @Suite("AI providers model")
 struct AIProvidersModelTests {
-    private func make(_ manager: ScriptedAIProviders = ScriptedAIProviders()) async -> (AIProvidersModel, InMemorySettingsStore, ScriptedAIProviders) {
-        let store = InMemorySettingsStore()
+    private func make(_ manager: ScriptedAIProviders = ScriptedAIProviders(), store: InMemorySettingsStore = InMemorySettingsStore()) async -> (AIProvidersModel, InMemorySettingsStore, ScriptedAIProviders) {
         let model = AIProvidersModel(store: store, manager: manager)
         await model.load()
         return (model, store, manager)
@@ -154,9 +153,8 @@ struct AIProvidersModelTests {
 
     @Test func providersThatAreNotBuiltAreListedAsNotAvailableYet() async {
         let (model, _, _) = await make()
-        #expect(model.rows.count == 6)
+        #expect(model.rows.count == 5)
         #expect(model.rowStatus(.provider(.claudeCode)).text == "Not available yet")
-        #expect(model.rowStatus(.provider(.chatGPTPlan)).text == "Not available yet")
         #expect(model.actionTitle(.provider(.codex)) == nil)
         #expect(model.actionTitle(.provider(.claudeAPI)) == "Set Up…")
     }
@@ -195,46 +193,26 @@ struct AIProvidersModelTests {
         let signIn = IntelligenceCopy.nextStep(.signedOut, of: .codex) ?? ""
         #expect(signIn.contains("codex login") && signIn.contains("never signs in for you"))
         #expect((IntelligenceCopy.nextStep(.unsafe, of: .codex) ?? "").contains("will not send anything"))
-        #expect((IntelligenceCopy.nextStep(nil, of: .codex) ?? "").contains("AGENTS.md"))
+        #expect((IntelligenceCopy.nextStep(nil, of: .codex) ?? "").contains("restricted sandbox"))
         let words = ProviderDisclosure(provider: .codex)
-        #expect((words.terms ?? "").contains("~/.codex/AGENTS.md"))
+        #expect((words.terms ?? "").contains("restricted macOS sandbox") && (words.terms ?? "").contains("~/.codex/AGENTS.md"))
+        #expect((words.terms ?? "").contains("cannot limit which internet hosts"))
         #expect(words.termsTitle.contains("OpenAI"))
         #expect(ProviderDisclosure(provider: .claudeCode).termsTitle == "Anthropic's terms")
         #expect(ProviderDisclosure(provider: .claudeAPI).terms == nil)
     }
 
-    @Test func signInWithChatGPTNeedsApprovalThenConsentThenABrowserSignInAndThenChoosesTheRoute() async {
-        let offered: [AIProviderID] = [.apple, .claudeAPI, .openAIAPI, .chatGPTPlan]
-        let unapproved = ScriptedAIProviders(offered: offered, commandLineIssue: .needsApproval)
-        let (blocked, _, _) = await make(unapproved)
-        #expect(blocked.rowStatus(.provider(.chatGPTPlan)).text == "Not available in this version")
-        #expect(blocked.actionTitle(.provider(.chatGPTPlan)) == nil)
-        blocked.choose(.chatGPTPlan, for: .chat)
-        #expect(blocked.setup == nil && blocked.pendingConsent == nil)
-        #expect((blocked.notice ?? "").contains("approval"))
-        #expect(blocked.route(for: .chat) == .apple)
-
-        let (model, _, _) = await make(ScriptedAIProviders(offered: offered))
-        #expect(model.rowStatus(.provider(.chatGPTPlan)).text == "Review what is sent")
-        model.choose(.chatGPTPlan, for: .chat)
-        #expect(model.pendingConsent == AIProvidersModel.PendingConsent(provider: .chatGPTPlan, purpose: .chat))
-        await model.acceptConsent()
-        // Consent given, not signed in: the sheet with the sign-in button opens and the route waits.
-        #expect(model.setup == .chatGPTPlan)
+    @Test func theRemovedChatGPTSignInLeavesOneNoticeAndNoRow() async {
+        #expect(!AIProviderID.allCases.map(\.rawValue).contains("chatgpt-plan"))
+        let store = InMemorySettingsStore()
+        await store.set("chatgpt-plan", for: AISettingsKey.removedProviderNotice)
+        let (model, _, _) = await make(ScriptedAIProviders(offered: [.apple, .claudeAPI, .openAIAPI]), store: store)
+        #expect((model.notice ?? "").contains("no longer part of Earmark") && (model.notice ?? "").contains("Apple Intelligence"))
         #expect(model.route(for: .chat) == .apple)
-        #expect(model.rowStatus(.provider(.chatGPTPlan)).text == "Signed out")
-        await model.signIn(.chatGPTPlan)
-        #expect(model.status(of: .chatGPTPlan).account == .subscription)
-        #expect(model.route(for: .chat) == AIRoute(provider: .chatGPTPlan))
-        #expect(model.rowStatus(.provider(.chatGPTPlan)).text == "Signed in")
-        await model.signOut(.chatGPTPlan)
-        #expect(model.rowStatus(.provider(.chatGPTPlan)).text == "Signed out")
-        // A route that used it stays; nothing switches by itself.
-        #expect(model.route(for: .chat).provider == .chatGPTPlan)
-        let words = ProviderDisclosure(provider: .chatGPTPlan)
-        #expect((words.terms ?? "").contains("Keychain") && words.termsTitle == "Sign in with ChatGPT")
-        #expect(words.cost.contains("plan limits"))
-        #expect(IntelligenceCopy.explain(.needsApproval, of: .chatGPTPlan).contains("approval"))
+        // Said once: the marker is cleared.
+        #expect(await store.value(for: AISettingsKey.removedProviderNotice, as: String.self) == "")
+        let (again, _, _) = await make(ScriptedAIProviders(offered: [.apple, .claudeAPI, .openAIAPI]), store: store)
+        #expect(again.notice == nil)
     }
 
     @Test func claudeCodeStartsOffAndAskedForConsentFirst() async {
@@ -374,8 +352,8 @@ struct ProviderWordingTests {
     }
 
     @Test func noFailureLeadsToADeadEndAndTheCommandLineOnesSayWhatToDo() {
-        for issue in [AIProviderIssue.needsApproval, .disabledInBuild] {
-            let said = failure(issue, .chatGPTPlan)
+        for issue in [AIProviderIssue.disabledInBuild] {
+            let said = failure(issue, .codex)
             #expect(!said.actions.contains(.openSettings))
             #expect(said.actions == [.useApple])
         }
@@ -384,7 +362,7 @@ struct ProviderWordingTests {
         #expect(missing.detail.contains("Check Again"))
         #expect(failure(.signedOut, .codex).detail.contains("codex login"))
         // With Apple unable to help, a state nothing can fix is a plain message with Dismiss.
-        #expect(failure(.needsApproval, .chatGPTPlan, apple: false).actions == [.dismiss])
+        #expect(failure(.disabledInBuild, .codex, apple: false).actions == [.dismiss])
     }
 
     @Test func onlyTheFirstFixingButtonIsProminentAndIncompleteIsNotBlamedOnTheConnection() {
@@ -392,7 +370,7 @@ struct ProviderWordingTests {
         #expect(credit.actions == [.openAccount, .retry, .useApple])
         #expect(credit.primary == .openAccount)
         #expect(failure(.offline, .claudeAPI).primary == .retry)
-        #expect(failure(.needsApproval, .chatGPTPlan).primary == nil)
+        #expect(failure(.disabledInBuild, .codex).primary == nil)
         let early = AIFailure.describing(IntelligenceError.incomplete, route: AIRoute(provider: .claudeCode, model: nil), appleCanTakeOver: true, purpose: .chat)
         #expect(early.title == "The answer stopped early")
         #expect(!early.detail.contains("connection"))

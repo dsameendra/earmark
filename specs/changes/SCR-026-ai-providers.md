@@ -363,6 +363,8 @@ WHEN the app runs THE SYSTEM SHALL make no network request except model download
 
 ## Added in phase A5 (Codex and Sign in with ChatGPT)
 
+**Superseded by SCR-031 (1.2.5): Sign in with ChatGPT was removed; its additions below (`chatGPTPlan`, `usesSignIn`, `needsApproval`, `signIn`, `signOut`, the flag and the loopback listener) no longer exist.**
+
 The amendment this document foresaw for D4:
 
 - `AIProviderID.chatGPTPlan` (raw value `chatgpt-plan`, the Settings row identifier it already had) and `usesSignIn`.

@@ -21,7 +21,6 @@ public enum IntelligenceCopy {
         case .openAIAPI: "OpenAI API"
         case .claudeCode: "Claude Code"
         case .codex: "Codex"
-        case .chatGPTPlan: "Sign in with ChatGPT"
         }
     }
 
@@ -37,7 +36,6 @@ public enum IntelligenceCopy {
         case .notInstalled: "\(name) is not installed."
         case .unsupportedVersion(let found): "This version of \(name) (\(found)) is not supported."
         case .signedOut: "\(name) is signed out."
-        case .needsApproval: "\(name) needs OpenAI's approval of Earmark first, so it is not available yet."
         case .unsafe: "\(name) did something Earmark does not allow, so it was stopped."
         case .offline: "No internet connection."
         case .outOfCredit: "The \(name) account has no credit."
@@ -68,6 +66,9 @@ public enum IntelligenceCopy {
         default: nil
         }
     }
+
+    /// Shown once after a saved choice of the removed "Sign in with ChatGPT" was reset.
+    public static let removedProviderNotice = "Sign in with ChatGPT is no longer part of Earmark. Your choice was reset to Apple Intelligence; nothing was sent anywhere. You can choose another provider here."
 
     private static func codexNextStep(_ issue: AIProviderIssue?) -> String? {
         switch issue {
@@ -123,7 +124,6 @@ public enum IntelligenceCopy {
         case .notInstalled: "notInstalled"
         case .unsupportedVersion: "unsupportedVersion"
         case .signedOut: "signedOut"
-        case .needsApproval: "needsApproval"
         case .unsafe: "unsafe"
         case .offline: "offline"
         case .outOfCredit: "outOfCredit"

@@ -161,23 +161,18 @@ struct CodexBackend: TextBackend {
 
     private func runLocked(_ request: TextRequest, prompt: String, yield: @escaping @Sendable (String) -> Void) async throws {
         try Task.checkCancellation()
-        let scratch = FileManager.default.temporaryDirectory.appending(path: "earmark-codex-\(UUID().uuidString)")
-        do {
-            try FileManager.default.createDirectory(
-                at: scratch, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        } catch {
-            throw IntelligenceError.unavailable(.provider(.codex, .serviceError(code: "scratch")))
+        guard let launch = CodexLaunch.make(runtime: runtime, executable: executable, auth: true) else {
+            throw IntelligenceError.unavailable(.provider(.codex, runtime.sandbox == .none ? .serviceError(code: "scratch") : .unsafe))
         }
-        defer { try? FileManager.default.removeItem(at: scratch) }
+        defer { launch.remove() }
 
         let reader = CodexEventReader(model: model)
-        let arguments = CodexArguments.make(model: model, effort: request.effort, scratch: scratch)
+        let arguments = CodexArguments.make(model: model, effort: request.effort, scratch: launch.work)
         let result: ChildResult
         do {
             result = try await ChildProcess.run(
-                executable: executable, arguments: arguments,
-                environment: CodexEnvironment.make(runtime: runtime, executable: executable, scratch: scratch), directory: scratch,
-                input: Data(prompt.utf8), limits: runtime.limits, onLine: { line in try reader.consume(line) })
+                executable: launch.executable, arguments: launch.arguments(arguments), environment: launch.environment,
+                directory: launch.work, input: Data(prompt.utf8), limits: runtime.limits, onLine: { line in try reader.consume(line) })
         } catch {
             throw IntelligenceError.unavailable(.provider(.codex, .serviceError(code: "launch")))
         }

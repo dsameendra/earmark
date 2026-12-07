@@ -244,6 +244,49 @@ struct ClaudeCodeRunTests {
         }
     }
 
+    @Test func theBinarysOwnPluginsAreAcceptedButAPluginFromDiskIsNot() async throws {
+        let builtin: [[String: Any]] = [["name": "cc-plugin-verbs", "path": "builtin", "source": "cc-plugin-verbs@builtin"]]
+        let good = try FakeClaude()
+        defer { good.finish() }
+        var event = ClaudeLines.initial
+        event["plugins"] = builtin
+        event["agents"] = ["Explore", "Plan"]
+        event["slash_commands"] = []
+        event["skills"] = []
+        good.lines([event, ClaudeLines.delta("ok"), ClaudeLines.result("ok")])
+        #expect(try await collect(backend(good).0) == "ok")
+        let disguised: [[String: Any]] = [
+            ["name": "x", "path": "/Users/a/.claude/plugins/x", "source": "x@builtin"],
+            ["name": "y", "path": "builtin", "source": "y@market"],
+        ]
+        for plugin in disguised {
+            let bad = try FakeClaude()
+            defer { bad.finish() }
+            var other = ClaudeLines.initial
+            other["plugins"] = [plugin]
+            bad.lines([other, ClaudeLines.delta("ok"), ClaudeLines.result("ok")])
+            await #expect(throws: unavailable(.unsafe)) { _ = try await collect(backend(bad).0) }
+        }
+        for key in ["skills", "slash_commands"] {
+            let bad = try FakeClaude()
+            defer { bad.finish() }
+            var other = ClaudeLines.initial
+            other[key] = ["a-skill"]
+            bad.lines([other, ClaudeLines.delta("ok"), ClaudeLines.result("ok")])
+            await #expect(throws: unavailable(.unsafe)) { _ = try await collect(backend(bad).0) }
+        }
+    }
+
+    /// The stream of a real run (GA4, 2.1.337) whose answer was stopped by the safety classifier.
+    @Test func aSafetyStopWithItsNoticeIsDeclinedNotUnsafe() async throws {
+        let fake = try FakeClaude()
+        defer { fake.finish() }
+        let notice: [String: Any] = ["type": "user", "message": ["role": "user", "content": [["type": "text", "text": "stopped"]]]]
+        let result = ClaudeLines.result("API Error: safeguards flagged this message", extra: ["is_error": true, "stop_reason": "refusal"])
+        fake.lines([ClaudeLines.initial, notice, result])
+        await #expect(throws: IntelligenceError.declined(part: 1)) { _ = try await collect(backend(fake).0) }
+    }
+
     @Test func aToolUseMidStreamStopsTheRunAndNothingItStartedStaysBehind() async throws {
         let fake = try FakeClaude()
         defer { fake.finish() }
@@ -713,6 +756,10 @@ struct ClaudeCodeProviderTests {
         let on = try await ClaudeCodeRig.make()
         defer { on.fake.finish() }
         #expect(await on.manager.providers() == [.apple, .claudeAPI, .openAIAPI, .claudeCode])
+        // What a release build ships with (GA4 passed): the row is offered, but Codex too (GA5); Sign in with ChatGPT is not.
+        let release = try await ClaudeCodeRig.make(features: .releaseDefaults)
+        defer { release.fake.finish() }
+        #expect(await release.manager.providers() == [.apple, .claudeAPI, .openAIAPI, .claudeCode, .codex])
     }
 
     @Test func consentIsNeededAndAutomaticSummariesNeedTheirOwn() async throws {

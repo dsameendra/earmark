@@ -342,6 +342,7 @@ final class AppEnvironment {
         settingsDependencies.captureFeatures = captureFeatures
         // One manager for Settings and for the pages that offer "Write with" and the error bars.
         let providerManager = ProviderManager(environment: AIComposition.environment(settings: settings))
+        Task { await AIComposition.removeRetiredProviders(settings: settings) }
         settingsDependencies.aiProviders = providerManager
         services.workspace.aiProviders = providerManager
         let chatPictures = services.workspace.chatPictures

@@ -21,7 +21,6 @@ public enum IntelligenceCopy {
         case .openAIAPI: "OpenAI API"
         case .claudeCode: "Claude Code"
         case .codex: "Codex"
-        case .chatGPTPlan: "Sign in with ChatGPT"
         }
     }
 
@@ -37,7 +36,6 @@ public enum IntelligenceCopy {
         case .notInstalled: "\(name) is not installed."
         case .unsupportedVersion(let found): "This version of \(name) (\(found)) is not supported."
         case .signedOut: "\(name) is signed out."
-        case .needsApproval: "\(name) needs OpenAI's approval of Earmark first, so it is not available yet."
         case .unsafe: "\(name) did something Earmark does not allow, so it was stopped."
         case .offline: "No internet connection."
         case .outOfCredit: "The \(name) account has no credit."
@@ -64,10 +62,13 @@ public enum IntelligenceCopy {
         case .signedOut?: "Sign in yourself: run \"claude auth login\" in Terminal, then choose Check Again. Earmark never signs in for you."
         case .unsupportedVersion?: "Update Claude Code (\"claude update\" in Terminal), then choose Check Again."
         case .unsafe?: "Earmark stopped it because it tried to do more than write text. Check its configuration and managed settings."
-        case nil: "Earmark runs your own copy with every tool, plugin and setting switched off, and never reads or passes on your login. Global instructions in ~/.claude/CLAUDE.md may still be sent."
+        case nil: "Earmark runs your own copy with every tool, plugin and setting switched off, and never reads or passes on your login. Your global instruction file (~/.claude/CLAUDE.md) was not loaded in Earmark's safety check."
         default: nil
         }
     }
+
+    /// Shown once after a saved choice of the removed "Sign in with ChatGPT" was reset.
+    public static let removedProviderNotice = "Sign in with ChatGPT is no longer part of Earmark. Your choice was reset to Apple Intelligence; nothing was sent anywhere. You can choose another provider here."
 
     private static func codexNextStep(_ issue: AIProviderIssue?) -> String? {
         switch issue {
@@ -75,8 +76,8 @@ public enum IntelligenceCopy {
         case .signedOut?: "Sign in yourself: run \"codex login\" in Terminal, then choose Check Again. Earmark never signs in for you."
         case .unsupportedVersion?: "Update Codex (\"codex update\" in Terminal), then choose Check Again."
         case .unsafe?:
-            "Earmark could not confirm that this version of Codex has its command tool switched off, so it will not send anything through it. A newer version may allow it."
-        case nil: "Earmark runs your own copy read-only with its tools and your settings switched off, and never reads or passes on your login. Global instructions in ~/.codex/AGENTS.md may still be sent."
+            "Earmark could not confirm that its safety sandbox holds for this copy of Codex (or that its other tools are off), so it will not send anything through it. A script wrapper or a newer version may not work."
+        case nil: "Earmark runs your own copy in a restricted sandbox with its tools and your settings switched off, and never reads or passes on your login. If it says you are signed out after you signed in, run \"codex\" once in Terminal, then choose Check Again."
         default: nil
         }
     }
@@ -123,7 +124,6 @@ public enum IntelligenceCopy {
         case .notInstalled: "notInstalled"
         case .unsupportedVersion: "unsupportedVersion"
         case .signedOut: "signedOut"
-        case .needsApproval: "needsApproval"
         case .unsafe: "unsafe"
         case .offline: "offline"
         case .outOfCredit: "outOfCredit"

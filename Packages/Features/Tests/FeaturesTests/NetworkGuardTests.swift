@@ -23,7 +23,6 @@ import Testing
     static let allowedPrefixes: [String: String] = [
         "Packages/ModelStore/Sources/": "model manifest and downloads: HTTPS only, host allow-list, redirect checks",
         "Packages/Intelligence/Sources/EarmarkIntelligence/Providers/Transport.swift": "AI providers: HTTPS to one fixed host, no redirects, after consent (SCR-026)",
-        "Packages/Intelligence/Sources/EarmarkIntelligence/Providers/LoopbackCallbackReceiver.swift": "Sign in with ChatGPT: a listener bound to 127.0.0.1 only, for the browser's one return request; no outbound connection (SCR-026 amendment)",
         "App/AppUpdateController.swift": "Sparkle: dormant unless a valid HTTPS feed and Ed25519 key are configured (SCR-006)",
     ]
 

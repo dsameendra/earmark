@@ -17,7 +17,6 @@ struct OpenAIBackend: TextBackend {
     let key: Secret
     let exchange: HTTPExchange
     let meter: UsageMeter
-    /// Sign in with ChatGPT uses another host and takes no `max_output_tokens` (preview limits, research 2026-12-05).
     var host = OpenAIBackend.host
     var outputCap: Int? = OpenAIBackend.maxOutputTokens
 
@@ -128,8 +127,6 @@ struct OpenAIBackend: TextBackend {
         }
     }
 
-    /// Sign in with ChatGPT: the plan's own limit, which can arrive in the middle of a stream.
-    static let usageLimitCode = "subscription_sharing_usage_limit_exceeded"
     static let billingCodes: Set<String> = ["credit_balance_exhausted", "insufficient_quota", "billing_hard_limit_reached"]
 
     static func isBilling(_ code: String?, type: String?) -> Bool {
@@ -140,7 +137,6 @@ struct OpenAIBackend: TextBackend {
 
     static func streamError(exchange: HTTPExchange, code: String?, requestID: String?) -> any Error {
         if code == "context_length_exceeded" { return ModelFailure.tooLong }
-        if code == usageLimitCode { return exchange.failure(.rateLimited(retryAfter: nil)) }
         if isBilling(code, type: nil) { return exchange.failure(.outOfCredit) }
         if code == "rate_limit_exceeded" { return exchange.failure(.rateLimited(retryAfter: nil)) }
         return exchange.failure(.serviceError(code: HTTPExchange.code(code, requestID)))
@@ -161,12 +157,8 @@ struct OpenAIBackend: TextBackend {
         var retry = HTTPExchange.wait(status: status, headers: headers, attempt: attempt)
         let error: any Error
         switch status {
-        case _ where failure?.code == usageLimitCode:
-            error = exchange.failure(.rateLimited(retryAfter: HTTPExchange.retryAfter(headers)))
-            retry = nil
         case 400 where failure?.code == "context_length_exceeded": error = ModelFailure.tooLong
-        // With a sign-in there is no key to reject: the token is no longer accepted.
-        case 401: error = exchange.failure(exchange.provider == .chatGPTPlan ? .signedOut : .keyRejected)
+        case 401: error = exchange.failure(.keyRejected)
         case 404: error = exchange.failure(.modelUnavailable(model))
         case 429 where isBilling(failure?.code, type: failure?.type):
             error = exchange.failure(.outOfCredit)

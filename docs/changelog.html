@@ -75,6 +75,7 @@
     <h1>What changed in Earmark.</h1>
     <p class="lede">Every release, newest first. Earmark updates itself only if you turn update checks on in Settings.</p>
     <ul class="jump" aria-label="Releases">
+      <li><a href="#v1-2-5">1.2.5</a></li>
       <li><a href="#v1-2-4">1.2.4</a></li>
       <li><a href="#v1-2-3">1.2.3</a></li>
       <li><a href="#v1-2-2">1.2.2</a></li>
@@ -92,6 +93,21 @@
 
 <section class="log">
   <div class="wrap log-wrap">
+
+    <article class="release" id="v1-2-5">
+      <header>
+        <h2>Earmark 1.2.5</h2>
+        <p class="meta"><span class="tag">Claude Code and Codex</span></p>
+      </header>
+      <p>Claude Code and Codex can now be chosen for summaries and chat. It is off until you choose it and agree to what is sent.</p>
+      <ul>
+        <li><strong>Claude Code is available.</strong> Earmark runs the copy you installed and signed in to, once per request, with its tools, plugins, hooks, skills and your Claude Code settings switched off. Transcript text, notes and questions go to Anthropic and count against your Claude plan. Audio and video never leave your Mac. Anthropic's terms for apps that run Claude Code on a subscription are unclear, and the consent screen says so.</li>
+        <li><strong>Checked on one Mac.</strong> With Claude Code 2.1.337 the request showed no tools, three hostile transcripts caused no action, your global CLAUDE.md was not read, and cancelling and signing out behaved. </li>
+        <li><strong>Codex is available, in a restricted sandbox.</strong> Codex has a command tool no setting can switch off, so Earmark runs it inside a macOS sandbox: it can start no other program, cannot read anything in your home folder except its own sign-in file (not ~/.ssh, Documents, Desktop, Library or your global AGENTS.md), and can write only to a private temporary folder. The sandbox cannot limit which internet hosts Codex reaches, and Earmark checks it holds each time; if not, nothing is sent. Text goes to OpenAI and counts against your ChatGPT plan or API account; OpenAI's terms for apps that run Codex are not addressed. Checked on one Mac with Codex 0.171.0: the sandbox refused reads and writes outside its folder, hostile transcripts caused no action and cancelling left no process behind. If Codex says you are signed out, run codex once in Terminal.</li>
+        <li><strong>Sign in with ChatGPT is removed.</strong> It was never available. A saved choice of it falls back to Apple Intelligence with a notice.</li>
+        <li><strong>Fixes.</strong> Claude Code's own built-in plugins no longer stop a run as unsafe, and a reply stopped by Anthropic's safety filter shows as declined.</li>
+      </ul>
+    </article>
 
     <article class="release" id="v1-2-4">
       <header>

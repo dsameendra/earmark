@@ -168,7 +168,7 @@ public struct IntelligenceService: IntelligenceServicing {
                 throw IntelligenceError.failed("The picture could not be read. Nothing was sent.")
             }
         }
-        // Text only: Apple Intelligence, Claude Code, Codex and Sign in with ChatGPT. A small window gets less.
+        // Text only: Apple Intelligence, Claude Code and Codex. A small window gets less.
         let limit = provider == .apple ? 2400 : PictureLimits.maxReadCharacters
         var texts: [ReadText] = []
         for image in images {
@@ -193,7 +193,6 @@ public struct IntelligenceService: IntelligenceServicing {
         case .openAIAPI: "The OpenAI API"
         case .claudeCode: "Claude Code"
         case .codex: "Codex"
-        case .chatGPTPlan: "ChatGPT"
         }
     }
 

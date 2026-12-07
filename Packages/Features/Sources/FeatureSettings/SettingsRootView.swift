@@ -204,7 +204,10 @@ public struct SettingsRootView: View {
         .dsIconContext(.sidebar)
         .dsAnimation(.glide, value: selection)
         .task(id: SettingsRequest.shared.section) { showRequestedSection() }
-        .frame(minWidth: 900, minHeight: 620)
+        // The window opens at its ideal size (the scene sizes to its content), tall enough for the whole section list.
+        .frame(minWidth: 900, idealWidth: 940, minHeight: 620, idealHeight: 780)
+        // Keyboard focus starts in the section list, not on the first switch (which drew a ring before anything was pressed).
+        .defaultFocus($focusedSection, selection)
     }
 
     private func sectionButton(_ section: SettingsSection) -> some View {
@@ -237,6 +240,7 @@ public struct SettingsRootView: View {
         }
         .buttonStyle(.plain)
         .focusable()
+        .focusEffectDisabled()  // the selection pill already shows where the focus is
         .focused($focusedSection, equals: section)
         .accessibilityLabel(section.title)
         .accessibilityAddTraits(selected ? .isSelected : [])

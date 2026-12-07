@@ -99,7 +99,7 @@ struct EarmarkApp: App {
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
         .defaultPosition(.center)
-        .defaultSize(width: 900, height: 620)
+        .defaultSize(width: 940, height: 780)
 
         Window("About Earmark", id: "about") { AboutView() }
             .windowResizability(.contentSize)

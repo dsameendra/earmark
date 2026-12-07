@@ -225,8 +225,9 @@ public struct AIFeatures: Sendable, Equatable {
     public init(enabled: Set<Flag> = []) { self.enabled = enabled }
     public static let off = AIFeatures()
     /// A flag is added here only when its gate has passed. Claude Code passed its live gate (GA4) on 2026-12-07 with `claude` 2.1.337;
-    /// Codex and Sign in with ChatGPT have not.
-    public static let releaseDefaults = AIFeatures(enabled: [.claudeCode])
+    /// Codex passed GA5 on 2026-12-07 with `codex` 0.171.0 running inside a sandbox profile (`CodexSandbox`). Sign in with ChatGPT
+    /// has not (it needs OpenAI's approval and a client ID).
+    public static let releaseDefaults = AIFeatures(enabled: [.claudeCode, .codex])
     public func allows(_ provider: AIProviderID) -> Bool {
         switch provider {
         case .apple, .claudeAPI, .openAIAPI: true

@@ -118,7 +118,7 @@ private func codexRuntime(
     return CodexRuntime(
         home: fake.folder, searchFolders: [fake.folder], shellLookup: lookup, limits: limits,
         probeLimits: ChildLimits(overall: .seconds(10), idle: .seconds(10), stdoutBytes: 65_536, lineBytes: 65_536, stderrBytes: 4096),
-        minimumVersion: minimum)
+        minimumVersion: minimum, sandbox: .none)
 }
 
 private func codexBackend(_ fake: FakeCodex, model: String? = nil, runtime override: CodexRuntime? = nil) -> (CodexBackend, UsageMeter) {
@@ -639,7 +639,7 @@ struct CodexProviderTests {
 
     @Test func imagesAreNotSupportedAndTheDefaultReleaseBuildDoesNotOfferIt() {
         #expect(!AIProviderID.codex.canReadImages)
-        // The switch stays off until the owner's gate (plan, GA5).
-        #expect(!AIFeatures.releaseDefaults.allows(.codex))
+        // On since 1.2.5: Codex runs inside the sandbox profile and the probe proves it holds (plan, GA5).
+        #expect(AIFeatures.releaseDefaults.allows(.codex))
     }
 }

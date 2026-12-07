@@ -756,10 +756,10 @@ struct ClaudeCodeProviderTests {
         let on = try await ClaudeCodeRig.make()
         defer { on.fake.finish() }
         #expect(await on.manager.providers() == [.apple, .claudeAPI, .openAIAPI, .claudeCode])
-        // What a release build ships with (GA4 passed): the row is offered, but the others are not.
+        // What a release build ships with (GA4 passed): the row is offered, but Codex too (GA5); Sign in with ChatGPT is not.
         let release = try await ClaudeCodeRig.make(features: .releaseDefaults)
         defer { release.fake.finish() }
-        #expect(await release.manager.providers() == [.apple, .claudeAPI, .openAIAPI, .claudeCode])
+        #expect(await release.manager.providers() == [.apple, .claudeAPI, .openAIAPI, .claudeCode, .codex])
     }
 
     @Test func consentIsNeededAndAutomaticSummariesNeedTheirOwn() async throws {

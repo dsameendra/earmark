@@ -11,6 +11,7 @@ public struct CodexRuntime: Sendable {
     let probeLimits: ChildLimits
     let minimumVersion: String
     let gate: ClaudeCodeRunGate
+    let sandbox: CodexSandboxMode
 
     /// The version whose flags were read from `--help` and `features list` (0.171.0, 2026-12-06). Older ones are not assumed to
     /// have them.
@@ -19,7 +20,7 @@ public struct CodexRuntime: Sendable {
     init(
         home: URL, searchFolders: [URL], shellLookup: @escaping @Sendable (URL) async -> URL?, limits: ChildLimits,
         probeLimits: ChildLimits = .probe, minimumVersion: String = CodexRuntime.oldestSupported,
-        gate: ClaudeCodeRunGate = ClaudeCodeRunGate()
+        gate: ClaudeCodeRunGate = ClaudeCodeRunGate(), sandbox: CodexSandboxMode = .system
     ) {
         self.home = home
         self.searchFolders = searchFolders
@@ -28,6 +29,7 @@ public struct CodexRuntime: Sendable {
         self.probeLimits = probeLimits
         self.minimumVersion = minimumVersion
         self.gate = gate
+        self.sandbox = sandbox
     }
 
     public static let standard: CodexRuntime = {
@@ -79,7 +81,7 @@ enum CodexEnvironment {
 /// The command lines. Every flag and feature name was read from `codex --help`, `codex exec --help` and `codex features list`
 /// (0.171.0). Nothing here grants anything.
 ///
-/// **What flags cannot do.** In 0.171.0 `--disable unified_exec` (the command-running tool) does not turn it off: `codex --disable
+/// **What flags cannot do** (and what the sandbox does instead, `CodexSandbox`). In 0.171.0 `--disable unified_exec` (the command-running tool) does not turn it off: `codex --disable
 /// unified_exec features list` still reports it on. A run is therefore allowed only when `features list`, read with these same
 /// flags, shows every feature in `mustBeOff` off (see `CodexProbe.lockdownHolds`). Until then Codex is `unsafe` and stays out of
 /// `AIFeatures.releaseDefaults` (plan section 11, GA5).
@@ -98,6 +100,10 @@ enum CodexArguments {
         "shell_tool", "unified_exec", "apps", "plugins", "remote_plugin", "hooks", "memories", "browser_use", "computer_use",
         "view_image", "image_generation", "multi_agent", "goals", "skill_search", "tool_suggest", "code_mode_host", "daemon_auto_start",
     ]
+
+    /// Features that may stay on only inside the sandbox profile (see `CodexSandbox`): the command tool. `shell_tool` is not here:
+    /// it does turn off.
+    static let containedBySandbox: Set<String> = ["unified_exec"]
 
     /// Configuration passed with `-c`. Keys not confirmed by `--help` are listed in the plan as GA5 items.
     static func configuration(effort: TextRequest.Effort?) -> [String] {
@@ -151,37 +157,41 @@ enum CodexProbe {
             name: "codex", chosen: chosen, folders: runtime.searchFolders, home: runtime.home, shellLookup: runtime.shellLookup)
     }
 
-    private static func run(
-        _ arguments: [String], url: URL, runtime: CodexRuntime, scratch: URL, codexHome: URL? = nil
-    ) async -> (ChildResult, [String])? {
+    private static func run(_ arguments: [String], url: URL, runtime: CodexRuntime, launch: CodexLaunch) async -> (ChildResult, [String])? {
         let lines = LineCollector()
-        let environment = CodexEnvironment.make(runtime: runtime, executable: url, scratch: scratch, codexHome: codexHome)
         guard
             let result = try? await ChildProcess.run(
-                executable: url, arguments: arguments, environment: environment, directory: scratch, input: Data(),
-                limits: runtime.probeLimits, onLine: { lines.add($0) })
+                executable: launch.executable, arguments: launch.arguments(arguments), environment: launch.environment,
+                directory: launch.work, input: Data(), limits: runtime.probeLimits, onLine: { lines.add($0) })
         else { return nil }
         return (result, lines.lines)
     }
 
+    /// `--version`, `login status` and `features list` all run inside the same sandbox as a real run, so that what is reported
+    /// (the sign-in in particular) is what a run would see. With the sandbox, the one feature the flags cannot switch off
+    /// (`unified_exec`) is accepted only after `CodexSandboxSelfTest` has shown the profile holds.
     static func inspect(chosen: String?, runtime: CodexRuntime) async -> CodexProbeOutcome {
         guard let url = await locate(chosen: chosen, runtime: runtime) else { return .failed(.notInstalled) }
-        let folder = FileManager.default.temporaryDirectory.appending(path: "earmark-codex-\(UUID().uuidString)")
-        guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)) != nil else {
-            return .failed(.serviceError(code: "scratch"))
+        let sandboxed = runtime.sandbox != .none
+        if sandboxed {
+            guard await CodexSandboxSelfTest.passes(runtime: runtime, executable: url) else { return .failed(.unsafe) }
         }
-        defer { try? FileManager.default.removeItem(at: folder) }
+        guard let plain = CodexLaunch.make(runtime: runtime, executable: url, auth: true) else {
+            return .failed(sandboxed ? .unsafe : .serviceError(code: "scratch"))
+        }
+        defer { plain.remove() }
 
-        guard let (versionRun, versionLines) = await run(["--version"], url: url, runtime: runtime, scratch: folder),
+        guard let (versionRun, versionLines) = await run(["--version"], url: url, runtime: runtime, launch: plain),
             versionRun.end == .exited(0), let first = versionLines.first(where: { !$0.isEmpty }),
             let version = ClaudeCodeVersion.parse(first)
         else { return .failed(.serviceError(code: "version")) }
         guard ClaudeCodeVersion.isAtLeast(version, runtime.minimumVersion) else { return .failed(.unsupportedVersion(found: version)) }
 
-        guard let (statusRun, statusLines) = await run(["login", "status"], url: url, runtime: runtime, scratch: folder) else {
+        guard let (statusRun, statusLines) = await run(["login", "status"], url: url, runtime: runtime, launch: plain) else {
             return .failed(.serviceError(code: "status"))
         }
-        // The line is printed on standard output or error; read both, keep neither.
+        // The line is printed on standard output or error; read both, keep neither. Inside the sandbox an unreadable sign-in
+        // (a key-chain sign-in, an unreadable file) is reported as signed out.
         let account: AIProviderStatus.Account
         switch parseStatus(statusLines + [statusRun.stderr], exit: statusRun.end) {
         case .signedOut: return .failed(.signedOut)
@@ -190,16 +200,15 @@ enum CodexProbe {
         }
 
         // The run passes --ignore-user-config; `features list` cannot, so it reads an empty Codex home instead (same effect).
-        let cleanHome = folder.appending(path: "codex-home")
-        guard (try? FileManager.default.createDirectory(at: cleanHome, withIntermediateDirectories: false)) != nil else {
-            return .failed(.serviceError(code: "scratch"))
+        guard let clean = CodexLaunch.make(runtime: runtime, executable: url, auth: false) else {
+            return .failed(sandboxed ? .unsafe : .serviceError(code: "scratch"))
         }
+        defer { clean.remove() }
         guard
-            let (featureRun, featureLines) = await run(
-                CodexArguments.featureCheck(), url: url, runtime: runtime, scratch: folder, codexHome: cleanHome),
+            let (featureRun, featureLines) = await run(CodexArguments.featureCheck(), url: url, runtime: runtime, launch: clean),
             featureRun.end == .exited(0)
         else { return .failed(.serviceError(code: "features")) }
-        guard lockdownHolds(featureLines) else { return .failed(.unsafe) }
+        guard lockdownHolds(featureLines, sandboxed: sandboxed) else { return .failed(.unsafe) }
         return .found(CodexFacts(url: url, version: version, account: account))
     }
 
@@ -224,14 +233,20 @@ enum CodexProbe {
 
     /// Reads `name  stage  true|false` lines. True only when every `mustBeOff` feature is listed and reads false: a feature that
     /// is missing (renamed in a newer version) is not assumed off.
-    static func lockdownHolds(_ lines: [String]) -> Bool {
+    ///
+    /// `sandboxed` (the profile has just passed its self-test) excuses `containedBySandbox` only: those features give the model a
+    /// command tool, and every program that tool could start is refused by the profile. Anything else still on stops the run.
+    static func lockdownHolds(_ lines: [String], sandboxed: Bool = false) -> Bool {
         var state: [String: Bool] = [:]
         for line in lines {
             let parts = line.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
             guard parts.count >= 3, let value = parts.last.flatMap({ Bool($0) }) else { continue }
             state[parts[0]] = value
         }
-        for name in CodexArguments.mustBeOff where state[name] != false { return false }
+        for name in CodexArguments.mustBeOff where state[name] != false {
+            if sandboxed, CodexArguments.containedBySandbox.contains(name), state[name] == true { continue }
+            return false
+        }
         return true
     }
 }

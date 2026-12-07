@@ -266,9 +266,11 @@ final class EarmarkUITests: XCTestCase {
         defer { processing.terminate() }
         processing.typeKey("3", modifierFlags: .command)
         XCTAssertTrue(element(processing, "meetings.list").waitForExistence(timeout: 8))
-        XCTAssertTrue(
-            processing.descendants(matching: .any).matching(NSPredicate(format: "identifier ENDSWITH %@", ".processing")).firstMatch
-                .waitForExistence(timeout: 5) || processing.staticTexts["Processing…"].exists)
+        // A card that cannot be opened yet is one combined element: its label says the transcript is still processing.
+        let busy = processing.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "meetings.row.", "Processing")
+        ).firstMatch
+        XCTAssertTrue(busy.waitForExistence(timeout: 5))
         capture(processing, "meetings-processing")
     }
 

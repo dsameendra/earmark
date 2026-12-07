@@ -403,7 +403,7 @@ private struct Badge: View {
             .foregroundStyle(DSColor.onAccent)
             .frame(minWidth: 18)
             .padding(.horizontal, 6).padding(.vertical, 1)
-            .background(DSColor.recording, in: Capsule())
+            .background(DSColor.accent, in: Capsule())
             .accessibilityLabel("\(text) active")
     }
 }

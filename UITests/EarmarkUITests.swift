@@ -193,8 +193,10 @@ final class EarmarkUITests: XCTestCase {
         ] {
             let app = launch(appearance: "dark", arguments: ["-EarmarkTestMeetingState", state])
             app.typeKey("3", modifierFlags: .command)
-            XCTAssertTrue(element(app, "meetings.current.video.state").waitForExistence(timeout: 8), state)
+            // A problem is said once, in its own row; the line under the menu is for states without one.
+            XCTAssertTrue(element(app, problem ? "meetings.video.problem" : "meetings.current.video.state").waitForExistence(timeout: 8), state)
             XCTAssertEqual(element(app, "meetings.video.problem").exists, problem, state)
+            XCTAssertEqual(element(app, "meetings.current.video.state").exists, !problem, state)
             XCTAssertEqual(app.buttons["meetings.video.retry"].exists, retry, state)
             capture(app, "meetings-" + state)
             app.terminate()
@@ -612,7 +614,12 @@ final class EarmarkUITests: XCTestCase {
         var checked = 0
         for section in sections {
             let button = app.buttons["settings.section.\(section)"]
-            if !button.isHittable { while !button.isHittable { app.typeKey(.downArrow, modifierFlags: []); if !button.exists { break } } }
+            // The section list scrolls on its own: bring the section in by scrolling the list, a bounded number of times.
+            var attempts = 0
+            while !button.isHittable && attempts < 12 {
+                app.descendants(matching: .any)["settings.navigation"].firstMatch.scroll(byDeltaX: 0, deltaY: -240)
+                attempts += 1
+            }
             button.click()
             Thread.sleep(forTimeInterval: 0.8)
             let switches = window.switches

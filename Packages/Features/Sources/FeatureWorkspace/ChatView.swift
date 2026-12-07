@@ -205,6 +205,8 @@ struct ChatView: View {
                     .onSubmit { chat.send() }
                     .padding(DSSpacing.sm)
                     .background(DSColor.paper, in: RoundedRectangle(cornerRadius: DSRadius.medium))
+                    // Without an edge the field is the same tone as the panel in dark mode.
+                    .overlay(RoundedRectangle(cornerRadius: DSRadius.medium).strokeBorder(DSColor.hairlineStrong))
                     .accessibilityIdentifier("chat.input")
                 AttachPictureButton(workspace: workspace)
                 Button("Send", systemImage: "arrow.up") { chat.send() }  // stock-chrome: send glyph

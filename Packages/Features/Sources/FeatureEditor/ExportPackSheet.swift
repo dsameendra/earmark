@@ -143,7 +143,7 @@ public struct ExportPackSheet: View {
                     identifier: "export.container")
                     .frame(height: 30)
                 TextField("Name", text: $model.nameOverride, prompt: Text(model.plan?.rootName ?? "Name"))
-                    .textFieldStyle(.roundedBorder).frame(minHeight: 28)
+                    .dsTextField()
                     .accessibilityLabel("Name of the folder or archive")
                     .accessibilityIdentifier("export.name")
             }
@@ -156,10 +156,8 @@ public struct ExportPackSheet: View {
         VStack(alignment: .leading, spacing: DSSpacing.sm) {
             HStack {
                 SectionCaption("What will be saved")
+                // The size and file count are in the footer; saying them twice only adds noise.
                 Spacer()
-                if let plan = model.plan, !plan.isEmpty {
-                    Text("About \(PackSize.text(plan.estimatedBytes)) · estimate").font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
-                }
             }
             if let error = model.planError {
                 Label(error, systemImage: "exclamationmark.triangle").font(DSTypography.caption).foregroundStyle(DSColor.danger)
@@ -226,6 +224,12 @@ private struct ItemRow: View {
                 isOn: Binding(get: { model.isIncluded(item) }, set: { model.set(item, included: $0) })
             ) { Text(ExportPackText.title(item, many: model.isSeveral)) }
                 .labelsHidden().toggleStyle(.checkbox).disabled(!enabled)
+                .overlay {
+                    // The system draws a disabled checkbox almost invisible: an outline keeps it readable.
+                    if !enabled {
+                        RoundedRectangle(cornerRadius: 3).strokeBorder(DSColor.hairlineStrong).frame(width: 14, height: 14)
+                    }
+                }
                 .accessibilityLabel(ExportPackText.title(item, many: model.isSeveral))
                 .accessibilityValue(enabled ? availability.text : "Unavailable. \(availability.text)")
                 .accessibilityIdentifier("export.include.\(item.rawValue)")
@@ -246,7 +250,7 @@ private struct ItemRow: View {
             }
         }
         .padding(.horizontal, DSSpacing.md).padding(.vertical, DSSpacing.sm)
-        .opacity(enabled ? 1 : 0.6)
+        .opacity(enabled ? 1 : 0.85)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("export.item.\(item.rawValue)")
     }
@@ -272,7 +276,7 @@ private struct FormatPicker: View {
             case .slidesCaptured: slideItems($model.choices.capturedSlidesFormat)
             }
         } label: {
-            Text(current)
+            Text(current).foregroundStyle(DSColor.primaryText)
         }
         .menuStyle(.borderedButton).fixedSize()
         .disabled(!model.isIncluded(item))

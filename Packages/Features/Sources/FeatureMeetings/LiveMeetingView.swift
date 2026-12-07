@@ -167,21 +167,21 @@ struct VideoProblemRow: View {
     @ViewBuilder private var retryButtons: some View {
         if model.canPickVideo {
             Button(MeetingVideoText.chooseAgain) { Task { await model.pickRunningVideo() } }
-                .fixedSize()
+                .fixedSize().dsSecondaryButton()
                 .accessibilityIdentifier("meetings.video.choose")
         }
         if !wasPicked {
             Button("Try the Meeting Window Again") { Task { await model.useMeetingWindow() } }
-                .fixedSize()
+                .fixedSize().dsSecondaryButton()
                 .accessibilityIdentifier("meetings.video.retry")
         } else if model.videoState != .windowClosed {
             // The same pick again: nothing else is recorded in its place.
             Button("Try Again") { Task { await model.setVideo(true) } }
-                .fixedSize()
+                .fixedSize().dsSecondaryButton()
                 .accessibilityIdentifier("meetings.video.retry")
         }
         Button("Turn Video Off") { Task { await model.setVideo(false) } }
-            .fixedSize()
+            .fixedSize().dsSecondaryButton()
             .accessibilityIdentifier("meetings.video.turnOff")
     }
 }
@@ -191,12 +191,15 @@ struct MeetingLevelMeter: View {
     let title: String
     let value: Double
     let identifier: String
+    /// Off where the controls above already name each side; the tooltip then says which meter it is.
+    var showsTitle = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: DSSpacing.xxs) {
-            Text(title).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+            if showsTitle { Text(title).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText) }
             ProgressView(value: value).progressViewStyle(.linear)
         }
+        .help("\(title) level: \(Int(value * 100)) percent")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title + " level")
         .accessibilityValue("\(Int(value * 100)) percent")
@@ -211,6 +214,7 @@ struct MeetingLevelMeters: View {
     /// Prefix of the identifiers: `<prefix>.microphone` and `<prefix>.computer`.
     let identifier: String
     var stacked = false
+    var showsTitles = true
     @State private var levels: MeetingLevels?
 
     var body: some View {
@@ -218,10 +222,10 @@ struct MeetingLevelMeters: View {
         layout {
             if let levels {
                 if model.captureChoice.microphone {
-                    MeetingLevelMeter(title: "Microphone", value: levels.microphone, identifier: identifier + ".microphone")
+                    MeetingLevelMeter(title: "Microphone", value: levels.microphone, identifier: identifier + ".microphone", showsTitle: showsTitles)
                 }
                 if model.captureChoice.computerAudio != .off {
-                    MeetingLevelMeter(title: "Computer audio", value: levels.computer, identifier: identifier + ".computer")
+                    MeetingLevelMeter(title: "Computer audio", value: levels.computer, identifier: identifier + ".computer", showsTitle: showsTitles)
                 }
             }
         }
@@ -238,6 +242,8 @@ struct MeetingLevelMeters: View {
 /// Off, the meeting window or something picked, changeable while the meeting records.
 struct LiveVideoControl: View {
     let model: MeetingsModel
+    /// Fixed, so the menu keeps its width whatever it shows.
+    private static let fieldWidth: CGFloat = 164
 
     private var value: String {
         guard model.videoState.isOn else { return "Off" }
@@ -249,6 +255,8 @@ struct LiveVideoControl: View {
         if model.videoDetail.awaitsBrowser { return MeetingVideoText.awaitingBrowser }
         let state = model.videoState
         guard state != .off, state != .unavailable else { return nil }
+        // A problem has its own row with the same words; saying them twice only adds noise.
+        guard state.problem == nil else { return nil }
         guard state == .recording else { return state.title }
         var words = [state.title]
         // The control already names a pick; the meeting window says which window was found.
@@ -274,6 +282,7 @@ struct LiveVideoControl: View {
                         .accessibilityIdentifier("meetings.current.video.choose")
                 }
             }
+            .frame(width: Self.fieldWidth)
             .disabled(model.videoState == .unavailable || !model.isRecording)
             .accessibilityLabel("Video")
             .accessibilityValue(value)
@@ -303,6 +312,7 @@ struct TranscriptionPausedRow: View {
                 .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             Button("Resume Transcription") { Task { await model.setTranscriptionPaused(false) } }
+                .dsSecondaryButton()
                 .accessibilityIdentifier("meetings.transcription.resume")
         }
         .padding(DSSpacing.md)
@@ -528,9 +538,11 @@ struct LiveMeetingSources: View {
                     captions
                 }
             }
-            if records { MeetingLevelMeters(model: model, identifier: "meetings.current.level").frame(maxWidth: 420) }
+            if records { MeetingLevelMeters(model: model, identifier: "meetings.current.level", showsTitles: false).frame(maxWidth: 420) }
+            // A readable measure: one line across the whole window is too long to follow.
             Text(note).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 640, alignment: .leading)
         }
         .padding(DSSpacing.md)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -541,7 +553,13 @@ struct LiveMeetingSources: View {
 
     private var sources: some View {
         HStack(alignment: .top, spacing: DSSpacing.xl) {
-            fact("Microphone", choice.microphone ? model.microphoneName : "Off", id: "microphone")
+            SourceField(title: "Microphone") {
+                SourceValueField(value: choice.microphone ? model.microphoneName : "Off")
+                    .help("The microphone is chosen before the meeting starts")
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("meetings.current.source.microphone")
+            }
+            .frame(width: 180)
             if canChangeSource {
                 SourceField(title: "Computer audio") {
                     ComputerAudioControl(

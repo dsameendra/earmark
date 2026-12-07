@@ -192,6 +192,7 @@ public struct LibraryView: View {
             .padding(.vertical, DSSpacing.xs)
         }
         .buttonStyle(LibraryRowButtonStyle(selected: selected))
+        .overlay(alignment: .bottom) { Divider().opacity(0.6) }
         .dsAnimation(.glide, value: model.isSelecting)
         .dsTransition(.glide)
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -357,11 +358,12 @@ public struct LibraryView: View {
                     }
                     .pickerStyle(.inline)
                 } label: {
-                    DSToolbarLabel(model.grouping == .none ? "Group" : "Group: \(model.grouping.title)", systemImage: "rectangle.3.group")
+                    // A constant title keeps the toolbar from changing width; the filled glyph says a grouping is on.
+                    DSToolbarLabel("Group", systemImage: model.grouping == .none ? "rectangle.3.group" : "rectangle.3.group.fill")
                 }
                 .toolbarLabelStyle(iconOnly: shell.width < 1100)
                 .dsToolbarControl()
-                .help("Group the library by date, folder, type, language or tag")
+                .help(model.grouping == .none ? "Group the library by date, folder, type, language or tag" : "Grouped by \(model.grouping.title)")
                 .accessibilityIdentifier("library.group")
                 .accessibilityLabel("Group by")
             }

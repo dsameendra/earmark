@@ -22,15 +22,20 @@
   }
   dark.addEventListener("change", label);
 
+  // Content is visible by default. Hiding starts only after the observer is confirmed to work, and a timer shows everything regardless.
   var items = Array.prototype.slice.call(document.querySelectorAll(".reveal"));
   var calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (calm || !("IntersectionObserver" in window)) {
-    items.forEach(function (el) { el.classList.add("in"); });
-  } else {
+  function showAll() { doc.classList.remove("reveal-on"); items.forEach(function (el) { el.classList.add("in"); }); }
+  if (!calm && "IntersectionObserver" in window) {
+    var vh = window.innerHeight || 800;
     var io = new IntersectionObserver(function (entries) {
       entries.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } });
-    }, { rootMargin: "0px 0px -8% 0px", threshold: 0.05 });
-    items.forEach(function (el) { io.observe(el); });
+    }, { rootMargin: "0px 0px -6% 0px", threshold: 0.01 });
+    items.forEach(function (el) {
+      if (el.getBoundingClientRect().top < vh) el.classList.add("in"); else io.observe(el);
+    });
+    doc.classList.add("reveal-on");
+    setTimeout(showAll, 1500);
   }
 
   Array.prototype.forEach.call(document.querySelectorAll("[data-copy]"), function (btn) {

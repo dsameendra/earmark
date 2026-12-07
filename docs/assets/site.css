@@ -293,11 +293,11 @@ footer .brand { color: var(--ink); }
 
 /* Motion: gentle reveal, only with JS and only when the visitor allows motion */
 @media (prefers-reduced-motion: no-preference) {
-  .js .reveal { opacity: 0; transform: translateY(18px); transition: opacity .7s cubic-bezier(.2, .8, .2, 1), transform .7s cubic-bezier(.2, .8, .2, 1); transition-delay: calc(var(--i, 0) * 70ms); }
-  .js .reveal.in { opacity: 1; transform: none; }
-  .hero-stage .win { animation: rise 1s cubic-bezier(.2, .8, .2, 1) both .15s; }
-  @keyframes rise { from { opacity: 0; transform: translateY(30px) scale(.985); } }
+  .reveal-on .reveal:not(.in) { opacity: 0; transform: translateY(18px); transition: opacity .7s cubic-bezier(.2, .8, .2, 1), transform .7s cubic-bezier(.2, .8, .2, 1); transition-delay: calc(var(--i, 0) * 70ms); }
+  .reveal-on .reveal.in { opacity: 1; transform: none; }
+  
 }
+@media print { .reveal { opacity: 1 !important; transform: none !important; } }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } *, *::before, *::after { animation: none !important; transition: none !important; } }
 
 /* Accessibility preferences */

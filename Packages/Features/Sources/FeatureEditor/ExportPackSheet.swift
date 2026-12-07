@@ -32,6 +32,8 @@ public struct ExportPackSheet: View {
         .background(DSColor.contentBackground)
         .task { await model.start() }
         .task(id: PlanKey(choices: model.choices, name: model.nameOverride, selection: model.chatSelection)) { await model.refreshPlan() }
+        // A container, so the sheet's identifier does not replace the identifiers of the buttons and texts inside it.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("export.sheet")
     }
 

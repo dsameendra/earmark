@@ -29,7 +29,7 @@
 
 <link rel="preload" href="assets/fonts/Newsreader.woff2" as="font" type="font/woff2" crossorigin>
 <script>try{var t=localStorage.getItem("earmark-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
-<link rel="stylesheet" href="assets/site.css?v=4">
+<link rel="stylesheet" href="assets/site.css?v=5">
 <script>document.documentElement.classList.add("js")</script>
 <script src="assets/site.js?v=3" defer></script>
 
@@ -75,6 +75,7 @@
     <h1>What changed in Earmark.</h1>
     <p class="lede">Every release, newest first. Earmark updates itself only if you turn update checks on in Settings.</p>
     <ul class="jump" aria-label="Releases">
+      <li><a href="#v1-2-4">1.2.4</a></li>
       <li><a href="#v1-2-3">1.2.3</a></li>
       <li><a href="#v1-2-2">1.2.2</a></li>
       <li><a href="#v1-2-1">1.2.1</a></li>
@@ -91,6 +92,26 @@
 
 <section class="log">
   <div class="wrap log-wrap">
+
+    <article class="release" id="v1-2-4">
+      <header>
+        <h2>Earmark 1.2.4</h2>
+        <p class="meta"><span class="tag">Meetings and your choice of AI</span> <time datetime="2026-12-07">7 December 2026</time> <a href="https://github.com/dsameendra/earmark/releases/tag/v1.2.4">Release page</a></p>
+      </header>
+      <p>Earmark works on your Mac by default. If you set up another AI provider for summaries or chat, transcript text, and any notes or file text you include, are sent to that provider. Audio and video never leave your Mac.</p>
+      <ul>
+        <li><strong>Choose your AI.</strong> Apple Intelligence stays the default and sends nothing. Claude API and OpenAI API work with your own key, only after you agree to what is sent. The provider is shown beside every summary and answer, and Earmark never switches by itself. Claude Code, Codex and Sign in with ChatGPT are in the app but switched off in this release.</li>
+        <li><strong>A new Meetings page and meeting screen.</strong> Choose microphone, computer audio (including chosen apps) and video before you start, pause transcription, and stop with one button.</li>
+        <li><strong>Video chooser.</strong> Share a window, an app or a screen with the system picker, and change it during the meeting.</li>
+        <li><strong>Resume after connection loss.</strong> A dropped call no longer ends the meeting. Earmark waits, marks the gap and carries on in the same transcript.</li>
+        <li><strong>Automatic slides and chat attachments.</strong> A slide is saved when the shared view changes, and a chat question can carry the current screen or a slide. A picture leaves your Mac only for a cloud provider you agreed to send pictures to.</li>
+        <li><strong>A divider and floating controls you can move.</strong> Drag the divider in the meeting screen and move the floating controls; both remember their place.</li>
+        <li><strong>Better export.</strong> Choose the transcript, notes, chat and slides, in the format you want, alone or as one pack.</li>
+        <li><strong>Library thumbnails.</strong> A video frame, the first slide, a waveform or a text preview, which you can turn off in Settings.</li>
+        <li><strong>Fixes.</strong> Capture problems are shown, notes and names survive a crash, times in chat match the recording, and Stop works while a meeting is starting.</li>
+      </ul>
+      <p class="fine-print">Checked with automated tests and the hosted macOS 26 build. Not every feature has been checked on every Mac, app or call service. Existing installations can update through Settings, General, Check for Updates.</p>
+    </article>
 
     <article class="release" id="v1-2-3">
       <header>

@@ -82,7 +82,9 @@ final class EarmarkUITests: XCTestCase {
         XCTAssertFalse(app.buttons["sourcePicker.done"].isEnabled)
         element(app, "sourcePicker.app.us.zoom.xos").click()
         element(app, "sourcePicker.app.com.google.Chrome").click()
-        XCTAssertTrue(app.staticTexts["All tabs"].firstMatch.exists)
+        // The row is one checkbox: its label carries the app name and the note that a browser means all its tabs.
+        let chrome = element(app, "sourcePicker.app.com.google.Chrome")
+        XCTAssertTrue(chrome.label.contains("All tabs") || app.staticTexts["All tabs"].firstMatch.exists, "browser row label: \(chrome.label)")
         captureScreen("live-source-picker")
         app.buttons["sourcePicker.done"].click()
         XCTAssertTrue(element(app, "live.sources.app.us.zoom.xos").waitForExistence(timeout: 5))

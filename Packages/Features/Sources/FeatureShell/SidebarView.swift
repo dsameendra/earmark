@@ -41,7 +41,6 @@ struct SidebarView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: DSSpacing.xs) {
             brand
-            if model.isRecordingActive { recordingRow }
             ScrollView {
                 VStack(alignment: .leading, spacing: DSSpacing.xs) {
                     ForEach(AppSection.topSections) { section in row(section) }
@@ -59,6 +58,8 @@ struct SidebarView: View {
             }
             .dropDestination(for: WorkspaceDrag.self) { dropped, _ in dropOnSidebar(dropped.first) } isTargeted: { sidebarTargeted = $0 }
             .scrollIndicators(.hidden)
+            // Below the navigation, so it appearing never moves the rows above.
+            if model.isRecordingActive { recordingRow }
             if let chip = model.sidebar.modelChip {
                 Button { isModelPickerPresented.toggle() } label: { CompactModelChipView(chip: chip) }
                     .buttonStyle(.plain)
@@ -102,6 +103,9 @@ struct SidebarView: View {
         HStack(spacing: 9) {
             Image(nsImage: NSApplication.shared.applicationIconImage)
                 .resizable().frame(width: 28, height: 28)
+                // The icon is dark: a hairline keeps its edge on the dark sidebar.
+                .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 6.5, style: .continuous).strokeBorder(DSColor.hairlineStrong, lineWidth: 0.5))
                 .accessibilityHidden(true)
             Text("earmark").font(.system(size: 22, design: .serif)).foregroundStyle(DSColor.primaryText)
         }
@@ -173,7 +177,6 @@ struct SidebarView: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .padding(.bottom, DSSpacing.xs)
         .accessibilityLabel("\(model.recordingLabel) in progress")
         .accessibilityHint("Opens \(model.recordingSection.title)")
         .accessibilityIdentifier("sidebar.recording")
@@ -391,16 +394,16 @@ struct SidebarView: View {
     }
 }
 
-/// Count badge: `accentText` on the Ember tint (4.5:1 in both appearances).
+/// Count badge: a solid capsule, the same fill and label colours as the prominent buttons.
 private struct Badge: View {
     let text: String
     var body: some View {
         Text(text)
             .font(.system(size: 11, weight: .semibold)).monospacedDigit()
-            .foregroundStyle(DSColor.accentText)
+            .foregroundStyle(DSColor.onAccent)
             .frame(minWidth: 18)
             .padding(.horizontal, 6).padding(.vertical, 1)
-            .background(DSColor.accentTint, in: Capsule())
+            .background(DSColor.accent, in: Capsule())
             .accessibilityLabel("\(text) active")
     }
 }

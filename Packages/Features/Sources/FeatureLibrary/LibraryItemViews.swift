@@ -96,7 +96,9 @@ struct LibraryRow: View {
                     ForEach(Array(item.speakers.prefix(3).enumerated()), id: \.element.id) { index, speaker in
                         Circle().fill(SpeakerPalette.color(forSlot: SpeakerPalette.slot(forHex: speaker.colorHex, fallback: index))).frame(width: 8, height: 8)
                     }
-                    if !item.speakers.isEmpty {
+                    if item.speakers.isEmpty {
+                        Text("None").font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                    } else {
                         Text("\(item.speakers.count)").font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
                     }
                 }.frame(width: 80, alignment: .leading)

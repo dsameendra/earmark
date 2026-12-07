@@ -63,11 +63,15 @@ struct AutoSlidesPanel: View {
         HStack {
             Text("Sensitivity").font(DSTypography.body).foregroundStyle(DSColor.secondaryText)
             Spacer()
-            Picker("Sensitivity", selection: Binding(get: { auto.sensitivity }, set: { auto.setSensitivity($0) })) {
-                ForEach(SlideCaptureSensitivity.allCases, id: \.self) { Text($0.title).tag($0) }
+            DSMenuField(value: auto.sensitivity.title) {
+                Picker("Sensitivity", selection: Binding(get: { auto.sensitivity }, set: { auto.setSensitivity($0) })) {
+                    ForEach(SlideCaptureSensitivity.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .labelsHidden().pickerStyle(.inline)
             }
-            .labelsHidden().pickerStyle(.menu).fixedSize()
+            .frame(width: 150)
             .accessibilityLabel("Sensitivity")
+            .accessibilityValue(auto.sensitivity.title)
             .accessibilityIdentifier("meetings.autoSlides.sensitivity")
         }
         Text("\(auto.sensitivity.detail). \(SlideCaptureSensitivity.alwaysIgnored)")
@@ -82,7 +86,8 @@ struct AutoSlidesPanel: View {
             status("eye", "Watching the meeting window", tint: DSColor.success, id: "meetings.autoSlides.status")
         }
         if auto.items.isEmpty {
-            emptyState
+            // A slide added by hand is something captured too: the empty state would contradict it.
+            if workspace.deck == nil { emptyState }
         } else {
             strip
             selectedLine

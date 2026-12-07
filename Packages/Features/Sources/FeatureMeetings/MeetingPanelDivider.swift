@@ -90,6 +90,13 @@ struct MeetingPanelDivider: View {
             Capsule()
                 .fill(handleFill)
                 .frame(width: dragging ? 5 : 4, height: active ? 44 : 24)
+                .opacity(active ? 1 : 0)
+                .overlay {
+                    // At rest a grip of three dots (a bar this size reads as a scroll bar); the bar appears on hover and focus.
+                    if !active {
+                        VStack(spacing: 3) { ForEach(0..<3, id: \.self) { _ in Circle().fill(handleFill).frame(width: 3, height: 3) } }
+                    }
+                }
                 .overlay {
                     if focused && !dragging {
                         Capsule().strokeBorder(DSColor.accent, lineWidth: 2).padding(-4)

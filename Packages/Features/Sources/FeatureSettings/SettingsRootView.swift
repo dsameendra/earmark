@@ -204,7 +204,8 @@ public struct SettingsRootView: View {
         .dsIconContext(.sidebar)
         .dsAnimation(.glide, value: selection)
         .task(id: SettingsRequest.shared.section) { showRequestedSection() }
-        .frame(minWidth: 900, minHeight: 620)
+        // The window opens at its ideal size (the scene sizes to its content), tall enough for the whole section list.
+        .frame(minWidth: 900, idealWidth: 940, minHeight: 620, idealHeight: 780)
     }
 
     private func sectionButton(_ section: SettingsSection) -> some View {

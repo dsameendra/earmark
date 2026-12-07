@@ -115,3 +115,16 @@ public struct DSMenuField<MenuContent: View>: View {
         .opacity(isEnabled ? 1 : 0.5)
     }
 }
+
+extension View {
+    /// A text field in the same rounded, hairline-bordered style as ``DSMenuField`` (the system rounded-border style has square
+    /// corners beside the app's menus).
+    public func dsTextField() -> some View {
+        textFieldStyle(.plain)
+            .font(DSTypography.body)
+            .padding(.horizontal, DSSpacing.md)
+            .frame(minHeight: DSMenuField<EmptyView>.height)
+            .background(RoundedRectangle(cornerRadius: DSRadius.medium).fill(DSColor.contentBackground))
+            .overlay(RoundedRectangle(cornerRadius: DSRadius.medium).strokeBorder(DSColor.hairline))
+    }
+}

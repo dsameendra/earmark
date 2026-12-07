@@ -57,33 +57,22 @@ public struct WorkspaceLiveSlidesPage: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 SlideStageView(workspace: workspace, showsVideoSwitch: false)
-                HStack(spacing: DSSpacing.sm) {
-                    Button("Slide Changes Here") { Task { await link() } }
-                        .disabled(!workspace.hasClock())
-                        .help("Link the slide shown to this moment, so playback follows the deck later")
-                        .accessibilityIdentifier("meetings.slides.link")
-                    if let linked {
-                        Text(linked).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
-                            .accessibilityIdentifier("meetings.slides.linked")
-                    }
-                }
             }
             if let captureMessage, capture != nil {
                 Text(captureMessage).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("meetings.slides.capture.message")
             }
-            HStack {
-                Button(workspace.deck == nil ? "Add Slides…" : "Add More…") { isImporting = true }
-                    .disabled(!workspace.files.canAdd || workspace.files.isImporting)
-                    .accessibilityIdentifier("meetings.slides.add")
-                if let capture {
-                    Button("Capture Slide") { Task { await take(capture) } }
-                        .disabled(!workspace.files.canAdd || isCapturing)
-                        .help("Add what the recorded window shows now as a slide")
-                        .accessibilityIdentifier("meetings.slides.capture")
+            // One row where it fits, else the link on its own row above the two buttons: never a button split over two lines.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: DSSpacing.sm) {
+                    if workspace.deck != nil { linkRow }
+                    addRow
                 }
-                if workspace.files.isImporting || isCapturing { ProgressView().controlSize(.small) }
+                VStack(alignment: .leading, spacing: DSSpacing.sm) {
+                    if workspace.deck != nil { linkRow }
+                    addRow
+                }
             }
             .padding(.bottom, DSSpacing.sm)
         }
@@ -101,6 +90,37 @@ public struct WorkspaceLiveSlidesPage: View {
         .onAppear { workspace.showSlides() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("meetings.slides")
+    }
+
+    private var linkRow: some View {
+        HStack(spacing: DSSpacing.sm) {
+            Button("Slide Changes Here") { Task { await link() } }
+                .dsSecondaryButton().fixedSize()
+                .disabled(!workspace.hasClock())
+                .help("Link the slide shown to this moment, so playback follows the deck later")
+                .accessibilityIdentifier("meetings.slides.link")
+            if let linked {
+                Text(linked).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText).lineLimit(1)
+                    .accessibilityIdentifier("meetings.slides.linked")
+            }
+        }
+    }
+
+    private var addRow: some View {
+        HStack(spacing: DSSpacing.sm) {
+            Button(workspace.deck == nil ? "Add Slides…" : "Add More…") { isImporting = true }
+                .dsSecondaryButton().fixedSize()
+                .disabled(!workspace.files.canAdd || workspace.files.isImporting)
+                .accessibilityIdentifier("meetings.slides.add")
+            if let capture {
+                Button("Capture Slide") { Task { await take(capture) } }
+                    .dsSecondaryButton().fixedSize()
+                    .disabled(!workspace.files.canAdd || isCapturing)
+                    .help("Add what the recorded window shows now as a slide")
+                    .accessibilityIdentifier("meetings.slides.capture")
+            }
+            if workspace.files.isImporting || isCapturing { ProgressView().controlSize(.small) }
+        }
     }
 
     private func take(_ capture: () async -> Int?) async {

@@ -95,7 +95,7 @@ struct MeetingsHomeContent: View {
         } else {
             VStack(alignment: .leading, spacing: DSSpacing.md) {
                 SectionCaption("Earlier")
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: DSSpacing.md)], spacing: DSSpacing.md) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: DSSpacing.md, alignment: .top)], alignment: .leading, spacing: DSSpacing.md) {
                     ForEach(model.rows) { row in
                         MeetingCard(model: model, row: row, progress: model.processingProgress(for: row)) { open(row) }
                     }
@@ -153,8 +153,10 @@ struct MeetingHeroCard: View {
                 setup(detection.app, target: nil)
                 actions {
                     Button("Dismiss") { Task { await model.dismissDetection(detection.app) } }
+                        .dsSecondaryButton()
                         .accessibilityIdentifier("meetings.banner.\(detection.app.rawValue).dismiss")
                     Button("Transcribe") { Task { await model.startCapture(detection.app, mode: .transcribeOnly) } }
+                        .dsSecondaryButton()
                         .accessibilityIdentifier("meetings.banner.\(detection.app.rawValue).transcribe")
                         .disabled(!model.sourceChoice(for: detection.app).isValid)
                     recordButton("meetings.banner.\(detection.app.rawValue).record", app: detection.app) {
@@ -168,6 +170,7 @@ struct MeetingHeroCard: View {
                 setup(item.app, target: item.targetBundleID)
                 actions {
                     Button("Transcribe") { Task { await model.startCapture(item, mode: .transcribeOnly) } }
+                        .dsSecondaryButton()
                         .accessibilityIdentifier("meetings.available.\(item.id).transcribe")
                         .disabled(!model.sourceChoice(for: item.app).isValid)
                     recordButton("meetings.available.\(item.id).record", app: item.app) {
@@ -269,8 +272,8 @@ struct MeetingHeroCard: View {
     }
 
     private func heading<Subtitle: View>(_ title: String, app: MeetingApp, @ViewBuilder subtitle: () -> Subtitle) -> some View {
-        HStack(alignment: .top, spacing: DSSpacing.md) {
-            DSIcon(app.symbol)
+        HStack(alignment: .firstTextBaseline, spacing: DSSpacing.md) {
+            DSIcon(app.symbol).font(DSTypography.title2).frame(width: 28)
             VStack(alignment: .leading, spacing: DSSpacing.xxs) {
                 Text(title).font(DSTypography.title2).lineLimit(2).accessibilityAddTraits(.isHeader)
                 subtitle().font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
@@ -282,7 +285,7 @@ struct MeetingHeroCard: View {
         TextField(
             "Meeting name (optional)", text: Binding(get: { model.plannedTitle(for: app) }, set: { model.planTitle($0, for: app) })
         )
-        .textFieldStyle(.roundedBorder)
+        .dsTextField()
         .accessibilityIdentifier("meetings.ready.title")
         MeetingSourceControls(model: model, app: app, targetBundleID: target)
         if model.overlayEnabled != nil { OverlayToggle(model: model, identifier: "meetings.ready.overlay") }
@@ -487,15 +490,22 @@ struct MeetingCard: View {
     private var hasVideo: Bool { row.meeting.recording?.tracks.contains { $0.role == .video } ?? false }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DSSpacing.xs) {
+        VStack(alignment: .leading, spacing: 0) {
             card
-            if row.hasSilentVideo, progress == nil { attachVideo }
+            if row.hasSilentVideo, progress == nil {
+                attachVideo.padding(.horizontal, DSSpacing.sm).padding(.bottom, DSSpacing.sm)
+            }
         }
+        // One minimum height and a top edge, so cards with and without a progress bar or link line up in a row.
+        .frame(maxWidth: .infinity, minHeight: Self.minimumHeight, alignment: .topLeading)
+        .dsSolidSurface(.inset, radius: DSRadius.large)
     }
+
+    private static let minimumHeight: CGFloat = 212
 
     private var attachVideo: some View {
         Button(model.attachingVideo == row.id ? "Adding video…" : "Attach Video") { confirmsAttach = true }
-            .buttonStyle(.link).font(DSTypography.caption)
+            .buttonStyle(.dsLink).font(DSTypography.caption)
             .disabled(model.attachingVideo != nil)
             .accessibilityLabel("Attach video to \(row.title)")
             .accessibilityIdentifier("meetings.row.\(row.id).attachVideo")
@@ -550,7 +560,6 @@ struct MeetingCard: View {
         }
         .padding(DSSpacing.sm)
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .dsSolidSurface(.inset, radius: DSRadius.large)
         .contentShape(Rectangle())
         // Not while processing: the joined movie is still being written.
         .task(id: progress == nil ? row.videoPath : nil) {

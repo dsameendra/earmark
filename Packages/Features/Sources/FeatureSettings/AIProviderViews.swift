@@ -392,6 +392,8 @@ struct ConsentSheet: View {
                 }
                 .frame(maxHeight: 260)
             }
+            // Room for the focus ring, which would otherwise run into the dialog's edge.
+            .padding(.horizontal, DSSpacing.xs)
             .accessibilityIdentifier("settings.intelligence.consent.details")
             .onChange(of: detailsOpen) { _, open in if open { reviewed = true } }
             if !reviewed {

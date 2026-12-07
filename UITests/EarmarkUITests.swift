@@ -82,7 +82,9 @@ final class EarmarkUITests: XCTestCase {
         XCTAssertFalse(app.buttons["sourcePicker.done"].isEnabled)
         element(app, "sourcePicker.app.us.zoom.xos").click()
         element(app, "sourcePicker.app.com.google.Chrome").click()
-        XCTAssertTrue(app.staticTexts["All tabs"].firstMatch.exists)
+        // The row is one checkbox: its label carries the app name and the note that a browser means all its tabs.
+        let chrome = element(app, "sourcePicker.app.com.google.Chrome")
+        XCTAssertTrue(chrome.label.contains("All tabs") || app.staticTexts["All tabs"].firstMatch.exists, "browser row label: \(chrome.label)")
         captureScreen("live-source-picker")
         app.buttons["sourcePicker.done"].click()
         XCTAssertTrue(element(app, "live.sources.app.us.zoom.xos").waitForExistence(timeout: 5))
@@ -130,11 +132,15 @@ final class EarmarkUITests: XCTestCase {
         // N1: the divider takes focus and the arrow keys; a double-click returns it to the default width.
         let divider = element(app, "meetings.panelDivider")
         XCTAssertTrue(divider.exists)
+        // The spoken value ("370 points") is an AXValueDescription that XCUITest cannot read, so the width is read from where
+        // the divider sits: the panel grows leftwards, so one arrow step (16 pt) moves the divider 16 pt to the left.
+        divider.doubleClick()  // the stored width survives between runs: start from the default
+        let rest = divider.frame.minX
         divider.click()
         divider.typeKey(.leftArrow, modifierFlags: [])
-        XCTAssertEqual(divider.value as? String, "386 points")
+        XCTAssertEqual(rest - divider.frame.minX, 16, accuracy: 1)
         divider.doubleClick()
-        XCTAssertEqual(divider.value as? String, "370 points")
+        XCTAssertEqual(rest - divider.frame.minX, 0, accuracy: 1)
         element(app, "meetings.current.showTranscript").click()
         XCTAssertTrue(element(app, "meetings.liveTranscript").waitForNonExistence(timeout: 5))
         XCTAssertTrue(element(app, "meetings.inspector.note").exists)
@@ -187,8 +193,10 @@ final class EarmarkUITests: XCTestCase {
         ] {
             let app = launch(appearance: "dark", arguments: ["-EarmarkTestMeetingState", state])
             app.typeKey("3", modifierFlags: .command)
-            XCTAssertTrue(element(app, "meetings.current.video.state").waitForExistence(timeout: 8), state)
+            // A problem is said once, in its own row; the line under the menu is for states without one.
+            XCTAssertTrue(element(app, problem ? "meetings.video.problem" : "meetings.current.video.state").waitForExistence(timeout: 8), state)
             XCTAssertEqual(element(app, "meetings.video.problem").exists, problem, state)
+            XCTAssertEqual(element(app, "meetings.current.video.state").exists, !problem, state)
             XCTAssertEqual(app.buttons["meetings.video.retry"].exists, retry, state)
             capture(app, "meetings-" + state)
             app.terminate()
@@ -260,9 +268,11 @@ final class EarmarkUITests: XCTestCase {
         defer { processing.terminate() }
         processing.typeKey("3", modifierFlags: .command)
         XCTAssertTrue(element(processing, "meetings.list").waitForExistence(timeout: 8))
-        XCTAssertTrue(
-            processing.descendants(matching: .any).matching(NSPredicate(format: "identifier ENDSWITH %@", ".processing")).firstMatch
-                .waitForExistence(timeout: 5) || processing.staticTexts["Processing…"].exists)
+        // A card that cannot be opened yet is one combined element: its label says the transcript is still processing.
+        let busy = processing.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "meetings.row.", "Processing")
+        ).firstMatch
+        XCTAssertTrue(busy.waitForExistence(timeout: 5))
         capture(processing, "meetings-processing")
     }
 
@@ -312,8 +322,8 @@ final class EarmarkUITests: XCTestCase {
         XCTAssertTrue(transcriptFormat.waitForExistence(timeout: 5))
         transcriptFormat.click()
         app.menuItems["SubRip (.srt)"].click()
-        XCTAssertTrue(app.buttons["export.save"].exists)
-        XCTAssertTrue(app.descendants(matching: .any)["export.preview"].exists)
+        XCTAssertTrue(app.buttons["export.save"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["export.preview"].firstMatch.exists)
         capture(app, "export-\(appearance)")
         app.typeKey(.escape, modifierFlags: [])
         app.typeKey("k", modifierFlags: .command)
@@ -604,7 +614,12 @@ final class EarmarkUITests: XCTestCase {
         var checked = 0
         for section in sections {
             let button = app.buttons["settings.section.\(section)"]
-            if !button.isHittable { while !button.isHittable { app.typeKey(.downArrow, modifierFlags: []); if !button.exists { break } } }
+            // The section list scrolls on its own: bring the section in by scrolling the list, a bounded number of times.
+            var attempts = 0
+            while !button.isHittable && attempts < 12 {
+                app.descendants(matching: .any)["settings.navigation"].firstMatch.scroll(byDeltaX: 0, deltaY: -240)
+                attempts += 1
+            }
             button.click()
             Thread.sleep(forTimeInterval: 0.8)
             let switches = window.switches

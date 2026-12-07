@@ -31,7 +31,7 @@ struct LibraryFilterBar: View {
                 tagMenu
                 folderMenu
             }
-            .controlSize(.small)
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
             .padding(.horizontal, DSSpacing.lg)
             .padding(.vertical, DSSpacing.sm)
         }
@@ -51,7 +51,20 @@ struct LibraryFilterBar: View {
     }
 
     private func menuLabel(_ title: String, count: Int) -> some View {
-        Text(count > 0 ? "\(title) (\(count))" : title)
+        chip(count > 0 ? "\(title) (\(count))" : title, active: count > 0)
+    }
+
+    /// A filter: a hairline capsule with the title and a chevron; an ember tint and accent text while it filters.
+    private func chip(_ title: String, active: Bool) -> some View {
+        HStack(spacing: DSSpacing.xs) {
+            Text(title).font(DSTypography.caption.weight(active ? .semibold : .regular)).lineLimit(1)
+            Image(systemName: "chevron.down").font(DSTypography.caption)  // stock-chrome: disclosure indicator
+        }
+        .foregroundStyle(active ? DSColor.accentText : DSColor.primaryText)
+        .padding(.horizontal, DSSpacing.sm).padding(.vertical, DSSpacing.xs)
+        .background(Capsule().fill(active ? DSColor.accentTint : Color.clear))
+        .overlay(Capsule().strokeBorder(active ? DSColor.accentText.opacity(0.5) : DSColor.hairlineStrong))
+        .contentShape(Capsule())
     }
 
     private var sourceMenu: some View {
@@ -81,7 +94,7 @@ struct LibraryFilterBar: View {
                 ForEach(DatePreset.allCases) { Text($0.title).tag($0) }
             }
         } label: {
-            Text(model.filters.date == .any ? "Date" : model.filters.date.title)
+            chip(model.filters.date == .any ? "Date" : model.filters.date.title, active: model.filters.date != .any)
         }
     }
 
@@ -91,7 +104,7 @@ struct LibraryFilterBar: View {
                 ForEach(DurationPreset.allCases) { Text($0.title).tag($0) }
             }
         } label: {
-            Text(model.filters.duration == .any ? "Duration" : model.filters.duration.title)
+            chip(model.filters.duration == .any ? "Duration" : model.filters.duration.title, active: model.filters.duration != .any)
         }
     }
 
@@ -127,7 +140,7 @@ struct LibraryFilterBar: View {
                 }
             }
         } label: {
-            Text(model.folderName(for: model.filters.folderID) ?? "Folder")
+            chip(model.folderName(for: model.filters.folderID) ?? "Folder", active: model.filters.folderID != nil)
         }
     }
 

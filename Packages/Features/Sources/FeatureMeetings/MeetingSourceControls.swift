@@ -165,6 +165,19 @@ struct SourceField<Content: View>: View {
     }
 }
 
+/// A source that cannot change while the meeting runs, in the field style of the controls beside it (without the chevron).
+struct SourceValueField: View {
+    let value: String
+
+    var body: some View {
+        Text(value).font(DSTypography.body).foregroundStyle(DSColor.primaryText).lineLimit(1).truncationMode(.tail)
+            .padding(.horizontal, DSSpacing.md)
+            .frame(maxWidth: .infinity, minHeight: DSMenuField<EmptyView>.height, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: DSRadius.medium).fill(DSColor.contentBackground).opacity(0.5))
+            .overlay(RoundedRectangle(cornerRadius: DSRadius.medium).strokeBorder(DSColor.hairline))
+    }
+}
+
 /// The computer-audio control: a button that opens the source picker.
 struct ComputerAudioControl: View {
     let model: MeetingsModel

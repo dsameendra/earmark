@@ -132,11 +132,15 @@ final class EarmarkUITests: XCTestCase {
         // N1: the divider takes focus and the arrow keys; a double-click returns it to the default width.
         let divider = element(app, "meetings.panelDivider")
         XCTAssertTrue(divider.exists)
+        // The spoken value ("370 points") is an AXValueDescription that XCUITest cannot read, so the width is read from where
+        // the divider sits: the panel grows leftwards, so one arrow step (16 pt) moves the divider 16 pt to the left.
+        divider.doubleClick()  // the stored width survives between runs: start from the default
+        let rest = divider.frame.minX
         divider.click()
         divider.typeKey(.leftArrow, modifierFlags: [])
-        XCTAssertEqual(divider.value as? String, "386 points")
+        XCTAssertEqual(rest - divider.frame.minX, 16, accuracy: 1)
         divider.doubleClick()
-        XCTAssertEqual(divider.value as? String, "370 points")
+        XCTAssertEqual(rest - divider.frame.minX, 0, accuracy: 1)
         element(app, "meetings.current.showTranscript").click()
         XCTAssertTrue(element(app, "meetings.liveTranscript").waitForNonExistence(timeout: 5))
         XCTAssertTrue(element(app, "meetings.inspector.note").exists)

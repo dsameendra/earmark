@@ -354,14 +354,16 @@ struct ThumbnailServiceTests {
         let service = make(folder: folder, resolver: resolver, generator: generator, limit: 1)
         let items = (0..<4).map { Transcript(title: "T\($0)", source: .meeting) }
         for item in items { resolver.set(video(item.id, "x"), for: item.id) }
-        let tasks = items.map { item in Task { await service.load(item, preferVideoFrame: false) } }
+        let first = Task { await service.load(items[0], preferVideoFrame: false) }
         while generator.callCount == 0 { await Task.yield() }
+        let waiting = items.dropFirst().map { item in Task { await service.load(item, preferVideoFrame: false) } }
+        while service.pendingWork < items.count { await Task.yield() }
         // One is running; three wait. They scroll away.
-        for task in tasks.dropFirst() { task.cancel() }
+        for task in waiting { task.cancel() }
         while service.pendingWork > 1 { await Task.yield() }
         await hold.release()
-        _ = await tasks[0].value
-        for task in tasks.dropFirst() { _ = await task.value }
+        _ = await first.value
+        for task in waiting { _ = await task.value }
         #expect(generator.callCount == 1 && generator.highWater == 1)
     }
 

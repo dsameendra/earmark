@@ -4,16 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Earmark: Listen once. Keep what matters.</title>
-<meta name="description" content="Earmark turns audio, meetings and live speech into searchable, editable transcripts on your Mac. Works on your Mac by default, no Earmark account, no cloud transcription. Notes, slides, summaries and chat with sources. Free for macOS 26 on Apple silicon.">
+<meta name="description" content="Earmark turns recordings, meetings and live speech into searchable, editable transcripts on your Mac. Audio and video never leave it. No Earmark account, no analytics. Free for macOS 26 on Apple silicon.">
 <link rel="canonical" href="https://dsameendra.github.io/earmark/">
-<meta name="theme-color" content="#f3eee5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#f5f0e7" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#12110f" media="(prefers-color-scheme: dark)">
 <meta name="color-scheme" content="light dark">
-
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Earmark">
 <meta property="og:title" content="Earmark: Listen once. Keep what matters.">
-<meta property="og:description" content="Private transcription, live captions and an editor for your Mac. Audio and video never leave it.">
+<meta property="og:description" content="Private transcription, meetings, live captions and an editor for your Mac. Audio and video never leave it.">
 <meta property="og:url" content="https://dsameendra.github.io/earmark/">
 <meta property="og:image" content="https://dsameendra.github.io/earmark/assets/og.png">
 <meta property="og:image:width" content="1200">
@@ -21,272 +20,200 @@
 <meta property="og:image:alt" content="Earmark app icon beside the words Listen once. Keep what matters.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Earmark: Listen once. Keep what matters.">
-<meta name="twitter:description" content="Private transcription, live captions and an editor for your Mac. Audio and video never leave it.">
+<meta name="twitter:description" content="Private transcription, meetings, live captions and an editor for your Mac. Audio and video never leave it.">
 <meta name="twitter:image" content="https://dsameendra.github.io/earmark/assets/og.png">
-
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="favicon-32.png" type="image/png" sizes="32x32">
 <link rel="icon" href="favicon-16.png" type="image/png" sizes="16x16">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-
 <link rel="preload" href="assets/fonts/Newsreader.woff2" as="font" type="font/woff2" crossorigin>
-<script>try{var t=localStorage.getItem("earmark-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
-<link rel="stylesheet" href="assets/site.css?v=5">
+<script>try{var t=localStorage.getItem("earmark-theme"),q=/[?&]theme=(light|dark)/.exec(location.search);if(q)t=q[1];if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+<link rel="stylesheet" href="assets/site.css?v=7">
 <script>document.documentElement.classList.add("js")</script>
-<script src="assets/site.js?v=3" defer></script>
-
+<script src="assets/site.js?v=5" defer></script>
 <script type="application/ld+json">
-{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Earmark","applicationCategory":"MultimediaApplication","operatingSystem":"macOS 26 or later (Apple silicon)","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"description":"Transcription that runs on your Mac, live captions, dictation and an editor for the Mac.","url":"https://dsameendra.github.io/earmark/","license":"https://github.com/dsameendra/earmark/blob/main/LICENSE"}
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Earmark","applicationCategory":"MultimediaApplication","operatingSystem":"macOS 26 or later (Apple silicon)","softwareVersion":"1.2.5","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"description":"Transcription that runs on your Mac, meeting capture, live captions, dictation and an editor.","url":"https://dsameendra.github.io/earmark/","license":"https://github.com/dsameendra/earmark/blob/main/LICENSE","downloadUrl":"https://github.com/dsameendra/earmark/releases/latest"}
 </script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-
-<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
-  <defs>
-    <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 20h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-    <symbol id="i-menubar" viewBox="0 0 24 24"><path d="M3 5h18v4H3zM7 14h10M9 18h6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-    <symbol id="i-key" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
-    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 6.2A9.8 9.8 0 0 1 12 6c5 0 8.5 4 9.5 6a14 14 0 0 1-2.4 3.2M6.5 7.6A14 14 0 0 0 2.5 12c1 2 4.5 6 9.5 6 1.5 0 2.800-.3 4-.9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.700 0l3-3a4 4 0 0 0-5.700-5.700l-1 1M14 10a4 4 0 0 0-5.700 0l-3 3a4 4 0 0 0 5.700 5.700l1-1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-    <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3 20c0-3.500 2.700-6 6-6s6 2.500 6 6M16 5.200a3.200 3.200 0 0 1 0 5.600M18 14.300c2 .8 3 2.700 3 5.700" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
-    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
-    <symbol id="i-contrast" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></symbol>
-    <symbol id="i-update" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.400-5.700M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-    <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 15V3m0 0L8 7m4-4 4 4M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-  </defs>
-</svg>
-
 <header class="nav" id="nav">
   <div class="wrap">
     <a class="brand" href="index.html" aria-label="Earmark home"><img src="favicon-32.png" srcset="favicon-32.png 1x, assets/icons/icon-64.png 2x" width="28" height="28" alt="">earmark</a>
-    <nav aria-label="Primary">
-      <ul>
-        <li><a href="#capture">Capture</a></li>
-        <li><a href="#editor">Editor</a></li>
-        <li><a href="#understand">Understand</a></li>
-        <li><a href="#voices">Languages</a></li>
-        <li><a href="#privacy">Privacy</a></li>
-        <li><a href="changelog.html">Changelog</a></li>
-      </ul>
-    </nav>
+    <nav aria-label="Primary"><ul><li><a href="#meetings">Meetings</a></li><li><a href="#editor">Editor</a></li><li><a href="#ai">Choose your AI</a></li><li><a href="#privacy">Privacy</a></li><li><a href="#install">Install</a></li><li><a href="changelog.html">Changelog</a></li></ul></nav>
     <button class="theme-toggle" type="button" id="theme-toggle" aria-label="Switch to dark mode"><svg class="i-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg><svg class="i-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
-    <a class="btn btn-primary btn-sm" href="#download">Download</a>
+    <a class="btn btn-primary btn-sm" href="#install">Download</a>
   </div>
 </header>
 
 <main id="main">
 
-<!-- 1. Hero -->
-<section class="hero" id="top">
+<section class="hero" id="top" aria-labelledby="h-hero">
   <div class="wrap">
     <div class="hero-copy">
-      <h1 data-words>Listen once. <em>Keep what matters.</em></h1>
-      <p class="lede reveal" style="--i:3">Turn any recording, meeting or live conversation into text you can search, edit and ask questions of. On your Mac by default.</p>
-      <div class="cta reveal" style="--i:4">
-        <a class="btn btn-primary btn-lg" href="#download"><svg aria-hidden="true"><use href="#i-down"/></svg>Download for macOS</a>
-        <a class="btn btn-ghost btn-lg" href="#capture">See how it works</a>
+      <p class="eyebrow reveal">Earmark 1.2.5 for macOS</p>
+      <h1 id="h-hero" class="reveal" style="--i:1">Listen once. <em>Keep what matters.</em></h1>
+      <p class="lede reveal" style="--i:2">Turn any recording, meeting or live conversation into text you can search, edit and ask questions of. It works on your Mac, and your audio and video never leave it.</p>
+      <div class="cta reveal" style="--i:3">
+        <a class="btn btn-primary btn-lg" href="https://github.com/dsameendra/earmark/releases/latest"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-4.500-4.500M12 15l4.500-4.500M4 20h16"/></svg>Download for macOS</a>
+        <a class="btn btn-ghost btn-lg" href="#install">How to install</a>
       </div>
-      <p class="note reveal" style="--i:5">Free and open source · No account · 1.2.4</p>
+      <p class="note reveal" style="--i:4">Free and open source · No Earmark account · macOS 26 or later · Apple silicon</p>
     </div>
-    <div class="hero-stage reveal" style="--i:6">
-      <div class="chip-float a glass" aria-hidden="true"><span class="eyebrow">Live · EN</span><div style="margin-top:.45rem;font-family:var(--serif);font-size:1rem"><span class="type" data-type="Usually it is a pause. Someone stops, and you can hear them deciding.|Let's talk about how you earmark a moment.">Usually it is a pause.</span></div></div>
-      <div class="chip-float b glass" aria-hidden="true"><div class="row"><span class="dot"></span><b>Weekly sync</b></div><div class="fine" style="margin-top:.3rem">Saved to Library · 2 speakers · EN · FR</div></div>
-      <div class="hero-win win" id="hero-win"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/screens/home-dark-800.webp 800w, assets/screens/home-dark.webp 1600w" sizes="(min-width: 1100px) 960px, 100vw" type="image/webp"><img src="assets/screens/home-light.webp" srcset="assets/screens/home-light-800.webp 800w, assets/screens/home-light.webp 1600w" sizes="(min-width: 1100px) 960px, 100vw" width="1600" height="1000" fetchpriority="high" alt="Earmark Home with quick actions for files, live captions, meetings and dictation, and a list of recent transcripts"></picture></div>
-    </div>
-  </div>
-  <ul class="wrap trust" aria-label="What Earmark promises">
-    <li>On-device by default</li><li>No Earmark account</li><li>No analytics</li><li>Open source</li>
-  </ul>
-</section>
-
-<!-- 2. Problem -->
-<section class="sec" id="problem">
-  <div class="wrap">
-    <div class="sec-head">
-      <p class="eyebrow reveal">The problem</p>
-      <h2 class="h2" data-words>An hour of talk. <em>Nothing you can search.</em></h2>
-      <p class="lede reveal" style="--i:2">Recordings pile up. The one sentence you need is somewhere in the middle, and nobody wants to scrub for it.</p>
-    </div>
-    <div class="problem" id="problem-scene">
-      <div class="noise" id="noise" role="img" aria-label="A waveform of unreadable audio"></div>
-      <div class="lines" aria-label="The same audio, as text">
-        <p class="stack"><span class="blank" style="--w:92%"></span></p>
-        <p style="--k:0">“I always keep the first take. The second one is for the editor, but the first one is for me.”</p>
-        <p style="--k:1">“Rough is honest. C’est la première prise qui compte.”</p>
-        <p style="--k:2">“Usually it is a pause. Someone stops, and you can hear them deciding.”</p>
-      </div>
+    <div class="hero-stage">
+      <div class="chip a"><b><span class="dot"></span>Stays on this Mac</b><small>Audio, video, transcripts and notes</small></div>
+      <div class="win"><img class="img-l" src="assets/screens/home-light.webp" srcset="assets/screens/home-light-800.webp 800w, assets/screens/home-light.webp 1600w" sizes="(min-width: 1100px) 1040px, 96vw" width="1600" height="1000" decoding="async" alt="The Earmark Home screen: shortcuts to transcribe a file, start live captions, capture a meeting and set up dictation, with recent transcripts below."><img class="img-d" src="assets/screens/home-dark.webp" srcset="assets/screens/home-dark-800.webp 800w, assets/screens/home-dark.webp 1600w" sizes="(min-width: 1100px) 1040px, 96vw" width="1600" height="1000" decoding="async" alt="The Earmark Home screen: shortcuts to transcribe a file, start live captions, capture a meeting and set up dictation, with recent transcripts below."></div>
+      <div class="chip b"><b>Apple Intelligence by default</b><small>Summaries and chat run on your Mac</small></div>
     </div>
   </div>
 </section>
+<ul class="wrap trust" aria-label="What Earmark promises">
+  <li>On-device by default</li><li>No Earmark account</li><li>No analytics</li><li>Open source, MIT</li>
+</ul>
 
-<!-- 3. Capture -->
-<section class="sec sec-alt" id="capture">
+<section class="sec" id="capture" aria-labelledby="h-capture">
   <div class="wrap">
     <div class="sec-head">
       <p class="eyebrow reveal">Capture</p>
-      <h2 class="h2" data-words>Four ways in. <em>One place for all of it.</em></h2>
+      <h2 id="h-capture" class="reveal" style="--i:1">Four ways in. <em>One place for all of it.</em></h2>
     </div>
-    <div class="cap">
-      <div class="cap-steps">
-        <article class="cap-step">
-          <h3>Drop in a file.</h3>
-          <p>Audio, video or whole folders go into a queue and are transcribed one after another. Pick the language, the model and whether to find speakers, then walk away.</p>
-          <ul class="ticks"><li>Pause, reorder, retry</li><li>Dozens of on-device models</li></ul>
-        </article>
-        <article class="cap-step">
-          <h3>Join a call.</h3>
-          <p>Earmark notices Zoom, Teams, Google Meet and Discord calls and asks first. Your microphone and the call audio stay on separate tracks.</p>
-          <ul class="ticks"><li>Ask first, always, or never, per app</li><li>Optional video and recording recovery</li></ul>
-        </article>
-        <article class="cap-step">
-          <h3>Caption what you hear.</h3>
-          <p>A floating overlay captions your microphone, system audio or both, and can translate as people speak.</p>
-          <ul class="ticks"><li>Place it on any display</li><li>Save the session as a transcript</li></ul>
-        </article>
-        <article class="cap-step">
-          <h3>Speak into any app.</h3>
-          <p>Press your shortcut and your words land in whatever field has focus. No window to open first.</p>
-          <ul class="ticks"><li>Global shortcut</li><li>Quick controls in the menu bar</li></ul>
-        </article>
-      </div>
-      <div class="cap-stage" aria-hidden="true">
-        <div class="cap-panel">
-          <div class="mock">
-            <div class="glass q-item done"><div class="top"><b>Interview-final.m4a</b><span class="tag">Done</span></div><div class="bar"><i style="--p:100%"></i></div><span class="sub">48:10 · English · 2 speakers</span></div>
-            <div class="glass q-item"><div class="top"><b>Lecture 4.mp4</b><span class="fine">Transcribing…</span></div><div class="bar"><i style="--p:100%;--t:7s"></i></div><span class="sub">1:12:44 · Spanish</span></div>
-            <div class="glass q-item"><div class="top"><b>Voice memo.wav</b><span class="fine">Waiting</span></div><div class="bar"><i style="--p:0%"></i></div><span class="sub">6:52 · Auto-detect</span></div>
-          </div>
-        </div>
-        <div class="cap-panel">
-          <div class="mock">
-            <div class="glass notif"><img src="assets/icons/icon-64.png" width="38" height="38" alt=""><div><b>Zoom call detected</b><small>Weekly sync is live. Transcribe it on this Mac?</small><div class="btn-row"><span class="pill">Transcribe</span><span class="pill soft">Not now</span></div></div></div>
-            <div class="glass q-item"><div class="top"><div class="row"><span class="dot rec"></span><b>Recording · Weekly sync</b></div><span class="fine">12:08</span></div><span class="sub">Microphone and system audio on separate tracks</span></div>
-          </div>
-        </div>
-        <div class="cap-panel">
-          <div class="mock">
-            <div class="glass caption"><span class="lang">English</span><span class="type" data-type="So the second law says entropy never decreases.|Which is why the engine can never be perfect.">So the second law says</span></div>
-            <div class="glass caption" style="min-height:0;font-size:1.05rem;color:var(--muted)"><span class="lang">Español</span>La segunda ley dice que la entropía nunca disminuye.</div>
-          </div>
-        </div>
-        <div class="cap-panel">
-          <div class="mock">
-            <div class="glass field"><span class="lbl">Notes · any app</span><span class="type" data-type="Follow up with Nimali about the first take, and send the cut by Friday.|Book the room for the weekly sync.">Follow up with Nimali</span></div>
-            <div class="glass mic"><div class="eq"><i style="--k:0"></i><i style="--k:1"></i><i style="--k:2"></i><i style="--k:3"></i><i style="--k:4"></i><i style="--k:5"></i></div><span class="fine">Listening · press <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>Space</kbd> to stop</span></div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-</section>
-
-<!-- 4. Editor -->
-<section class="sec" id="editor">
-  <div class="wrap">
-    <div class="chapter flip">
-      <div class="reveal">
-        <div class="wallbox">
-          <div class="win scene">
-            <picture><source media="(prefers-color-scheme: dark)" srcset="assets/screens/editor-dark-800.webp 800w, assets/screens/editor-dark.webp 1600w" sizes="(min-width: 1100px) 700px, 100vw" type="image/webp"><img src="assets/screens/editor-light.webp" srcset="assets/screens/editor-light-800.webp 800w, assets/screens/editor-light.webp 1600w" sizes="(min-width: 1100px) 700px, 100vw" width="1600" height="1000" loading="lazy" decoding="async" alt="Earmark transcript editor: a conversation with speaker labels and timestamps above a waveform player"></picture>
-            <span class="layer sweep" style="--i:0;--y:146;--w:649"></span>
-            <span class="layer sweep" style="--i:1;--y:220;--w:884"></span>
-            <span class="layer sweep" style="--i:2;--y:295;--w:309"></span>
-            <span class="layer sweep" style="--i:3;--y:369;--w:523"></span>
-            <span class="layer sweep" style="--i:4;--y:444;--w:676"></span>
-            <span class="layer sweep" style="--i:5;--y:518;--w:1008"></span>
-            <span class="layer playhead"></span>
-            <span class="pin" style="left:67.4%;top:14.6%">1</span>
-            <span class="pin" style="left:20.6%;top:14%;--pd:.7s">2</span>
-            <span class="pin" style="left:43.75%;top:94.5%;--pd:1.4s">3</span>
-            <span class="pin" style="left:64.4%;top:2.8%;--pd:2.1s">4</span>
-          </div>
-        </div>
-      </div>
-      <div class="ch-copy">
-        <p class="eyebrow reveal">Make sense of it</p>
-        <h2 class="h2" data-words>Read it. <em>Hear it. Fix it.</em></h2>
-        <p class="reveal" style="--i:2">The transcript follows the audio. Click any word to jump there, correct what the model got wrong, and rename speakers once for the whole recording.</p>
-        <ol class="key-list reveal" style="--i:3">
-          <li><span class="n">1</span><div><b>Click a word to seek.</b><span>Playback and text stay together, word by word.</span></div></li>
-          <li><span class="n">2</span><div><b>Speakers by colour.</b><span>Identify, rename and re-run without losing your edits.</span></div></li>
-          <li><span class="n">3</span><div><b>A waveform you can read.</b><span>Speaker and bookmark markers, zoom and pan.</span></div></li>
-          <li><span class="n">4</span><div><b>Translate and find.</b><span>Original, translated or bilingual, plus find and replace.</span></div></li>
-        </ol>
-      </div>
-    </div>
-  </div>
-</section>
-
-<!-- 5. Understand -->
-<section class="sec sec-alt" id="understand">
-  <div class="wrap">
-    <div class="chapter">
-      <div class="ch-copy">
-        <p class="eyebrow reveal">Understand it</p>
-        <h2 class="h2" data-words>Notes, slides, <em>and answers.</em></h2>
-        <p class="reveal" style="--i:2">Write notes next to the transcript, attach the deck, and let your Mac summarise the meeting. Ask a question and every answer points back to the moment it came from.</p>
-        <ul class="ticks reveal" style="--i:3">
-          <li>Markdown notes that live with the transcript</li>
-          <li>PDF slides that follow the recording</li>
-          <li>Summaries and chat with Apple Intelligence on your Mac, or another AI you choose</li>
-          <li>Works during a live meeting too</li>
-        </ul>
-        <p class="fine reveal" style="--i:4">Summaries and chat need a Mac with Apple Intelligence turned on. Transcription does not.</p>
-      </div>
-      <div class="reveal">
-        <div class="wallbox" style="position:relative">
-          <div class="win scene">
-            <picture><source media="(prefers-color-scheme: dark)" srcset="assets/screens/workspace-dark-800.webp 800w, assets/screens/workspace-dark.webp 1600w" sizes="(min-width: 1100px) 700px, 100vw" type="image/webp"><img src="assets/screens/workspace-light.webp" srcset="assets/screens/workspace-light-800.webp 800w, assets/screens/workspace-light.webp 1600w" sizes="(min-width: 1100px) 700px, 100vw" width="1600" height="1000" loading="lazy" decoding="async" alt="Earmark workspace with slides on the left and the transcript with Notes, Chat and Files tabs on the right"></picture>
-            <span class="pin" style="left:41.9%;top:45%">1</span>
-            <span class="pin" style="left:78%;top:9%;--pd:.8s">2</span>
-            <span class="pin" style="left:90.9%;top:2.8%;--pd:1.6s">3</span>
-          </div>
-          <div class="glass" style="margin:1.1rem 0 0 auto;max-width:25rem;padding:1.1rem 1.2rem;display:grid;gap:.7rem">
-            <div class="row"><span class="tag">Chat</span><span class="fine">Weekly sync</span></div>
-            <p style="font-size:.92rem;font-weight:600">What does Nimali keep, and why?</p>
-            <p style="font-family:var(--serif);font-size:1.05rem;line-height:1.45;min-height:3.1em"><span class="type" data-type="She always keeps the first take: “the second one is for the editor, but the first one is for me.”">She always keeps the first take</span></p>
-            <div class="row"><span class="pill soft">0:12</span><span class="pill soft">1:00</span><span class="fine">Sources</span></div>
-          </div>
-        </div>
-        <ol class="key-list" style="margin-top:1.6rem">
-          <li><span class="n">1</span><div><b>Slides beside the transcript.</b><span>Mark where each slide changes and playback follows the deck.</span></div></li>
-          <li><span class="n">2</span><div><b>Notes, Chat and Files in one place.</b><span>Switch tabs without losing your spot.</span></div></li>
-          <li><span class="n">3</span><div><b>Summarise.</b><span>Short, with the moments it relied on.</span></div></li>
-        </ol>
-      </div>
-    </div>
-  </div>
-</section>
-
-<!-- 6. Keep -->
-<section class="sec" id="keep">
-  <div class="wrap">
-    <div class="sec-head center">
-      <p class="eyebrow reveal">Keep it</p>
-      <h2 class="h2" data-words>Find it again. <em>Take it anywhere.</em></h2>
-      <p class="lede reveal" style="--i:2">Search every word you have kept, group by folder, pin what you reopen. Then export in the format the next person needs.</p>
-    </div>
-    <div class="wallbox reveal" style="max-width:900px;margin-inline:auto">
-      <div class="win"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/screens/library-dark-800.webp 800w, assets/screens/library-dark.webp 1600w" sizes="(min-width: 1100px) 840px, 100vw" type="image/webp"><img src="assets/screens/library-light.webp" srcset="assets/screens/library-light-800.webp 800w, assets/screens/library-light.webp 1600w" sizes="(min-width: 1100px) 840px, 100vw" width="1600" height="1000" loading="lazy" decoding="async" alt="Earmark Library with filters, pinned folders and a list of transcripts"></picture></div>
-    </div>
-    <ul class="langs reveal" style="justify-content:center;margin-top:2.2rem;font-size:1.15rem" aria-label="Export formats">
-      <li><span>TXT</span></li><li><span>Markdown</span></li><li><span>DOCX</span></li><li><span>PDF</span></li><li><span>JSON</span></li><li><span>CSV</span></li><li><span>SRT</span></li><li><span>VTT</span></li>
+    <ul class="cards">
+      <li class="card reveal"><span class="ic"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3m0 0L8 7m4-4 4 4M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg></span><h3>Drop in a file</h3><p>Audio, video or whole folders go into a queue. Choose the language, the model and whether to find speakers, then walk away. Pause, reorder and retry.</p></li>
+      <li class="card reveal" style="--i:1"><span class="ic"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.500 2.700-6 6-6s6 2.500 6 6M16 5.200a3.200 3.200 0 0 1 0 5.600M18 14.300c2 .8 3 2.700 3 5.700"/></svg></span><h3>Capture a meeting</h3><p>Earmark notices Zoom, Teams, Google Meet and Discord calls and asks first, per app. Your microphone and the call audio stay on separate tracks.</p></li>
+      <li class="card reveal" style="--i:2"><span class="ic"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="12" rx="3"/><path d="M8 21h8M12 17v4M8 10h8M8 13h5"/></svg></span><h3>Caption what you hear</h3><p>A floating overlay captions your microphone, system audio or both, and can translate as people speak. Place it on any display.</p></li>
+      <li class="card reveal" style="--i:3"><span class="ic"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span><h3>Speak into any app</h3><p>Press your shortcut and your words land in whichever field has focus. Quick controls live in the menu bar.</p></li>
     </ul>
   </div>
 </section>
 
-<!-- 7. Voices -->
-<section class="sec sec-alt" id="voices">
+<section class="sec sec-alt" id="meetings" aria-labelledby="h-meetings">
+  <div class="wrap">
+    <div class="chapter">
+      <div class="ch-copy">
+        <p class="eyebrow reveal"><span class="tag">New in 1.2.4</span> Meetings</p>
+        <h2 id="h-meetings" class="reveal" style="--i:1">A meeting screen <em>built for the call.</em></h2>
+        <p class="reveal" style="--i:2">Choose the microphone, the computer audio and the video before you start. Write notes, watch the transcript and ask questions while the call is still going.</p>
+        <ul class="ticks reveal" style="--i:3">
+          <li><b>Audio from the app you pick.</b> <span>Capture one app, chosen apps or the whole computer, kept apart from your microphone.</span></li>
+          <li><b>Video through the system picker.</b> <span>Share a window, an app or a screen, and change it during the meeting.</span></li>
+          <li><b>Notes, slides and chat in the meeting.</b> <span>Ask about what has been said so far, with sources.</span></li>
+          <li><b>Resume after connection loss.</b> <span>A dropped call no longer ends the meeting. Earmark marks the gap and carries on in the same transcript.</span></li>
+        </ul>
+      </div>
+      <div class="reveal"><div class="win"><img class="" src="assets/screens/meet-chat.webp" srcset="assets/screens/meet-chat-800.webp 800w, assets/screens/meet-chat.webp 1600w" sizes="(min-width: 1100px) 640px, 92vw" width="1600" height="1000" loading="lazy" decoding="async" alt="The Earmark meeting screen while recording a Zoom call: microphone and computer audio meters, a notes editor, and a Chat tab answering that the release moved to September 26 with a timestamp source."></div></div>
+    </div>
+    <div class="pair">
+      <figure class="cap reveal"><div class="win"><img class="" src="assets/screens/meet-slides.webp" srcset="assets/screens/meet-slides-800.webp 800w, assets/screens/meet-slides.webp 1600w" sizes="(min-width: 1100px) 560px, 92vw" width="1600" height="1000" loading="lazy" decoding="async" alt="The Slides tab during a meeting, with automatic slide capture switched on, a sensitivity setting and a captured slide titled The second law."></div>
+        <figcaption><b>Automatic slides.</b> A slide is saved when the shared view changes and holds still, then linked to its place in the recording. Cursors and small animations are ignored.</figcaption></figure>
+      <div class="stack reveal" style="--i:2">
+        <h3>Ask first, or never</h3>
+        <p class="muted">For each of Zoom, Microsoft Teams, Google Meet and Discord you choose what happens when a call starts: do nothing, ask first, or transcribe automatically. A Detect meetings button lists every live call you can capture.</p>
+        <h3>Stop works, always</h3>
+        <p class="muted">Problems with capture are shown plainly, notes and speaker names survive a crash, and Stop works even while a meeting is still starting.</p>
+        <p class="fine">Meetings contain other people's voices. Check the rules where you are before you record.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="editor" aria-labelledby="h-editor">
+  <div class="wrap">
+    <div class="chapter flip">
+      <div class="reveal"><div class="win"><img class="img-l" src="assets/screens/editor-light.webp" srcset="assets/screens/editor-light-800.webp 800w, assets/screens/editor-light.webp 1600w" sizes="(min-width: 1100px) 640px, 92vw" width="1600" height="1000" loading="lazy" decoding="async" alt="The Earmark transcript editor: speaker-labelled segments in a serif reading font, a toolbar with Find, Speakers, Translate and Export, and a waveform player below."><img class="img-d" src="assets/screens/editor-dark.webp" srcset="assets/screens/editor-dark-800.webp 800w, assets/screens/editor-dark.webp 1600w" sizes="(min-width: 1100px) 640px, 92vw" width="1600" height="1000" loading="lazy" decoding="async" alt="The Earmark transcript editor: speaker-labelled segments in a serif reading font, a toolbar with Find, Speakers, Translate and Export, and a waveform player below."></div></div>
+      <div class="ch-copy">
+        <p class="eyebrow reveal">Make sense of it</p>
+        <h2 id="h-editor" class="reveal" style="--i:1">Read it. <em>Hear it. Fix it.</em></h2>
+        <p class="reveal" style="--i:2">The transcript follows the audio. Click any word to jump there, correct what the model got wrong, and rename a speaker once for the whole recording.</p>
+        <ul class="ticks reveal" style="--i:3">
+          <li><b>Click a word to seek.</b> <span>Playback and text stay together.</span></li>
+          <li><b>Speakers by colour.</b> <span>Identify, rename and re-run without losing your edits.</span></li>
+          <li><b>A waveform you can read.</b> <span>Speaker and bookmark markers, zoom and pan.</span></li>
+          <li><b>Translate and find.</b> <span>Original, translated or bilingual, plus find and replace.</span></li>
+        </ul>
+      </div>
+    </div>
+    <div class="chapter" style="margin-top:clamp(3rem,7vw,6rem)">
+      <div class="ch-copy">
+        <p class="eyebrow reveal">Notes and slides</p>
+        <h2 class="reveal" style="--i:1">Notes, slides, <em>and answers.</em></h2>
+        <p class="reveal" style="--i:2">Write notes next to the transcript, attach the deck, and summarise the recording. Ask a question and each answer points back to the moment it came from.</p>
+        <ul class="ticks reveal" style="--i:3">
+          <li><b>Markdown notes</b> <span>that live with the transcript.</span></li>
+          <li><b>PDF slides</b> <span>that follow the recording, with timing you set.</span></li>
+          <li><b>Summaries and chat with sources,</b> <span>written by the AI you chose, shown beside every answer.</span></li>
+        </ul>
+        <p class="fine">Summaries and chat on Apple Intelligence need a Mac with Apple Intelligence turned on. Transcription does not.</p>
+      </div>
+      <div class="reveal"><div class="win"><img class="img-l" src="assets/screens/workspace-light.webp" srcset="assets/screens/workspace-light-800.webp 800w, assets/screens/workspace-light.webp 1600w" sizes="(min-width: 1100px) 640px, 92vw" width="1600" height="1000" loading="lazy" decoding="async" alt="The Earmark workspace: a slide titled The second law beside the transcript, with Transcript, Notes, Chat and Files tabs."><img class="img-d" src="assets/screens/workspace-dark.webp" srcset="assets/screens/workspace-dark-800.webp 800w, assets/screens/workspace-dark.webp 1600w" sizes="(min-width: 1100px) 640px, 92vw" width="1600" height="1000" loading="lazy" decoding="async" alt="The Earmark workspace: a slide titled The second law beside the transcript, with Transcript, Notes, Chat and Files tabs."></div></div>
+    </div>
+  </div>
+</section>
+
+<section class="sec sec-alt" id="keep" aria-labelledby="h-keep">
+  <div class="wrap">
+    <div class="sec-head">
+      <p class="eyebrow reveal">Keep it</p>
+      <h2 id="h-keep" class="reveal" style="--i:1">Find it again. <em>Take it anywhere.</em></h2>
+      <p class="lede reveal" style="--i:2">Search every word you have kept, group by folder or date, pin what you reopen. Then export exactly what the next person needs.</p>
+    </div>
+    <div class="chapter flip">
+      <div class="reveal"><div class="win"><img class="img-l" src="assets/screens/library-light.webp" srcset="assets/screens/library-light-800.webp 800w, assets/screens/library-light.webp 1600w" sizes="(min-width: 1100px) 640px, 92vw" width="1600" height="1000" loading="lazy" decoding="async" alt="The Earmark Library in grid view, grouped by date, with filters for source, language, date, duration, speakers, tags and folder, and a thumbnail for each transcript."><img class="img-d" src="assets/screens/library-dark.webp" srcset="assets/screens/library-dark-800.webp 800w, assets/screens/library-dark.webp 1600w" sizes="(min-width: 1100px) 640px, 92vw" width="1600" height="1000" loading="lazy" decoding="async" alt="The Earmark Library in grid view, grouped by date, with filters for source, language, date, duration, speakers, tags and folder, and a thumbnail for each transcript."></div></div>
+      <div class="ch-copy">
+        <h3 class="reveal">A Library with thumbnails <span class="tag">1.2.4</span></h3>
+        <p class="reveal" style="--i:1">Each item shows a video frame, its first slide, a waveform or a text preview, so you recognise it at a glance. Thumbnails can be switched off in Settings.</p>
+        <ul class="ticks reveal" style="--i:2">
+          <li><b>Search every word</b> <span>in titles and transcripts.</span></li>
+          <li><b>Folders, tags and filters</b> <span>by source, language, date, duration and speakers.</span></li>
+          <li><b>Pin what you reopen</b> <span>in the sidebar.</span></li>
+        </ul>
+      </div>
+    </div>
+    <div class="chapter" style="margin-top:clamp(3rem,7vw,6rem)">
+      <div class="ch-copy">
+        <h3 class="reveal">A better export pack <span class="tag">1.2.4</span></h3>
+        <p class="reveal" style="--i:1">Choose the transcript, notes, chat and slides, pick a format for each, and see exactly which files will be saved. Save them as a folder or as one Zip.</p>
+        <ul class="langs reveal" style="--i:2" aria-label="Export formats"><li>TXT</li><li>Markdown</li><li>DOCX</li><li>PDF</li><li>JSON</li><li>CSV</li><li>SRT</li><li>VTT</li></ul>
+      </div>
+      <div class="ai-shot reveal">
+        <img class="dialog img-l" src="assets/screens/export-light.webp" width="1032" height="1305" loading="lazy" decoding="async" alt="The Earmark Export dialog: choose what to include (transcript, notes and summary, chat, slides), pick Folder or Zip, and see exactly which files will be saved."><img class="dialog img-d" src="assets/screens/export-dark.webp" width="1032" height="1305" loading="lazy" decoding="async" alt="The Earmark Export dialog: choose what to include (transcript, notes and summary, chat, slides), pick Folder or Zip, and see exactly which files will be saved.">
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="ai" aria-labelledby="h-ai">
+  <div class="wrap">
+    <div class="ai-grid">
+      <div class="ch-copy">
+        <p class="eyebrow reveal">Choose your AI</p>
+        <h2 id="h-ai" class="reveal" style="--i:1">Your Mac by default. <em>Your call, otherwise.</em></h2>
+        <p class="reveal" style="--i:2">Summaries and chat use Apple Intelligence on your Mac unless you pick something else, separately for summaries and for chat. Nothing is sent anywhere until you read what would be sent and agree. Earmark never switches provider by itself, and every answer says which AI wrote it.</p>
+        <div class="providers reveal" style="--i:3" role="list">
+          <div class="provider local" role="listitem"><b>Apple Intelligence</b><small>The default. Runs on this Mac, free, sends nothing.</small><span class="where">On this Mac</span></div>
+          <div class="provider" role="listitem"><b>Claude API</b><small>Your own Anthropic API key.</small><span class="where">Text to Anthropic</span></div>
+          <div class="provider" role="listitem"><b>OpenAI API</b><small>Your own OpenAI API key.</small><span class="where">Text to OpenAI</span></div>
+          <div class="provider" role="listitem"><b>Claude Code <span class="tag">1.2.5</span></b><small>The copy you installed and signed in to.</small><span class="where">Text to Anthropic</span></div>
+          <div class="provider" role="listitem"><b>Codex <span class="tag">1.2.5</span></b><small>Your installation, run in a restricted sandbox.</small><span class="where">Text to OpenAI</span></div>
+        </div>
+        <p class="fine reveal">Only text leaves: transcript text, speaker names, and notes or questions you include. Never audio or video. Anthropic's and OpenAI's terms for apps that run Claude Code or Codex on a subscription are not settled, and the consent screen says so.</p>
+      </div>
+      <div class="ai-shot reveal" style="--i:2">
+        <img class="dialog" src="assets/screens/consent.webp" width="920" height="540" loading="lazy" decoding="async" alt="The consent screen in Earmark: Send text to Anthropic? It lists what is sent (transcript text, speaker names and notes), what is not sent (audio and video), the cost, and the buttons Keep Apple Intelligence and Allow and Use.">
+        <p class="fine">Every provider asks like this first. Keep Apple Intelligence is always one click away.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="sec sec-alt" id="voices" aria-labelledby="h-voices">
   <div class="wrap">
     <div class="sec-head">
       <p class="eyebrow reveal">Every voice</p>
-      <h2 class="h2" data-words>Your language, <em>on your terms.</em></h2>
+      <h2 id="h-voices" class="reveal" style="--i:1">Your language, <em>on your terms.</em></h2>
       <p class="lede reveal" style="--i:2">Every model downloads only when you choose it, runs offline, and says what it can and cannot do before you install it. Most newer models are marked experimental, and Earmark lists only the languages it has verified.</p>
     </div>
     <ul class="langs reveal" aria-label="Some supported languages">
-      <li><span>English</span></li><li><span>සිංහල</span></li><li><span>Español</span></li><li><span>Français</span></li><li><span>Deutsch</span></li><li><span>日本語</span></li><li><span>中文</span></li><li><span>العربية</span></li><li><span>हिन्दी</span></li><li><span>More, by model</span></li>
+      <li>English</li><li>සිංහල</li><li>Español</li><li>Français</li><li>Deutsch</li><li>日本語</li><li>中文</li><li>العربية</li><li>हिन्दी</li><li>More, by model</li>
     </ul>
     <h3 class="subhead">Speech recognition</h3>
     <ul class="models">
@@ -310,23 +237,18 @@
   </div>
 </section>
 
-<!-- 8. Privacy -->
-<section class="sec" id="privacy">
+<section class="sec" id="privacy" aria-labelledby="h-privacy">
   <div class="wrap privacy">
     <div class="reveal">
-      <svg class="diagram" viewBox="0 0 520 380" role="img" aria-label="Diagram: audio, video, transcripts and models stay inside your Mac. Cloud transcription is crossed out. Model downloads, optional update checks and, only if you set one up, text sent to the AI provider you chose are the only network traffic.">
+      <svg class="diagram" viewBox="0 0 520 380" role="img" aria-label="Diagram: audio, video, transcripts and models stay inside your Mac. Cloud transcription is crossed out. Model downloads you start, optional update checks and, only if you set one up, text sent to the AI you chose are the only network traffic.">
         <rect class="mac" x="20" y="20" width="300" height="230" rx="22"/>
         <text class="t" x="44" y="56">Your Mac</text>
-        <g>
-          <rect x="44" y="76" width="252" height="40" rx="12" fill="var(--ember-soft)"/><text class="t" x="62" y="101">Audio and video</text>
-          <rect x="44" y="126" width="252" height="40" rx="12" fill="var(--ember-soft)"/><text class="t" x="62" y="151">Transcripts, notes and edits</text>
-          <rect x="44" y="176" width="252" height="40" rx="12" fill="var(--ember-soft)"/><text class="t" x="62" y="201">Speech and summary models</text>
-        </g>
+        <rect x="44" y="76" width="252" height="40" rx="12" fill="var(--ember-soft)"/><text class="t" x="62" y="101">Audio and video</text>
+        <rect x="44" y="126" width="252" height="40" rx="12" fill="var(--ember-soft)"/><text class="t" x="62" y="151">Transcripts, notes and edits</text>
+        <rect x="44" y="176" width="252" height="40" rx="12" fill="var(--ember-soft)"/><text class="t" x="62" y="201">Speech and summary models</text>
         <path class="cloud" d="M392 108a26 26 0 0 1 4-52 36 36 0 0 1 68 8 26 26 0 0 1 2 44z"/>
         <text class="m" x="378" y="136">Cloud transcription</text>
         <path class="no" d="M384 48l92 74"/>
-        <path class="flow" d="M320 150h50"/>
-        <path d="M320 150h50" stroke="var(--red)" stroke-width="3" stroke-linecap="round" opacity="0"/>
         <path class="flow" d="M170 250v52h60"/>
         <rect x="230" y="282" width="270" height="38" rx="12" fill="var(--sheet)" stroke="var(--line)"/><text class="t" x="248" y="306">Model downloads you start</text>
         <path class="flow" d="M170 250v100h60"/>
@@ -336,111 +258,92 @@
     <div class="facts">
       <div class="sec-head" style="margin:0">
         <p class="eyebrow reveal">Privacy</p>
-        <h2 class="h2" data-words>It only talks <em>to your Mac.</em></h2>
+        <h2 id="h-privacy" class="reveal" style="--i:1">It only talks <em>to your Mac.</em></h2>
       </div>
       <div class="reveal">
         <h3>Stays on your Mac</h3>
-        <ul><li>Audio and video you transcribe</li><li>Transcripts, edits, notes and speaker labels</li><li>Live captions and dictation</li><li>Meeting recordings you choose to capture</li><li>Summaries and chat by default, run by Apple's on-device model</li></ul>
+        <ul><li>Audio and video you transcribe or record</li><li>Transcripts, edits, notes, slides and speaker labels</li><li>Live captions and dictation</li><li>Summaries and chat by default, run by Apple's on-device model</li></ul>
       </div>
       <div class="net reveal">
         <h3>Uses the network</h3>
-        <ul><li>Model downloads, only when you start them</li><li>Update checks, only if you turn them on</li><li>Text for summaries and chat, only if you set up another AI and agree: transcript text and any notes or file text you include go to that provider. Never audio or video</li></ul>
+        <ul><li>Model downloads, only when you start them</li><li>Update checks, only if you turn them on, over HTTPS</li><li>Text for summaries and chat, only if you choose another AI and agree. Never audio or video</li></ul>
       </div>
-      <p class="fine reveal">No Earmark account, no analytics, no cloud transcription. This website sets no cookies and loads nothing from other sites. <a href="privacy.html">Read the privacy page</a>.</p>
+      <p class="fine reveal">No Earmark account, no analytics, no telemetry, no cloud transcription. This website sets no cookies and loads nothing from other sites. <a href="privacy.html">Read the privacy page</a>.</p>
     </div>
   </div>
 </section>
 
-<!-- 9. Small things -->
-<section class="sec sec-alt" id="details">
+<section class="sec sec-alt" id="details" aria-labelledby="h-details">
   <div class="wrap">
     <div class="sec-head">
       <p class="eyebrow reveal">The small things</p>
-      <h2 class="h2" data-words>Details, <em>done properly.</em></h2>
+      <h2 id="h-details" class="reveal" style="--i:1">Details, <em>done properly.</em></h2>
     </div>
     <ul class="cards">
-      <li class="card reveal"><span class="ic"><svg aria-hidden="true"><use href="#i-menubar"/></svg></span><h3>Menu bar controls</h3><p>Start, stop and dictate without opening a window.</p></li>
-      <li class="card reveal"><span class="ic"><svg aria-hidden="true"><use href="#i-key"/></svg></span><h3>One global shortcut</h3><p>Dictate into the focused app from anywhere.</p></li>
-      <li class="card reveal"><span class="ic"><svg aria-hidden="true"><use href="#i-people"/></svg></span><h3>Speakers you can fix</h3><p>Re-run speaker detection later and keep your edits.</p></li>
-      <li class="card reveal"><span class="ic"><svg aria-hidden="true"><use href="#i-eye"/></svg></span><h3>Ignore rules</h3><p>Hide filler lines and replace words without touching the source.</p></li>
-      <li class="card reveal"><span class="ic"><svg aria-hidden="true"><use href="#i-link"/></svg></span><h3>Relink missing media</h3><p>Moved the file? Point Earmark at it and carry on.</p></li>
-      <li class="card reveal"><span class="ic"><svg aria-hidden="true"><use href="#i-trash"/></svg></span><h3>Recently Deleted</h3><p>Changed your mind? Restore it.</p></li>
-      <li class="card reveal"><span class="ic"><svg aria-hidden="true"><use href="#i-globe"/></svg></span><h3>Bilingual view</h3><p>Original, translated or both, as segments or paragraphs.</p></li>
-      <li class="card reveal"><span class="ic"><svg aria-hidden="true"><use href="#i-export"/></svg></span><h3>Export presets</h3><p>Save how you like documents, data and subtitles.</p></li>
-      <li class="card reveal"><span class="ic"><svg aria-hidden="true"><use href="#i-contrast"/></svg></span><h3>Accessible by default</h3><p>Reduce Motion, Reduce Transparency and Increase Contrast are respected.</p></li>
-      <li class="card reveal"><span class="ic"><svg aria-hidden="true"><use href="#i-update"/></svg></span><h3>Updates, on your terms</h3><p>Checks are off until you turn them on.</p></li>
+      <li class="card reveal"><h3>Speakers you can fix</h3><p>Re-run speaker detection later and keep your edits.</p></li>
+      <li class="card reveal" style="--i:1"><h3>Ignore rules and replacements</h3><p>Hide filler lines and swap words without touching the source.</p></li>
+      <li class="card reveal" style="--i:2"><h3>Relink and restore</h3><p>Moved the file? Point Earmark at it. Deleted too soon? Recently Deleted has it.</p></li>
+      <li class="card reveal" style="--i:3"><h3>Bilingual view</h3><p>Original, translated or both, as segments or paragraphs.</p></li>
+      <li class="card reveal"><h3>Menu bar controls</h3><p>Start, stop and dictate without opening a window.</p></li>
+      <li class="card reveal" style="--i:1"><h3>Export presets</h3><p>Save how you like documents, data and subtitles.</p></li>
+      <li class="card reveal" style="--i:2"><h3>Accessible by default</h3><p>Reduce Motion, Reduce Transparency and Increase Contrast are respected.</p></li>
+      <li class="card reveal" style="--i:3"><h3>Updates, on your terms</h3><p>Checks are off until you turn them on in Settings.</p></li>
     </ul>
   </div>
 </section>
 
-<!-- 10. Numbers -->
-<section class="sec" id="numbers">
-  <div class="wrap">
-    <div class="numbers">
-      <div class="reveal"><span class="num">0</span><span class="what">Earmark accounts to create</span></div>
-      <div class="reveal"><span class="num">0</span><span class="what">bytes of audio uploaded</span></div>
-      <div class="reveal"><span class="num" data-count="8">8</span><span class="what">export formats</span></div>
-      <div class="reveal"><span class="num" data-count="4">4</span><span class="what">ways to capture</span></div>
-      <div class="reveal"><span class="num" data-count="200" data-suffix="+">200+</span><span class="what">languages in NLLB-200 translation*</span></div>
-    </div>
-    <p class="fine" style="margin-top:1rem">* NLLB-200 is experimental and non-commercial; Earmark lists only the language pairs it has verified. Earmark never uploads audio, so the second figure is zero by design.</p>
-  </div>
-</section>
-
-<!-- 11. Download -->
-<section class="sec sec-alt" id="download">
+<section class="sec" id="install" aria-labelledby="h-install">
   <div class="wrap install">
     <div>
       <div class="sec-head">
         <p class="eyebrow reveal">Get Earmark</p>
-        <h2 class="h2" data-words>Ready <em>in a minute.</em></h2>
+        <h2 id="h-install" class="reveal" style="--i:1">Ready <em>in a minute.</em></h2>
+        <p class="lede reveal" style="--i:2">Earmark is signed with its own certificate and is not notarized by Apple, because there is no paid developer account behind it. macOS will ask you to approve the first launch.</p>
       </div>
       <ol class="steps reveal">
-        <li><div><b>Download the DMG</b><span>From the <a href="https://github.com/dsameendra/earmark/releases/latest">latest release</a>, and drag Earmark to Applications.</span></div></li>
-        <li><div><b>Approve the first launch</b><span>Earmark is self-signed and not notarized, so macOS asks once. Open <b style="display:inline">System Settings → Privacy &amp; Security</b> and choose <b style="display:inline">Open Anyway</b>.</span></div></li>
-        <li><div><b>Or use Terminal</b><span>This removes the quarantine flag instead.</span>
-          <div class="code"><code id="xattr">xattr -dr com.apple.quarantine /Applications/Earmark.app</code><button class="copy" type="button" data-copy="#xattr">Copy</button></div></div></li>
+        <li><b>Download the DMG</b><span>From the <a href="https://github.com/dsameendra/earmark/releases/latest">latest release</a>, open it and drag Earmark to Applications.</span></li>
+        <li><b>Try to open it, then approve it</b><span>macOS blocks the first launch. Open <b class="inline">System Settings, Privacy &amp; Security</b>, scroll to the message about Earmark and choose <b class="inline">Open Anyway</b>.</span></li>
+        <li><b>Or use Terminal instead</b><span>This removes the quarantine flag from the app.</span>
+          <div class="code"><code id="xattr">xattr -dr com.apple.quarantine /Applications/Earmark.app</code><button class="copy" type="button" data-copy="#xattr" aria-label="Copy the Terminal command">Copy</button></div></li>
       </ol>
     </div>
     <div class="dl-card reveal">
-      <div class="row"><img src="assets/icons/icon-128.png" srcset="assets/icons/icon-128.png 1x, assets/icons/icon-256.png 2x" width="64" height="64" alt=""><div><b style="font:500 1.5rem var(--serif)">Earmark 1.2.4</b><div class="fine">Free · MIT licence</div></div></div>
-      <a class="btn btn-primary btn-lg" href="https://github.com/dsameendra/earmark/releases/latest" style="justify-content:center"><svg aria-hidden="true"><use href="#i-down"/></svg>Download for macOS</a>
+      <div class="row"><img src="assets/icons/icon-128.png" srcset="assets/icons/icon-128.png 1x, assets/icons/icon-256.png 2x" width="64" height="64" alt=""><div><div class="ver">Earmark 1.2.5</div><div class="fine">Free · MIT licence</div></div></div>
+      <a class="btn btn-primary btn-lg" href="https://github.com/dsameendra/earmark/releases/latest"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-4.500-4.500M12 15l4.500-4.500M4 20h16"/></svg>Download for macOS</a>
       <dl>
         <dt>Requires</dt><dd>macOS 26 or later</dd>
         <dt>Mac</dt><dd>Apple silicon</dd>
-        <dt>Checksum</dt><dd>SHA-256 on every release</dd>
-        <dt>Updates</dt><dd>Opt-in, in Settings</dd>
+        <dt>Checksum</dt><dd>SHA-256 with every release</dd>
+        <dt>Updates</dt><dd>Opt-in, in Settings, General</dd>
       </dl>
       <p class="fine">Prefer to read first? <a href="https://github.com/dsameendra/earmark">The source is on GitHub</a>.</p>
     </div>
   </div>
 </section>
 
-<!-- 12. FAQ -->
-<section class="sec" id="faq">
+<section class="sec sec-alt" id="faq" aria-labelledby="h-faq">
   <div class="wrap">
     <div class="sec-head center">
       <p class="eyebrow reveal">FAQ</p>
-      <h2 class="h2" data-words>Good <em>to know.</em></h2>
+      <h2 id="h-faq" class="reveal" style="--i:1">Good <em>to know.</em></h2>
     </div>
     <div class="faq reveal">
       <details><summary>Is it really free?</summary><p>Yes. Earmark is open source under the MIT licence. If you like it, you can support it on <a href="https://ko-fi.com/dsameendra">Ko-fi</a>.</p></details>
-      <details><summary>Does anything leave my Mac?</summary><p>Not your audio or video, ever. By default nothing else leaves either: the network is used for model downloads you start and optional update checks. If you set up another AI provider for summaries or chat, transcript text, and any notes or file text you include, are sent to that provider, only after you agree. This website loads nothing from other sites.</p></details>
-      <details><summary>Why the warning on first launch?</summary><p>Earmark is signed with a self-signed certificate and is not notarized by Apple, because there is no paid developer account behind it. Approve it once, as described in the download steps.</p></details>
+      <details><summary>Does anything leave my Mac?</summary><p>Not your audio or video, ever. By default nothing else leaves either: the network is used for model downloads you start and update checks you turn on. If you choose Claude API, OpenAI API, Claude Code or Codex for summaries or chat, transcript text, and any notes you include, go to that provider, only after you agree. This website loads nothing from other sites.</p></details>
+      <details><summary>Why the warning on first launch?</summary><p>Earmark is signed with a self-signed certificate and is not notarized by Apple. Approve it once with Open Anyway in System Settings, or with the Terminal command in the install steps.</p></details>
       <details><summary>Which Macs are supported?</summary><p>Apple silicon Macs running macOS 26 or later.</p></details>
-      <details><summary>Do summaries and chat need Apple Intelligence?</summary><p>By default, yes: they use Apple's on-device model, so they need a Mac with Apple Intelligence turned on. Since 1.2.4 you can instead choose Claude API or OpenAI API with your own key. Transcription, live captions and dictation never need either.</p></details>
-      <details><summary>Which languages work?</summary><p>It depends on the model you pick. Apple Speech and Whisper cover many languages, Parakeet, Nemotron, Canary, Cohere and Voxtral add their own sets, and Sinhala has a dedicated model. Earmark can translate files and live captions and show bilingual transcripts. The model browser lists each model's languages before you download it.</p></details>
-      <details><summary>Which model should I choose?</summary><p>Start with the recommendation Earmark marks for your Mac. Apple Speech suits live captions and dictation, Whisper is a good all-round choice for files, and the newer models are worth trying when you need a specific language or faster streaming. Most are marked experimental.</p></details>
+      <details><summary>Do summaries and chat need Apple Intelligence?</summary><p>By default, yes: they use Apple's on-device model, so they need a Mac with Apple Intelligence turned on. You can instead choose another AI in Settings, Intelligence, and agree to what it receives. Transcription, live captions and dictation never need either.</p></details>
+      <details><summary>Which languages work?</summary><p>It depends on the model you pick. Apple Speech and Whisper cover many languages, Parakeet, Nemotron, Canary, Cohere and Voxtral add their own sets, and Sinhala has a dedicated model. The model browser lists each model's languages before you download it.</p></details>
+      <details><summary>Which model should I choose?</summary><p>Start with the model Earmark marks as recommended for your Mac. Apple Speech suits live captions and dictation, Whisper is a good all-round choice for files, and the newer models are worth trying for a specific language or faster streaming. Most are marked experimental.</p></details>
       <details><summary>Where can I see what changed?</summary><p>Every release is on the <a href="changelog.html">changelog</a>.</p></details>
     </div>
   </div>
 </section>
 
-<!-- 13. Closing -->
-<section class="closing">
+<section class="closing" aria-labelledby="h-close">
   <div class="wrap">
-    <h2 class="h2" data-words>Listen once. <em>Keep what matters.</em></h2>
-    <div class="cta"><a class="btn btn-primary btn-lg" href="#download"><svg aria-hidden="true"><use href="#i-down"/></svg>Download for macOS</a></div>
+    <h2 id="h-close">Listen once. <em>Keep what matters.</em></h2>
+    <div class="cta"><a class="btn btn-primary btn-lg" href="https://github.com/dsameendra/earmark/releases/latest"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-4.500-4.500M12 15l4.500-4.500M4 20h16"/></svg>Download Earmark 1.2.5</a></div>
     <p class="note">macOS 26+ · Apple silicon · Free</p>
   </div>
 </section>
@@ -453,13 +356,13 @@
       <a class="brand" href="index.html" style="margin-bottom:.8rem"><img src="favicon-32.png" srcset="favicon-32.png 1x, assets/icons/icon-64.png 2x" width="28" height="28" alt="">earmark</a>
       <p>© 2026 Earmark. Released under the <a href="https://github.com/dsameendra/earmark/blob/main/LICENSE">MIT licence</a>.</p>
     </div>
-    <ul>
+    <nav aria-label="Footer"><ul>
       <li><a href="changelog.html">Changelog</a></li>
       <li><a href="privacy.html">Privacy</a></li>
       <li><a href="https://github.com/dsameendra/earmark">GitHub</a></li>
       <li><a href="https://github.com/dsameendra/earmark/releases">Releases</a></li>
       <li><a href="https://ko-fi.com/dsameendra">Support on Ko-fi</a></li>
-    </ul>
+    </ul></nav>
   </div>
 </footer>
 </body>

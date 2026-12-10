@@ -148,6 +148,14 @@ struct AccuracyEvalTests {
         #endif
     }
 
+    /// General-knowledge accuracy of the on-device model on questions the lecture does not answer: no confident wrong answer.
+    @Test func generalKnowledgeIsEitherRightOrNotSure() async throws {
+        #if canImport(FoundationModels)
+        let tally = try await PolicyEval.quizTally(FoundationModelsGenerator())
+        #expect(tally.wrong == 0, "wrong confident answers: \(tally.wrong)")
+        #endif
+    }
+
     private func ask(_ service: IntelligenceService, _ id: TranscriptID, _ question: String) async throws -> String {
         var text = ""
         for try await event in service.answer(ChatRequest(transcriptID: id, question: question, scope: .everything)) {

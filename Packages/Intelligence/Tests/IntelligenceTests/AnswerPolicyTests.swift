@@ -70,12 +70,12 @@ struct AnswerPolicyTests {
     }
 
     @Test func theOnDevicePromptIsShortAndNamesTheSameMarker() {
-        for policy in [AnswerPolicy.compactCheck, AnswerPolicy.compactGrounded, AnswerPolicy.compactSilent] {
+        for policy in [AnswerPolicy.compactCheck, AnswerPolicy.compactGrounded, AnswerPolicy.compactSentence, AnswerPolicy.compactPrivateCheck, AnswerPolicy.compactGeneral, AnswerPolicy.compactVerify] {
             #expect(TokenEstimate.tokens(policy) < 400)
         }
-        #expect(AnswerPolicy.compactSilent.contains(AnswerPolicy.generalMarker))
+        #expect(AnswerPolicy.compactGeneral.contains("UNSURE"))
         #expect(!AnswerPolicy.compactGrounded.contains("general knowledge"))
-        #expect(AnswerPolicy.compactGrounded.contains("markdown") && AnswerPolicy.compactSilent.contains("markdown"))
+        #expect(AnswerPolicy.compactGrounded.contains("markdown"))
         #expect(AnswerPolicy.isYes(" Yes.") && AnswerPolicy.isYes("YES") && !AnswerPolicy.isYes("No") && !AnswerPolicy.isYes("") && !AnswerPolicy.isYes("Maybe, yes"))
     }
 
@@ -88,6 +88,24 @@ struct AnswerPolicyTests {
     }
 
     // MARK: Splitting and sources
+
+    @Test func identityTalkIsRemovedAndAnEmptyAnswerBecomesANeutralLine() {
+        #expect(AnswerPolicy.scrubIdentity("The transcript doesn't say. I am a foundation model developed by Apple.") == "The transcript doesn't say.")
+        #expect(AnswerPolicy.scrubIdentity("I am a foundation model developed by Apple.") == AnswerPolicy.identityLine)
+        #expect(AnswerPolicy.scrubIdentity("Stage three shards the parameters.") == "Stage three shards the parameters.")
+    }
+
+    @Test func hedgedOrUnverifiedGeneralAnswersBecomeTheUnsureLine() {
+        let sentence = "The transcript doesn't say who proposed this."
+        for general in ["UNSURE", "I'm not sure who it was.", "", "I am a foundation model developed by Apple."] {
+            let text = AnswerPolicy.assemble(sentence: sentence, general: general)
+            #expect(text.hasSuffix(AnswerPolicy.unsureLine), "\(general)")
+        }
+        let sure = AnswerPolicy.assemble(sentence: sentence, general: "Adam is an optimizer.")
+        #expect(sure == "\(sentence)\n\n\(AnswerPolicy.generalMarker) Adam is an optimizer.")
+        #expect(AnswerPolicy.assemble(sentence: sentence, general: nil) == sentence)
+        #expect(AnswerPolicy.unsureLine.contains("Settings"))
+    }
 
     @Test func splitSeparatesTheGeneralParagraph() {
         let parts = AnswerPolicy.split("The transcript doesn't say who proposed this.\n\nFrom general knowledge: Microsoft's DeepSpeed team.")

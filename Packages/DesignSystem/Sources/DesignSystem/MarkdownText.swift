@@ -134,9 +134,13 @@ public struct MarkdownText: View {
 
 /// The quiet label above a general-knowledge paragraph: the reader can always tell what the recording said from what was added.
 public struct GeneralKnowledgeLabel: View {
-    public init() {}
+    let mayBeWrong: Bool
+    /// `mayBeWrong` adds a caution; the small on-device model is wrong more often than the others.
+    public init(mayBeWrong: Bool = false) { self.mayBeWrong = mayBeWrong }
     public var body: some View {
-        Label("General knowledge, not from this transcript", systemImage: "lightbulb")  // stock-chrome: general knowledge glyph
+        Label(
+            mayBeWrong ? "General knowledge, not from this transcript. May be wrong, check it." : "General knowledge, not from this transcript",
+            systemImage: "lightbulb")  // stock-chrome: general knowledge glyph
             .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
             .accessibilityIdentifier("chat.generalKnowledge")
     }

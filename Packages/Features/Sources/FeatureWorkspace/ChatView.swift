@@ -247,7 +247,7 @@ private struct Bubble: View {
                     .padding(.horizontal, DSSpacing.md).padding(.vertical, DSSpacing.sm)
                     .background(DSColor.accent, in: RoundedRectangle(cornerRadius: DSRadius.medium))
             } else {
-                AnswerBody(text: message.text, isStreaming: false)
+                AnswerBody(text: message.text, isStreaming: false, onDevice: route?.provider.isOnDevice ?? workspace.chatRoute.provider.isOnDevice)
                     .padding(.horizontal, DSSpacing.md).padding(.vertical, DSSpacing.sm)
                     .background(DSColor.paper, in: RoundedRectangle(cornerRadius: DSRadius.medium))
                     .contextMenu {
@@ -350,7 +350,7 @@ private struct StreamingAnswer: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             } else {
-                AnswerBody(text: chat.partial, isStreaming: true)
+                AnswerBody(text: chat.partial, isStreaming: true, onDevice: chat.chatRoute.provider.isOnDevice)
             }
             Button("Stop") { chat.stop() }.controlSize(.small).accessibilityIdentifier("chat.stop")
         }
@@ -382,6 +382,8 @@ struct AnswerBody: View {
     static let generalMarker = "From general knowledge:"
     let text: String
     let isStreaming: Bool
+    /// Apple Intelligence answers on this Mac; its general knowledge is labelled "may be wrong".
+    var onDevice = false
 
     var body: some View {
         let parts = AnswerSections.split(text, marker: Self.generalMarker)
@@ -391,7 +393,7 @@ struct AnswerBody: View {
             }
             if let general = parts.general {
                 if !parts.grounded.isEmpty { Divider() }
-                GeneralKnowledgeLabel()
+                GeneralKnowledgeLabel(mayBeWrong: onDevice)
                 if !general.isEmpty { MarkdownText(general, isStreaming: isStreaming) }
             }
         }

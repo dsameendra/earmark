@@ -28,7 +28,7 @@ struct TranscriptListView: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if model.options.layout == .paragraphs {
                         let rows = model.paragraphs
-                        let placed = model.gapPlacement(rowStarts: rows.map(\.start))
+                        let placed = model.gapPlacement(of: rows, start: \.start)
                         ForEach(Array(rows.enumerated()), id: \.element.id) { index, paragraph in
                             ConnectionGapDividers(gaps: placed[index] ?? [])
                             ParagraphRowView(model: model, find: find, paragraph: paragraph).id(paragraph.id)
@@ -36,7 +36,7 @@ struct TranscriptListView: View {
                         ConnectionGapDividers(gaps: placed[rows.count] ?? [])
                     } else {
                         let rows = model.visibleSegments
-                        let placed = model.gapPlacement(rowStarts: rows.map(\.start))
+                        let placed = model.gapPlacement(of: rows, start: \.start)
                         ForEach(Array(rows.enumerated()), id: \.element.id) { index, segment in
                             ConnectionGapDividers(gaps: placed[index] ?? [])
                             SegmentRowView(model: model, find: find, segment: segment).id(segment.id)

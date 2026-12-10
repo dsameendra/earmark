@@ -37,6 +37,22 @@ private func item(
 }
 
 @Suite @MainActor struct LibraryModelTests {
+    @Test func groupsAreBuiltOncePerChangeNotOncePerRead() async {
+        let (library, _) = makeModel([item("a"), item("b"), item("c")])
+        await library.start()
+        _ = library.groups
+        let afterFirstRead = library.groupsComputations
+        for _ in 0..<20 { _ = library.groups }
+        #expect(library.groupsComputations == afterFirstRead, "repeated reads reuse the grouped result")
+        await library.setGrouping(.type)
+        #expect(library.groups.count == 1)
+        #expect(library.groupsComputations == afterFirstRead + 1, "a new grouping rebuilds once")
+        library.filters.sources = [.meeting]
+        await library.reload()
+        #expect(library.groups.isEmpty, "new items are never served from the old cache")
+        #expect(library.groupsComputations == afterFirstRead + 2)
+    }
+
     @Test func filtersByEveryDimension() async {  // LIB-AC-01
         let folder = FolderID()
         let a = item("a", source: .file, duration: 120, languages: ["en"], speakers: ["Ann"], tags: ["x"], folder: folder)

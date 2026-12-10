@@ -15,7 +15,7 @@ public enum LibraryMode: Sendable {
 @MainActor @Observable
 public final class LibraryModel {
     public let mode: LibraryMode
-    public private(set) var items: [Transcript] = []
+    public private(set) var items: [Transcript] = [] { didSet { groupsStamp &+= 1 } }
     public private(set) var newlyAddedIDs: Set<TranscriptID> = []
     public private(set) var isFollowingJobs = false
     /// Transcripts whose file job is still running (or paused/failed half-way): they open read-only in the live view (SCR-015).
@@ -47,10 +47,10 @@ public final class LibraryModel {
         }
     }
     public private(set) var layout: LibraryLayout = .list
-    public private(set) var folders: [Folder] = []
+    public private(set) var folders: [Folder] = [] { didSet { groupsStamp &+= 1 } }
     /// Items per folder (for the folder cards), not narrowed by search or filters.
     public private(set) var folderCounts: [FolderID: Int] = [:]
-    public private(set) var grouping: LibraryGrouping = .none
+    public private(set) var grouping: LibraryGrouping = .none { didSet { groupsStamp &+= 1 } }
     public private(set) var collapsedGroups: Set<String> = []
     public private(set) var showsFolders = true
     public private(set) var retentionDays = LibraryModel.defaultRetentionDays
@@ -567,9 +567,23 @@ public final class LibraryModel {
     // MARK: Grouping
 
     /// The visible items in groups. `.none` is a single headerless group.
+    ///
+    /// Grouping walks every item, and the view reads this several times per update, so the result is kept until the items,
+    /// the folders, the grouping or the calendar day change.
     public var groups: [LibraryGroup] {
-        LibraryGrouper.groups(visibleItems, by: grouping, folders: folders, now: now(), calendar: calendar)
+        let current = now()
+        let day = calendar.startOfDay(for: current)
+        if let cached = groupsCache, cached.stamp == groupsStamp, cached.day == day { return cached.groups }
+        let computed = LibraryGrouper.groups(visibleItems, by: grouping, folders: folders, now: current, calendar: calendar)
+        groupsComputations += 1
+        groupsCache = (groupsStamp, day, computed)
+        return computed
     }
+
+    @ObservationIgnored private var groupsStamp = 0
+    @ObservationIgnored private var groupsCache: (stamp: Int, day: Date, groups: [LibraryGroup])?
+    /// How many times the groups were actually rebuilt (tests prove the cache with it).
+    @ObservationIgnored public private(set) var groupsComputations = 0
 
     public func setGrouping(_ value: LibraryGrouping) async {
         grouping = value

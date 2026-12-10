@@ -400,8 +400,9 @@ public actor PersistentJobQueue: JobQueue {
         memoryHoldUntil = configuration.now().addingTimeInterval(seconds)
         unloadWhenIdle = true
         await unloadEnginesIfIdle()
+        let sleep = configuration.holdSleep
         Task { [weak self] in
-            try? await Task.sleep(for: hold)
+            await sleep(hold)
             await self?.schedule()
         }
     }

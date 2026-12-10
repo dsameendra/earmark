@@ -919,6 +919,18 @@ public final class MeetingsModel {
         return type.conforms(to: .pdf) || type.conforms(to: .image)
     }
 
+    // MARK: Video file
+
+    /// Where the meeting's video is on disk and how big it is; nil when there is no video or its file is gone (cleanup or an
+    /// unmounted folder).
+    func videoFile(for row: MeetingRowInfo) async -> (url: URL, bytes: Int64)? {
+        guard let path = row.videoPath else { return nil }
+        let roots = await services.mediaRoots()
+        guard let url = MediaFiles.resolve(path, roots: roots) else { return nil }
+        let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        return (url, Int64(bytes))
+    }
+
     // MARK: Thumbnails
 
     /// Bounded: each still is about half a megabyte and the list of past meetings only grows.

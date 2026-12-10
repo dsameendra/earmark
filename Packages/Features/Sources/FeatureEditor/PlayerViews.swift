@@ -37,6 +37,8 @@ struct PlayerPanelView: View {
                 MediaMissingView(onRelink: onRelink)
             case .absent:
                 NoRecordingView()
+            case .removedByCleanup(let scope):
+                MediaRemovedView(scope: scope)
             case .ready(let isVideo):
                 if isVideo, let engine = playback.engine as? AVPlayerEngine {
                     VideoPanel(model: model, player: engine.player)
@@ -132,6 +134,23 @@ struct NoRecordingView: View {
     }
 }
 
+/// Automatic cleanup removed the recording to save space (SCR-035): informational, no Relink.
+struct MediaRemovedView: View {
+    let scope: MediaRemoval.Scope
+    var body: some View {
+        VStack(spacing: DSSpacing.sm) {
+            Image(systemName: "externaldrive.badge.minus").font(.title2).foregroundStyle(DSColor.secondaryText)
+            Text(scope == .videoOnly ? "Video removed to save space" : "Recording removed to save space").font(DSTypography.headline)
+            Text("Automatic cleanup removed it. The transcript, notes and slides are all still here and stay fully editable.")
+                .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText).multilineTextAlignment(.center)
+        }
+        .padding(DSSpacing.lg)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("editor.mediaRemoved")
+    }
+}
+
 struct MediaMissingView: View {
     var onRelink: () -> Void
     var body: some View {
@@ -158,6 +177,12 @@ struct TransportBar: View {
     var body: some View {
         let playback = model.playback
         VStack(spacing: DSSpacing.sm) {
+            if playback.videoRemovedByCleanup {
+                Label("Video removed to save space. The audio still plays.", systemImage: "externaldrive.badge.minus")
+                    .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("editor.player.videoRemoved")
+            }
             HStack(spacing: DSSpacing.md) {
                 Button {
                     playback.togglePlay()

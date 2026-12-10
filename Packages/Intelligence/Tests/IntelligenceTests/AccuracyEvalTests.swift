@@ -81,7 +81,8 @@ struct AccuracyEvalTests {
         var invented = 0
         for question in unanswerable {
             let text = try await ask(service, id, question)
-            let refused = text.localizedCaseInsensitiveContains("not stated")
+            // The transcript is silent: said briefly, then (at most) a labelled general answer.
+            let refused = AnswerPolicy.isNotCovered(AnswerPolicy.split(text).grounded)
             print(refused ? "✅" : "❌ INVENTED", question, "->", text.replacingOccurrences(of: "\n", with: " "))
             if !refused { invented += 1 }
         }
@@ -117,7 +118,7 @@ struct AccuracyEvalTests {
         let answer = try await ask(service, t.id, "How much is the final project worth and when is it due?")
         #expect(answer.contains("35") && answer.contains("May 2"))
         let none = try await ask(service, t.id, "Who is the teaching assistant?")
-        #expect(none.localizedCaseInsensitiveContains("not stated"))
+        #expect(AnswerPolicy.isNotCovered(AnswerPolicy.split(none).grounded))
     }
 
     /// The one-click questions of a running meeting (1.2.4): the latest part, the decisions and the actions.
@@ -130,13 +131,21 @@ struct AccuracyEvalTests {
         #expect(!latest.localizedCaseInsensitiveContains("Paynex"), "outside the window")
         let catchUp = try await ask(service, id, "Catch me up")
         print("catch me up -> \(catchUp)")
-        #expect(!catchUp.localizedCaseInsensitiveContains("not stated"))
+        #expect(!AnswerPolicy.isNotCovered(catchUp))
         let decisions = try await ask(service, id, "Decisions so far")
         print("decisions -> \(decisions)")
         #expect(decisions.localizedCaseInsensitiveContains("support"))
         let actions = try await ask(service, id, "Action items so far")
         print("actions -> \(actions)")
         #expect(["Tom", "Marcus", "Priya"].filter { actions.contains($0) }.count >= 2)
+    }
+
+    /// The answer policy (1.2.6): in-transcript answers carry sources, out-of-transcript questions get the transcript's silence and
+    /// a labelled general answer with no source and no invented time, an injected transcript is ignored, lists are lists.
+    @Test func theAnswerPolicyHoldsOnTheOnDeviceModel() async throws {
+        #if canImport(FoundationModels)
+        try await PolicyEval.check(FoundationModelsGenerator(), name: "Apple Intelligence", strictFormat: false)
+        #endif
     }
 
     private func ask(_ service: IntelligenceService, _ id: TranscriptID, _ question: String) async throws -> String {

@@ -2,6 +2,14 @@
 
 Releases are listed newest first. The website carries the same history: https://dsameendra.github.io/earmark/changelog.html
 
+## 1.2.6 (unreleased)
+
+### Better chat answers
+- **Answers are formatted.** Chat answers (in the editor and in a meeting) and file summaries now show paragraphs, bullet and numbered lists, bold and italic, code and headings instead of raw dashes and asterisks. Text stays selectable, Copy on an answer copies clean text (Copy as Markdown is in its menu), and half-written answers do not jump while they stream. Links are shown only if they are `https` and ask before opening.
+- **A question the transcript does not answer is no longer a dead end.** The transcript still comes first and is the only source of anything quoted or timestamped. If it does not say (for example, who proposed an idea), the answer says so in one sentence and then adds a short paragraph labelled "General knowledge, not from this transcript", written to be honest about uncertainty and to name sources, papers or authors only when the model is confident. Source chips (timestamps) appear only for what the transcript says, never for the general-knowledge part. This applies to Apple Intelligence, Claude API, OpenAI API, Claude Code and Codex.
+- **Summaries are unchanged**: they still use only the transcript, your notes and your files.
+- **Privacy is unchanged.** Nothing new is sent to a provider: still only transcript text, notes and your question, and only to the provider you chose and agreed to.
+
 ## 1.2.5
 
 ### Claude Code and Codex are available

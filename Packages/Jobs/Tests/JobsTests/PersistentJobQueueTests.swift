@@ -348,13 +348,15 @@ struct PersistentJobQueueTests {
 
     @Test("FILE-AC-15: memory pressure holds new starts for a moment")
     func memoryPressureHold() async throws {
-        let h = try Harness(memoryHold: .milliseconds(300))
+        let control = HoldControl()
+        let h = try Harness(memoryHold: .seconds(60), holdControl: control)
         await h.queue.resumeInterrupted()
         h.hardware.sendMemoryPressure()
-        try await Task.sleep(for: .milliseconds(50))
+        // The hold is recorded before the queue starts waiting on it, so this is the signal that it is in force.
+        #expect(await h.until { control.entered == 1 })
         let id = try #require(try await h.queue.enqueue(files: [try h.makeFile()], settings: JobSettings(), recursive: false).first)
-        try await Task.sleep(for: .milliseconds(100))
         #expect(await h.job(id)?.state == .pending)
+        control.expire(by: 61)
         #expect(await h.waitFor(id, .completed))
     }
 

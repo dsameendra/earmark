@@ -112,6 +112,8 @@ public struct JobQueueConfiguration: Sendable {
     /// How long new starts are held after a memory-pressure warning (FILE-AC-15).
     public var memoryPressureHold: Duration = .seconds(20)
     public var now: @Sendable () -> Date = { Date() }
+    /// Waits out the memory-pressure hold before scheduling again. Tests replace it with a gate they open themselves.
+    public var holdSleep: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     public init() {}
 }
 

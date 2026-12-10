@@ -36,4 +36,19 @@ import Testing
         let after = clock.measure { for _ in 0..<20 { _ = model.indexedSegmentRows.count } }
         print("PERF list rows per body pass (10,000 rows): old enumerated copy \(before / 20), now \(after / 20)")
     }
+
+    @Test func paragraphsGroupBySpeakerAndGapAndStayLinearForAMonologue() {
+        let ann = SpeakerID(), bob = SpeakerID()
+        func seg(_ start: TimeInterval, _ speaker: SpeakerID?, ignored: Bool = false) -> Segment {
+            var s = Segment(start: start, end: start + 1, text: "x", speakerID: speaker)
+            s.isIgnored = ignored
+            return s
+        }
+        let rows = [seg(0, ann), seg(1.5, ann), seg(2.5, bob), seg(9, bob), seg(10, bob, ignored: true), seg(11, bob, ignored: true)]
+        let groups = ParagraphBuilder.make(from: rows).map { $0.segments.map(\.start) }
+        #expect(groups == [[0, 1.5], [2.5], [9, 10, 11]], "speaker change, a gap over 2 s and ignored runs split or join as before")
+        let monologue = (0..<20_000).map { seg(TimeInterval($0), ann) }
+        let paragraphs = ParagraphBuilder.make(from: monologue)
+        #expect(paragraphs.count == 1 && paragraphs[0].segments.count == 20_000)
+    }
 }

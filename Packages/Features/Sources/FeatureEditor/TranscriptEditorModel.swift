@@ -5,7 +5,6 @@ import Foundation
 import Observation
 import Processing
 
-/// Consecutive same-speaker segments shown as one block in the paragraph view.
 /// A list row with its position, identified like the row itself so the list keeps its identity across rebuilds.
 public struct IndexedRow<Value: Identifiable & Sendable>: Identifiable, Sendable where Value.ID: Sendable {
     public let index: Int
@@ -20,6 +19,7 @@ public struct IndexedRow<Value: Identifiable & Sendable>: Identifiable, Sendable
     }
 }
 
+/// Consecutive same-speaker segments shown as one block in the paragraph view.
 public struct TranscriptParagraph: Identifiable, Sendable, Hashable {
     public var segments: [Segment]
     public var id: SegmentID { segments[0].id }
@@ -31,18 +31,19 @@ public struct TranscriptParagraph: Identifiable, Sendable, Hashable {
 public enum ParagraphBuilder {
     /// Segments of one speaker no further apart than `gap` seconds form a paragraph.
     public static func make(from segments: [Segment], gap: TimeInterval = 2) -> [TranscriptParagraph] {
-        var out: [TranscriptParagraph] = []
+        // Grow each group in place: copying the paragraph out and back made one long monologue quadratic (1.8 s for 10,000
+        // segments of one speaker).
+        var groups: [[Segment]] = []
         for segment in segments {
-            if var last = out.last, last.segments.last?.speakerID == segment.speakerID,
-                segment.start - (last.segments.last?.end ?? 0) <= gap, !(last.segments.last?.isIgnored ?? false) || segment.isIgnored
+            if let last = groups.last?.last, last.speakerID == segment.speakerID, segment.start - last.end <= gap,
+                !last.isIgnored || segment.isIgnored
             {
-                last.segments.append(segment)
-                out[out.count - 1] = last
+                groups[groups.count - 1].append(segment)
             } else {
-                out.append(TranscriptParagraph(segments: [segment]))
+                groups.append([segment])
             }
         }
-        return out
+        return groups.map { TranscriptParagraph(segments: $0) }
     }
 }
 

@@ -382,7 +382,8 @@ public final class WorkspaceModel {
         guard !isAttachingPicture else { return }
         isAttachingPicture = true
         defer { isAttachingPicture = false }
-        guard let location = await files.location(of: deck), let data = SlideSource(attachment: deck, location: location).pictureData(at: page)
+        guard let location = await files.location(of: deck),
+            let data = await SlideSource(attachment: deck, location: location).pictureData(at: page)
         else {
             chat.noteAttachFailure("That slide could not be read, so nothing was attached.")
             return

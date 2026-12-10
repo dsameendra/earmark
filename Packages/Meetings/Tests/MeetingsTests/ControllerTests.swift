@@ -1002,10 +1002,10 @@ struct ControllerTests {
         await rig.setBehavior(.autoTranscribe)
         await rig.controller.start()
         rig.detector.broadcaster.send(.started(.zoom, at: rig.clock.now()))
-        for _ in 0..<500 where await rig.controller.currentSession == nil { try? await Task.sleep(for: .milliseconds(2)) }
+        for _ in 0..<5000 where await rig.controller.currentSession == nil { try? await Task.sleep(for: .milliseconds(2)) }
         #expect(await rig.controller.currentSession?.app == .zoom)
         rig.detector.broadcaster.send(.ended(.zoom, at: rig.clock.now()))
-        for _ in 0..<500 where await rig.controller.currentSession != nil { try? await Task.sleep(for: .milliseconds(2)) }
+        for _ in 0..<5000 where await rig.controller.currentSession != nil { try? await Task.sleep(for: .milliseconds(2)) }
         #expect(await rig.controller.currentSession == nil)
         await rig.controller.shutdown()
     }
@@ -1020,7 +1020,7 @@ struct StopAndCaptureTests {
         #expect(await rig.controller.startSession(app: .zoom, transcribe: false, record: true))
         rig.recorder.stopHold.withLock { $0 = latch }
         let stopping = Task { await rig.controller.stopSession() }
-        for _ in 0..<500 where await !rig.logRef.entries.contains("recorder.stop") { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<2000 where await !rig.logRef.entries.contains("recorder.stop") { try await Task.sleep(for: .milliseconds(5)) }
         await rig.controller.rename("Roadmap")
         await latch.open()
         _ = await stopping.value

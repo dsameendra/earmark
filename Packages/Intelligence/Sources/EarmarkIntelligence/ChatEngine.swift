@@ -132,8 +132,10 @@ struct ChatEngine: Sendable {
                     if pool.isEmpty {
                         let ranked = Retriever.rank(
                             question: request.question, chunks: all, limit: 24, embedding: embeddingFactory(material.languageCode))
-                        // When nothing matches the words, fall back to the start of the notes/summary rather than answering blind.
-                        pool = ranked.isEmpty ? Array(all.filter { $0.source.kind == .notes }.prefix(6)) : ranked
+                        // When nothing matches the words, a few passages (notes first) let the model judge for itself that the
+                        // transcript is silent; it is not left to answer blind.
+                        let notes = all.filter { $0.source.kind == .notes }
+                        pool = ranked.isEmpty ? Array((notes + all.filter { $0.source.kind != .notes }).prefix(4)) : ranked
                     }
                     var used: [TextChunk] = []
                     for chunk in pool {
@@ -141,11 +143,7 @@ struct ChatEngine: Sendable {
                         used.append(chunk)
                         budget -= chunk.tokens
                     }
-                    guard !used.isEmpty || !pictures.isEmpty else {
-                        continuation.yield(.finished(text: "Not stated in the transcript.", sources: [], upTo: upTo))
-                        continuation.finish()
-                        return
-                    }
+                    // Nothing fits or matches: the model still answers, from general knowledge, and says the transcript is silent.
                     let excerpts = used.sorted { $0.order < $1.order }.map { "[\($0.source.label)] \($0.text)" }.joined(separator: "\n\n")
                     var final = ""
                     for try await partial in model.answer(
@@ -168,9 +166,10 @@ struct ChatEngine: Sendable {
 
     /// The supplied passages that the answer visibly draws on (shared words), strongest first, at most four, in reading order.
     static func sources(for answer: String, among used: [TextChunk]) -> [ChatSource] {
-        let lower = answer.lowercased()
-        if lower.contains("not stated") || lower.contains("nothing has been transcribed") { return [] }
-        let words = Set(Words.content(answer).map(Retriever.stem))
+        // Only the part that speaks about the recording can have sources; general knowledge never does.
+        let grounded = AnswerPolicy.split(answer).grounded
+        if AnswerPolicy.isNotCovered(grounded) { return [] }
+        let words = Set(Words.content(grounded).map(Retriever.stem))
         guard !words.isEmpty else { return [] }
         let scored = used.map { chunk -> (TextChunk, Int) in
             (chunk, Set(Words.content(chunk.text).map(Retriever.stem)).intersection(words).count)

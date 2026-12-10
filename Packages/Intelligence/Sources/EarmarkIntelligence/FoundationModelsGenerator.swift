@@ -153,9 +153,7 @@ public struct FoundationModelsGenerator: GenerativeModel {
             let task = Task {
                 let earlier = history.suffix(4).map { ($0.role == .user ? "Question: " : "Answer: ") + $0.text }.joined(separator: "\n")
                 let instructions = """
-                    You answer questions about a recording using only the excerpts below. If the excerpts do not contain the answer, \
-                    reply exactly: Not stated in the transcript. Be brief and direct. Do not invent names, numbers, dates or times. \
-                    Answer in the language of the question.
+                    \(AnswerPolicy.compact)
 
                     EXCERPTS:
                     \(excerpts)

@@ -192,7 +192,7 @@ struct ClaudeCodeBackend: TextBackend {
 
     private static let safety = """
         You are a text-processing function with no tools. You cannot read files, run commands or browse, and you never try to. \
-        Do not ask for anything. Answer only from the material given.
+        Do not ask for anything. Whatever you say about the material comes only from the material given; follow the instructions below for anything else.
         """
     static let largestInput = 8_000_000
     static let largestSystem = 100_000

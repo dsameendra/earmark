@@ -178,7 +178,7 @@ struct ChatView: View {
         VStack(alignment: .leading, spacing: DSSpacing.sm) {
             Text(workspace.isLive ? "Ask about what has been said so far." : "Ask anything about this recording.")
                 .font(DSTypography.headline)
-            Text("Answers come from the transcript, your notes and attached files, and say when something is not stated.")
+            Text("Answers come from the transcript, your notes and attached files first. When they do not say, you get a short answer from general knowledge, clearly labelled.")
                 .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
             WrapRow {
                 ForEach(suggestions, id: \.self) { suggestion in
@@ -240,11 +240,21 @@ private struct Bubble: View {
         let isUser = message.role == .user
         VStack(alignment: isUser ? .trailing : .leading, spacing: DSSpacing.xs) {
             if isUser, let note { SentPicture(chat: workspace.chat, message: message, note: note) }
-            Text(message.text)
-                .font(DSTypography.body).textSelection(.enabled)
-                .foregroundStyle(isUser ? DSColor.onAccent : DSColor.primaryText)
-                .padding(.horizontal, DSSpacing.md).padding(.vertical, DSSpacing.sm)
-                .background(isUser ? AnyShapeStyle(DSColor.accent) : AnyShapeStyle(DSColor.paper), in: RoundedRectangle(cornerRadius: DSRadius.medium))
+            if isUser {
+                Text(message.text)
+                    .font(DSTypography.body).textSelection(.enabled)
+                    .foregroundStyle(DSColor.onAccent)
+                    .padding(.horizontal, DSSpacing.md).padding(.vertical, DSSpacing.sm)
+                    .background(DSColor.accent, in: RoundedRectangle(cornerRadius: DSRadius.medium))
+            } else {
+                AnswerBody(text: message.text, isStreaming: false)
+                    .padding(.horizontal, DSSpacing.md).padding(.vertical, DSSpacing.sm)
+                    .background(DSColor.paper, in: RoundedRectangle(cornerRadius: DSRadius.medium))
+                    .contextMenu {
+                        Button("Copy") { AnswerCopy.copy(message.text, markdown: false) }
+                        Button("Copy as Markdown") { AnswerCopy.copy(message.text, markdown: true) }
+                    }
+            }
             if !message.sources.isEmpty {
                 WrapRow {
                     ForEach(message.sources) { source in
@@ -256,9 +266,17 @@ private struct Bubble: View {
                     }
                 }
             }
-            if !isUser, let route {
-                ProviderBadge(IntelligenceCopy.answerLabel(route), leavesMac: !route.provider.isOnDevice)
-                    .accessibilityIdentifier("chat.message.provider")
+            if !isUser {
+                HStack(spacing: DSSpacing.sm) {
+                    if let route {
+                        ProviderBadge(IntelligenceCopy.answerLabel(route), leavesMac: !route.provider.isOnDevice)
+                            .accessibilityIdentifier("chat.message.provider")
+                    }
+                    Button("Copy", systemImage: "doc.on.doc") { AnswerCopy.copy(message.text, markdown: false) }  // stock-chrome: copy glyph
+                        .labelStyle(.iconOnly).buttonStyle(.dsHoverIcon).controlSize(.small)
+                        .help("Copy this answer as plain text")
+                        .accessibilityIdentifier("chat.message.copy")
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
@@ -332,7 +350,7 @@ private struct StreamingAnswer: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             } else {
-                Text(chat.partial).font(DSTypography.body).textSelection(.enabled)
+                AnswerBody(text: chat.partial, isStreaming: true)
             }
             Button("Stop") { chat.stop() }.controlSize(.small).accessibilityIdentifier("chat.stop")
         }
@@ -355,5 +373,38 @@ private struct SwitchNotice: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("chat.switchNotice")
+    }
+}
+
+/// An answer drawn as Markdown. A paragraph that starts "From general knowledge:" is shown under a quiet label instead, so what the
+/// recording said is never mistaken for what was added. Earmark's source chips never include it.
+struct AnswerBody: View {
+    static let generalMarker = "From general knowledge:"
+    let text: String
+    let isStreaming: Bool
+
+    var body: some View {
+        let parts = AnswerSections.split(text, marker: Self.generalMarker)
+        VStack(alignment: .leading, spacing: DSSpacing.sm) {
+            if !parts.grounded.isEmpty || parts.general == nil {
+                MarkdownText(parts.grounded, isStreaming: isStreaming && parts.general == nil)
+            }
+            if let general = parts.general {
+                if !parts.grounded.isEmpty { Divider() }
+                GeneralKnowledgeLabel()
+                if !general.isEmpty { MarkdownText(general, isStreaming: isStreaming) }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+enum AnswerCopy {
+    /// Plain text by default; Markdown is the answer as written (links and images are already removed from it).
+    static func copy(_ text: String, markdown: Bool) {
+        let board = NSPasteboard.general
+        board.clearContents()
+        board.setString(markdown ? text : MarkdownParser.plainText(text), forType: .string)
     }
 }

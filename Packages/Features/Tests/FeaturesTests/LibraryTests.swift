@@ -361,3 +361,29 @@ private func item(
         #expect(!library.selectionIsPinned)
     }
 }
+
+/// Synthetic 5,000-item library. Prints start-up, grouping and per-keystroke search times; nothing is asserted about time
+/// (machines differ). Run with EARMARK_BENCHMARKS=1.
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["EARMARK_BENCHMARKS"] != nil)) @MainActor struct LibraryBenchmarkTests {
+    @Test func fiveThousandItems() async {
+        var items: [Transcript] = []
+        for index in 0..<5_000 {
+            let language: LanguageCode = index % 2 == 0 ? "en" : "si"
+            let source: TranscriptSource = index % 3 == 0 ? .meeting : .file
+            let created = epoch.addingTimeInterval(-Double(index) * 3600)
+            items.append(
+                item("Recording \(index)", source: source, languages: [language], speakers: ["Ann", "Bob"], tags: ["t\(index % 40)"], created: created))
+        }
+        let (library, _) = makeModel(items)
+        let clock = ContinuousClock()
+        let start = await clock.measure { await library.start() }
+        let groups = clock.measure { _ = library.groups }
+        var keystrokes: [Duration] = []
+        for text in ["R", "Re", "Rec", "Reco", "Recor"] {
+            library.searchText = text
+            keystrokes.append(await clock.measure { await library.refresh() })
+        }
+        print("BENCH library 5,000 items: start \(start), first groups \(groups), search keystrokes \(keystrokes)")
+        #expect(library.items.count == 5_000)
+    }
+}

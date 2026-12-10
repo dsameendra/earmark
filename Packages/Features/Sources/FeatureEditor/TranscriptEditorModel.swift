@@ -6,6 +6,20 @@ import Observation
 import Processing
 
 /// Consecutive same-speaker segments shown as one block in the paragraph view.
+/// A list row with its position, identified like the row itself so the list keeps its identity across rebuilds.
+public struct IndexedRow<Value: Identifiable & Sendable>: Identifiable, Sendable where Value.ID: Sendable {
+    public let index: Int
+    public let value: Value
+    public var id: Value.ID { value.id }
+
+    static func make(_ rows: [Value]) -> [IndexedRow<Value>] {
+        var result: [IndexedRow<Value>] = []
+        result.reserveCapacity(rows.count)
+        for (index, row) in rows.enumerated() { result.append(IndexedRow(index: index, value: row)) }
+        return result
+    }
+}
+
 public struct TranscriptParagraph: Identifiable, Sendable, Hashable {
     public var segments: [Segment]
     public var id: SegmentID { segments[0].id }
@@ -55,6 +69,10 @@ public final class TranscriptEditorModel {
     public private(set) var segments: [Segment] = [] { didSet { rebuildDerived() } }
     public private(set) var visibleSegments: [Segment] = []
     public private(set) var paragraphs: [TranscriptParagraph] = []
+    /// The rows the list shows (paragraphs or segments, by layout) with their position, rebuilt with the segments. The list's
+    /// body used to allocate `Array(rows.enumerated())` on every pass (10,000 entries in a long recording).
+    public private(set) var indexedParagraphRows: [IndexedRow<TranscriptParagraph>] = []
+    public private(set) var indexedSegmentRows: [IndexedRow<Segment>] = []
     /// Paragraph ID for each segment (paragraph view scrolling), empty in segment view.
     public private(set) var paragraphIDBySegment: [SegmentID: SegmentID] = [:]
     public private(set) var showWaveform = true
@@ -440,6 +458,8 @@ public final class TranscriptEditorModel {
         ribbonCache = nil
         visibleSegments = showIgnored ? segments : segments.filter { !$0.isIgnored }
         paragraphs = options.layout == .paragraphs ? ParagraphBuilder.make(from: visibleSegments) : []
+        indexedParagraphRows = IndexedRow.make(paragraphs)
+        indexedSegmentRows = options.layout == .paragraphs ? [] : IndexedRow.make(visibleSegments)
         paragraphIDBySegment = Dictionary(
             paragraphs.flatMap { paragraph in paragraph.segments.map { ($0.id, paragraph.id) } }, uniquingKeysWith: { first, _ in first })
         indexByID = Dictionary(uniqueKeysWithValues: segments.enumerated().map { ($1.id, $0) })

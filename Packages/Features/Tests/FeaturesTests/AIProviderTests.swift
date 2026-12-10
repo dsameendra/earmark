@@ -449,6 +449,10 @@ struct ProviderWorkspaceTests {
         #expect(chat.switchNotice(before: second) == "Changed to Claude API. Earlier messages are sent too.")
         let first = chat.messages.first { $0.text == "First?" }!
         #expect(chat.switchNotice(before: first) == nil)
+        // A render asks once per message: the notices are built once for the whole conversation, not per ask.
+        let builds = chat.switchNoticeBuilds
+        for _ in 0..<50 { for message in chat.messages { _ = chat.switchNotice(before: message) } }
+        #expect(chat.switchNoticeBuilds == builds, "reads reuse the cache")
     }
 
     @Test func aFailedSummaryKeepsThePageAndOffersChoices() async throws {

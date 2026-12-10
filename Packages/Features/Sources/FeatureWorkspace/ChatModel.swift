@@ -7,7 +7,7 @@ import Observation
 /// summary and notes), and carry the sources they were drawn from.
 @MainActor @Observable
 public final class ChatModel {
-    public private(set) var messages: [ChatMessage] = []
+    public private(set) var messages: [ChatMessage] = [] { didSet { switchNotices = nil } }
     public var draft = ""
     public var scope: ChatScope = .everything
     public private(set) var isAnswering = false
@@ -25,7 +25,12 @@ public final class ChatModel {
     public private(set) var answeredUpTo: TimeInterval?
     /// Who is writing the answer now, and who wrote each earlier one (by message ID).
     public private(set) var answeringRoute: AIRoute?
-    private var routes: [String: AIRoute] = [:]
+    private var routes: [String: AIRoute] = [:] { didSet { switchNotices = nil } }
+    /// Every provider-switch line by the ID of the question it sits above, built in one pass and dropped when the messages or
+    /// routes change (before: a scan of the whole conversation per message per render).
+    @ObservationIgnored private var switchNotices: [ChatMessageID: String]?
+    /// How many times the notices were rebuilt (tests).
+    @ObservationIgnored public private(set) var switchNoticeBuilds = 0
     public func route(of message: ChatMessage) -> AIRoute? { routes[message.id.description] }
 
     // MARK: Pictures (SCR-028)
@@ -358,14 +363,34 @@ public final class ChatModel {
 
     /// A line to show above `message` when the answers before it and the answer after it came from different providers.
     public func switchNotice(before message: ChatMessage) -> String? {
-        guard message.role == .user, let index = messages.firstIndex(where: { $0.id == message.id }) else { return nil }
-        guard let next = messages[(index + 1)...].first(where: { $0.role == .assistant }), let now = route(of: next),
-            let before = messages[..<index].last(where: { $0.role == .assistant }).flatMap(route(of:)), before.provider != now.provider
-        else { return nil }
-        let name = IntelligenceCopy.name(now.provider)
-        return now.provider.isOnDevice
-            ? "Changed to \(name). Answers are written on this Mac again."
-            : "Changed to \(name). Earlier messages are sent too."
+        guard message.role == .user else { return nil }
+        if let switchNotices { return switchNotices[message.id] }
+        let built = buildSwitchNotices()
+        switchNotices = built
+        return built[message.id]
+    }
+
+    private func buildSwitchNotices() -> [ChatMessageID: String] {
+        switchNoticeBuilds += 1
+        var notices: [ChatMessageID: String] = [:]
+        var nextRoute: AIRoute?
+        // Forward pass: the route of the nearest earlier answer for each question.
+        var previous: AIRoute?
+        var earlier: [ChatMessageID: AIRoute?] = [:]
+        for message in messages {
+            if message.role == .user { earlier[message.id] = previous }
+            if message.role == .assistant { previous = route(of: message) }
+        }
+        // Backward pass: the route of the nearest later answer.
+        for message in messages.reversed() {
+            if message.role == .assistant { nextRoute = route(of: message) }
+            guard message.role == .user, let now = nextRoute, let before = earlier[message.id] ?? nil, before.provider != now.provider else { continue }
+            let name = IntelligenceCopy.name(now.provider)
+            notices[message.id] = now.provider.isOnDevice
+                ? "Changed to \(name). Answers are written on this Mac again."
+                : "Changed to \(name). Earlier messages are sent too."
+        }
+        return notices
     }
 
     /// One-click questions offered while a meeting or live session is still being transcribed. `Intelligence` recognises

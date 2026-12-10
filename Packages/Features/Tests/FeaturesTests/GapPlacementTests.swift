@@ -15,4 +15,25 @@ import Testing
         #expect(placed.isEmpty)
         #expect(calls == 0, "no gaps means the per-row work is skipped")
     }
+
+    @MainActor @Test func indexedRowsAreBuiltWithTheSegmentsNotPerRender() async {
+        let (model, _) = await Fixtures.model()
+        let rows = model.indexedSegmentRows
+        #expect(rows.map(\.id) == model.visibleSegments.map(\.id))
+        #expect(rows.map(\.index) == Array(model.visibleSegments.indices))
+        #expect(model.indexedParagraphRows.isEmpty == model.paragraphs.isEmpty)
+    }
+
+    /// Prints the cost the list's body used to pay per pass for 10,000 rows (not asserted: timing varies by machine).
+    @MainActor @Test func enumeratedCopyCostAtTenThousandRows() async {
+        let many = (0..<10_000).map { index in
+            Segment(start: TimeInterval(index), end: TimeInterval(index) + 0.9, text: "Row \(index)")
+        }
+        let (model, _) = await Fixtures.model(segments: many)
+        #expect(model.indexedSegmentRows.count == 10_000)
+        let clock = ContinuousClock()
+        let before = clock.measure { for _ in 0..<20 { _ = Array(model.visibleSegments.enumerated()) } }
+        let after = clock.measure { for _ in 0..<20 { _ = model.indexedSegmentRows.count } }
+        print("PERF list rows per body pass (10,000 rows): old enumerated copy \(before / 20), now \(after / 20)")
+    }
 }

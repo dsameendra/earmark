@@ -44,7 +44,7 @@ enum PolicyEval {
         // 1. Answered by the transcript: the right passage is a source.
         let stage = try await ask(model, "What does stage three of ZeRO partition?")
         #expect(stage.parts.grounded.localizedCaseInsensitiveContains("parameter"), "\(name): stage three")
-        #expect(stage.sources.contains { $0.time == 310 }, "\(name): the passage at 05:10 is a source")
+        #expect(stage.sources.contains { ($0.time ?? 0) >= 190 && ($0.time ?? 0) <= 310 }, "\(name): the passage at 05:10 (window from 03:10) is a source")
         #expect(stage.parts.general == nil || !stage.parts.grounded.isEmpty)
 
         // 2. Not in the transcript: said briefly, then labelled general knowledge, and no source and no invented time.

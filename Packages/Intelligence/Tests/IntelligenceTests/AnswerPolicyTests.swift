@@ -70,9 +70,13 @@ struct AnswerPolicyTests {
     }
 
     @Test func theOnDevicePromptIsShortAndNamesTheSameMarker() {
-        #expect(TokenEstimate.tokens(AnswerPolicy.compact) < 260)
-        #expect(AnswerPolicy.compact.contains(AnswerPolicy.generalMarker))
-        #expect(AnswerPolicy.compact.contains("markdown"))
+        for policy in [AnswerPolicy.compactCheck, AnswerPolicy.compactGrounded, AnswerPolicy.compactSilent] {
+            #expect(TokenEstimate.tokens(policy) < 400)
+        }
+        #expect(AnswerPolicy.compactSilent.contains(AnswerPolicy.generalMarker))
+        #expect(!AnswerPolicy.compactGrounded.contains("general knowledge"))
+        #expect(AnswerPolicy.compactGrounded.contains("markdown") && AnswerPolicy.compactSilent.contains("markdown"))
+        #expect(AnswerPolicy.isYes(" Yes.") && AnswerPolicy.isYes("YES") && !AnswerPolicy.isYes("No") && !AnswerPolicy.isYes("") && !AnswerPolicy.isYes("Maybe, yes"))
     }
 
     @Test func commandLineProvidersNoLongerForbidAnythingButTheMaterialsFacts() {

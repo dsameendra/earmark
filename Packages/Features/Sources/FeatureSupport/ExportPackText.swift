@@ -10,6 +10,7 @@ public enum ExportPackText {
         case .chat: "Chat"
         case .slidesAdded: "Slides you added"
         case .slidesCaptured: "Slides captured automatically"
+        case .video: many ? "Videos" : "Video"
         }
     }
 
@@ -20,6 +21,7 @@ public enum ExportPackText {
         case .chat: "bubble.left"  // stock-chrome: item glyph
         case .slidesAdded: "rectangle.on.rectangle"  // stock-chrome: item glyph
         case .slidesCaptured: "viewfinder"  // stock-chrome: item glyph
+        case .video: "film"  // stock-chrome: item glyph
         }
     }
 

@@ -2,6 +2,11 @@
 
 Releases are listed newest first. The website carries the same history: https://dsameendra.github.io/earmark/changelog.html
 
+## 1.2.6 (unreleased)
+
+### Export
+- **Video can now be exported.** The Export sheet has a Video item that saves the recording itself (the file as it was recorded or imported, not re-encoded) into the folder or zip. It is off unless you choose it, the Meeting pack preset leaves it unchecked, and the new Video only preset selects just the video. The size is shown before you export, a zip over 1 GB of video is warned about, free space is checked first, and a folder on the same disk is copied instantly. You can also save the captions as a .srt file beside it (never burned in). It is greyed out with the reason when there is no video: no recording, audio only, or media missing. Cancelling or a failure leaves nothing behind.
+
 ## 1.2.5
 
 ### Claude Code and Codex are available

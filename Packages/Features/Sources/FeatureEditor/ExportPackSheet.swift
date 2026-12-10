@@ -73,6 +73,15 @@ public struct ExportPackSheet: View {
             ForEach(ExportPresets.builtIn) { preset in
                 Button(preset.name) { model.choices.transcript = preset.options }
             }
+            Divider()
+            ForEach(ExportPackModel.Preset.allCases, id: \.self) { preset in
+                if let reason = model.unavailableReason(preset) {
+                    Button(preset.title) {}.disabled(true)
+                    Text(reason)
+                } else {
+                    Button(preset.title) { model.apply(preset) }
+                }
+            }
             if !model.isSeveral {
                 Divider()
                 Button("Copy Transcript as Text") { Task { await model.copyTranscript(markdown: false) } }
@@ -85,7 +94,7 @@ public struct ExportPackSheet: View {
             }
         }
         .menuStyle(.borderedButton).fixedSize()
-        .help("Use a transcript preset, copy the transcript, or share it")
+        .help("Use a preset, copy the transcript, or share it")
         .accessibilityIdentifier("export.presets")
     }
 
@@ -110,6 +119,11 @@ public struct ExportPackSheet: View {
                 CheckRow(
                     title: "Merge all transcripts into one file, in date order", isOn: $model.choices.mergeTranscripts,
                     disabledReason: model.mergeUnavailableReason, identifier: "export.merge")
+            }
+            if model.availability[.video]?.isAvailable == true {
+                CheckRow(
+                    title: "Also save captions (.srt) beside the video, not burned in", isOn: $model.choices.videoCaptions,
+                    disabledReason: model.isIncluded(.video) ? nil : "Needs the Video item.", identifier: "export.videoCaptions")
             }
             CheckRow(
                 title: "Combine added and captured slides into one deck, in time order", isOn: $model.choices.combineSlides,
@@ -170,6 +184,10 @@ public struct ExportPackSheet: View {
                         Label("\(missing) of \(of) in \(deck) can no longer be found and will be skipped.", systemImage: "exclamationmark.triangle")
                             .font(DSTypography.caption).foregroundStyle(DSColor.warning)
                     }
+                }
+                if let warning = model.videoWarning {
+                    Label(warning, systemImage: "exclamationmark.triangle").font(DSTypography.caption).foregroundStyle(DSColor.warning)
+                        .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("export.videoWarning")
                 }
             } else {
                 Text(model.isLoading ? "Loading…" : "Choose at least one item to export.")
@@ -244,7 +262,11 @@ private struct ItemRow: View {
             }
             Spacer(minLength: DSSpacing.sm)
             if enabled {
-                FormatPicker(model: model, item: item)
+                if item == .video {
+                    Text("As recorded").font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                } else {
+                    FormatPicker(model: model, item: item)
+                }
                 Text(sizeText).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText).monospacedDigit()
                     .frame(width: 64, alignment: .trailing)
             }
@@ -274,6 +296,7 @@ private struct FormatPicker: View {
             case .chat: documentItems(PackFormatLists.chat, binding: $model.choices.chatFormat)
             case .slidesAdded: slideItems($model.choices.addedSlidesFormat)
             case .slidesCaptured: slideItems($model.choices.capturedSlidesFormat)
+            case .video: EmptyView()
             }
         } label: {
             Text(current).foregroundStyle(DSColor.primaryText)
@@ -292,6 +315,7 @@ private struct FormatPicker: View {
         case .chat: short(ExportPackText.title(model.choices.chatFormat))
         case .slidesAdded: ExportPackText.title(model.choices.addedSlidesFormat)
         case .slidesCaptured: ExportPackText.title(model.choices.capturedSlidesFormat)
+        case .video: "As recorded"
         }
     }
 

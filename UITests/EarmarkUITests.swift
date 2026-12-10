@@ -324,6 +324,15 @@ final class EarmarkUITests: XCTestCase {
         app.menuItems["SubRip (.srt)"].click()
         XCTAssertTrue(app.buttons["export.save"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["export.preview"].firstMatch.exists)
+        // SCR-034: the video is listed, never ticked by default, and the Video only preset is offered.
+        XCTAssertTrue(app.descendants(matching: .any)["export.item.video"].firstMatch.exists)
+        let videoBox = app.checkBoxes["export.include.video"]
+        XCTAssertTrue(videoBox.exists)
+        XCTAssertNotEqual(videoBox.value as? Int, 1, "Video must be off unless chosen")
+        app.menuButtons["export.presets"].click()
+        XCTAssertTrue(app.menuItems["Video only"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.menuItems["Meeting pack"].exists)
+        app.typeKey(.escape, modifierFlags: [])
         capture(app, "export-\(appearance)")
         app.typeKey(.escape, modifierFlags: [])
         app.typeKey("k", modifierFlags: .command)

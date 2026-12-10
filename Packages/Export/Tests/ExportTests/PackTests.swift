@@ -80,7 +80,7 @@ private enum PackFixture {
 
     static func meeting(
         title: String = "Release planning", notes: String? = "# Decisions\n\n- **Ship** on Thursday\n- Priya takes the [sign-off](https://example.com)",
-        chat: Bool = true, decks: [PackDeck] = [], date: Date = now
+        chat: Bool = true, decks: [PackDeck] = [], date: Date = now, media: PackMediaStatus = .none
     ) -> PackMeeting {
         var document = Fixture.document()
         document.transcript.title = title
@@ -89,7 +89,16 @@ private enum PackFixture {
         let id = document.transcript.id
         return PackMeeting(
             document: document, date: date, notes: notes, notesUpdatedAt: date, summaryBy: notes == nil ? nil : "Apple Intelligence",
-            chat: chat ? self.chat([(.user, "What did we decide?"), (.assistant, "Ship on Thursday.\n\nPriya signs off.")], transcript: id) : [], decks: decks)
+            chat: chat ? self.chat([(.user, "What did we decide?"), (.assistant, "Ship on Thursday.\n\nPriya signs off.")], transcript: id) : [], decks: decks, media: media)
+    }
+
+    /// A file of `bytes` bytes that stands for a recording; the engine only copies it.
+    static func media(_ root: URL, name: String = "call.mov", bytes: Int, kind: PackMedia.Kind = .video) throws -> PackMedia {
+        let url = root.appendingPathComponent(name)
+        var data = Data(count: bytes)
+        for index in stride(from: 0, to: bytes, by: 997) { data[index] = UInt8(truncatingIfNeeded: index / 997) }
+        try data.write(to: url)
+        return PackMedia(kind: kind, url: url, bytes: Int64(bytes))
     }
 
     static var policy: PackPolicy { PackPolicy(calendar: calendar, now: now) }
@@ -150,7 +159,7 @@ private final class TaskBox: @unchecked Sendable {
         let deck = PackFixture.pdfDeck(root, title: "Roadmap", pages: 3)
         let captured = try PackFixture.imageDeck(root, origin: .captured, title: "Captured automatically", count: 4)
         let meeting = PackFixture.meeting(decks: [deck, captured])
-        for item in ExportPackItem.allCases { #expect(ExportPackPlanner.availability(item, in: [meeting]).isAvailable) }
+        for item in ExportPackItem.allCases where item != .video { #expect(ExportPackPlanner.availability(item, in: [meeting]).isAvailable) }
         #expect(ExportPackPlanner.availability(.slidesCaptured, in: [meeting]).text == "4 slides taken during the meeting")
         #expect(ExportPackPlanner.availability(.chat, in: [meeting]).text.contains("2 messages"))
     }
@@ -342,6 +351,186 @@ private final class TaskBox: @unchecked Sendable {
         let plan = try await ExportPackPlanner.plan(meetings: [PackFixture.meeting(decks: [deck])], choices: choices, policy: PackFixture.policy)
         #expect(plan.missingFiles == [.missingFiles(deck: "Budget", missing: 2, of: 4, names: ["Budget, slide 2", "Budget, slide 3"])])
         #expect(plan.files.count == 1)
+    }
+}
+
+// MARK: - Video (SCR-034)
+
+@Suite struct PackVideoTests {
+    private func runner(free: Int64? = nil) -> ExportPackRunner {
+        ExportPackRunner(policy: PackFixture.policy, freeSpace: { _ in free })
+    }
+    private func videoChoices(_ container: ExportContainer = .folder, captions: Bool = false) -> ExportPackChoices {
+        ExportPackChoices(included: [.video], container: container, videoCaptions: captions)
+    }
+
+    @Test func videoIsOffByDefaultAndOldChoicesStayWithoutIt() throws {
+        #expect(!ExportPackChoices().included.contains(.video))
+        #expect(!ExportPackItem.defaults.contains(.video))
+        let old = try JSONDecoder().decode(ExportPackChoices.self, from: Data(#"{"included":["transcript","notes"]}"#.utf8))
+        #expect(!old.included.contains(.video))
+        #expect(!old.videoCaptions)
+    }
+
+    @Test func availabilityNamesTheReason() throws {
+        let root = try PackFixture.scratch()
+        let video = try PackFixture.media(root, bytes: 2_000_000)
+        let some = PackFixture.meeting(media: .file(video))
+        #expect(ExportPackPlanner.availability(.video, in: [some]).isAvailable)
+        #expect(ExportPackPlanner.availability(.video, in: [some]).text.contains("2.0 MB"))
+        let audio = PackFixture.meeting(media: .file(try PackFixture.media(root, name: "a.m4a", bytes: 100, kind: .audio)))
+        #expect(ExportPackPlanner.availability(.video, in: [audio]).text.hasPrefix("Audio only"))
+        #expect(ExportPackPlanner.availability(.video, in: [PackFixture.meeting(media: .missing)]).text.hasPrefix("Media missing"))
+        #expect(ExportPackPlanner.availability(.video, in: [PackFixture.meeting(media: .none)]).text.hasPrefix("No recording"))
+        let several = ExportPackPlanner.availability(.video, in: [some, audio, PackFixture.meeting(media: .missing)])
+        #expect(several.isAvailable && several.text.hasPrefix("In 1 of 3"))
+        #expect(!ExportPackPlanner.availability(.video, in: [audio, PackFixture.meeting(media: .missing)]).isAvailable)
+    }
+
+    @Test func planNamesAndSizesTheVideoAndWarnsAboutALargeZip() async throws {
+        let root = try PackFixture.scratch()
+        let video = try PackFixture.media(root, name: "weird/../name.MP4".replacingOccurrences(of: "/", with: "_"), bytes: 5000)
+        let meeting = PackFixture.meeting(media: .file(video))
+        var policy = PackFixture.policy
+        policy.largeVideoBytes = 4000
+        let folder = try await ExportPackPlanner.plan(meetings: [meeting], choices: videoChoices(), policy: policy)
+        #expect(folder.files.map(\.path) == ["Release planning - Recording.mp4"])
+        #expect(folder.isSingleFile && folder.videoBytes == 5000 && !folder.warnsLargeVideoZip)
+        let zip = try await ExportPackPlanner.plan(meetings: [meeting], choices: videoChoices(.zip), policy: policy)
+        #expect(zip.files.map(\.path) == ["Recording.mp4"])
+        #expect(zip.warnsLargeVideoZip)
+        let off = try await ExportPackPlanner.plan(meetings: [meeting], choices: ExportPackChoices(), policy: policy)
+        #expect(off.files.allSatisfy { $0.kind != .video })
+        // Audio only and missing media plan no video.
+        let audio = PackFixture.meeting(media: .file(try PackFixture.media(root, name: "a.m4a", bytes: 10, kind: .audio)))
+        let none = try await ExportPackPlanner.plan(meetings: [audio], choices: videoChoices(), policy: policy)
+        #expect(none.isEmpty)
+    }
+
+    @Test func severalMeetingsKeepOneVideoEachInTheirFolder() async throws {
+        let root = try PackFixture.scratch()
+        let a = PackFixture.meeting(title: "Same", media: .file(try PackFixture.media(root, name: "a.mov", bytes: 100)))
+        let b = PackFixture.meeting(title: "Same", media: .file(try PackFixture.media(root, name: "b.mp4", bytes: 100)))
+        let c = PackFixture.meeting(title: "Third", media: .missing)
+        let plan = try await ExportPackPlanner.plan(meetings: [a, b, c], choices: videoChoices(), policy: PackFixture.policy)
+        #expect(plan.files.map(\.path) == ["Same/Recording.mov", "Same (2)/Recording.mp4"])
+    }
+
+    @Test func folderCopyIsByteForByteAndLeavesNothingHidden() async throws {
+        let root = try PackFixture.scratch()
+        let out = try PackFixture.scratch()
+        let video = try PackFixture.media(root, bytes: 9_500_000)
+        let meeting = PackFixture.meeting(media: .file(video))
+        var choices = videoChoices(captions: true)
+        choices.included.insert(.transcript)
+        let plan = try await ExportPackPlanner.plan(meetings: [meeting], choices: choices, policy: PackFixture.policy)
+        let result = try await runner().run(plan, into: out)
+        let folder = out.appendingPathComponent("Release planning 2026-12-06")
+        #expect(PackFixture.listing(folder) == ["Recording.mov", "Recording.srt", "Transcript.md"])
+        #expect(try Data(contentsOf: folder.appendingPathComponent("Recording.mov")) == Data(contentsOf: video.url))
+        let srt = try String(contentsOf: folder.appendingPathComponent("Recording.srt"), encoding: .utf8)
+        #expect(srt.contains("-->"))
+        #expect(result.savedByItem[.video] == 2)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: out.path).filter { $0.hasPrefix(".") }.isEmpty)
+    }
+
+    @Test func aLoneVideoIsWrittenDirectlyAndNeverOverwrites() async throws {
+        let root = try PackFixture.scratch()
+        let out = try PackFixture.scratch()
+        let meeting = PackFixture.meeting(media: .file(try PackFixture.media(root, bytes: 3000)))
+        let plan = try await ExportPackPlanner.plan(meetings: [meeting], choices: videoChoices(), policy: PackFixture.policy)
+        _ = try await runner().run(plan, into: out)
+        let again = try await runner().run(plan, into: out)
+        #expect(again.location.lastPathComponent == "Release planning - Recording (2).mov")
+        #expect(PackFixture.listing(out) == ["Release planning - Recording (2).mov", "Release planning - Recording.mov"])
+    }
+
+    @Test func streamingCopyWorksWithoutCloningAcrossManyChunks() throws {
+        let root = try PackFixture.scratch()
+        let video = try PackFixture.media(root, bytes: 9_500_000)
+        let target = root.appendingPathComponent("copy.mov")
+        let seen = Counter()
+        try PackVideo.copy(video, to: target, allowClone: false) { done, total in seen.add(Int(done / 1_000_000), fraction: Double(done) / Double(total)) }
+        #expect(try Data(contentsOf: target) == Data(contentsOf: video.url))
+        #expect(seen.lastFraction == 1)
+        #expect(seen.monotonic)
+    }
+
+    @Test func zipReadsTheVideoFromTheOriginalAndStoresItIntact() async throws {
+        let root = try PackFixture.scratch()
+        let out = try PackFixture.scratch()
+        let video = try PackFixture.media(root, bytes: 9_500_000)
+        let meeting = PackFixture.meeting(media: .file(video))
+        let plan = try await ExportPackPlanner.plan(meetings: [meeting], choices: videoChoices(.zip, captions: true), policy: PackFixture.policy)
+        let seen = Counter()
+        let result = try await runner().run(plan, into: out) { seen.add($0.step, fraction: $0.fraction) }
+        #expect(result.location.lastPathComponent == "Release planning 2026-12-06.zip")
+        #expect(seen.monotonic && seen.lastFraction < 1)
+        let archive = try Archive(url: result.location, accessMode: .read)
+        let names = archive.map(\.path).sorted()
+        #expect(names == ["Release planning 2026-12-06/Recording.mov", "Release planning 2026-12-06/Recording.srt"])
+        let unpacked = try PackFixture.scratch().appendingPathComponent("x.mov")
+        let entry = try #require(archive["Release planning 2026-12-06/Recording.mov"])
+        _ = try archive.extract(entry, to: unpacked)
+        #expect(try Data(contentsOf: unpacked) == Data(contentsOf: video.url))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: out.path).filter { $0.hasPrefix(".") }.isEmpty)
+    }
+
+    @Test func spaceIsCheckedBeforeAnythingIsWritten() async throws {
+        let root = try PackFixture.scratch()
+        let out = try PackFixture.scratch()
+        let meeting = PackFixture.meeting(media: .file(try PackFixture.media(root, bytes: 50_000)))
+        for container in [ExportContainer.folder, .zip] {
+            let plan = try await ExportPackPlanner.plan(meetings: [meeting], choices: videoChoices(container), policy: PackFixture.policy)
+            do {
+                _ = try await runner(free: 10_000).run(plan, into: out)
+                // A same-volume clone needs no room; only a zip must refuse.
+                #expect(container == .folder)
+            } catch let error as PackError {
+                guard case .notEnoughRoom = error else { Issue.record("wrong error \(error)"); return }
+                #expect(error.localizedDescription.contains("Nothing was written"))
+            }
+        }
+        #expect(PackFixture.listing(out).filter { $0.hasPrefix(".") }.isEmpty)
+    }
+
+    @Test func cancellingWhileTheVideoIsCopiedLeavesNothingBehind() async throws {
+        let root = try PackFixture.scratch()
+        let out = try PackFixture.scratch()
+        let meeting = PackFixture.meeting(media: .file(try PackFixture.media(root, bytes: 20_000)))
+        var choices = videoChoices(.folder)
+        choices.included.insert(.transcript)
+        let plan = try await ExportPackPlanner.plan(meetings: [meeting], choices: choices, policy: PackFixture.policy)
+        let box = TaskBox()
+        let runner = runner()
+        let task = Task { () -> PackResult in
+            try await runner.run(plan, into: out) { if $0.item == .video { box.cancel() } }
+        }
+        box.set(task)
+        do {
+            _ = try await task.value
+            Issue.record("expected cancellation")
+        } catch { #expect(error is CancellationError) }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: out.path).isEmpty)
+    }
+
+    @Test func aVideoThatVanishedIsReportedNotSilentlyDropped() async throws {
+        let root = try PackFixture.scratch()
+        let out = try PackFixture.scratch()
+        let video = try PackFixture.media(root, bytes: 2000)
+        let meeting = PackFixture.meeting(media: .file(video))
+        var choices = videoChoices(.zip)
+        choices.included.insert(.transcript)
+        let plan = try await ExportPackPlanner.plan(meetings: [meeting], choices: choices, policy: PackFixture.policy)
+        try FileManager.default.removeItem(at: video.url)
+        let result = try await runner().run(plan, into: out)
+        #expect(result.isPartial)
+        #expect(result.skipped.contains { $0.path == "Recording.mov" })
+        let folderPlan = try await ExportPackPlanner.plan(meetings: [meeting], choices: videoChoices(.folder), policy: PackFixture.policy)
+        do {
+            _ = try await runner().run(folderPlan, into: out)
+            Issue.record("expected nothingReadable")
+        } catch { #expect(error as? PackError == .nothingReadable) }
     }
 }
 

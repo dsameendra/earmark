@@ -9,12 +9,15 @@ public struct PackPolicy: Sendable {
     public var splitPages: Int
     /// A reduced picture is at most this many points wide.
     public var reducedWidth: Int
+    /// A zip holding more video than this is warned about (decimal bytes: 1 GB).
+    public var largeVideoBytes: Int64
     public var calendar: Calendar
     public var now: Date
     public init(
-        largeDeckBytes: Int64 = 500_000_000, splitPages: Int = 100, reducedWidth: Int = 1600, calendar: Calendar = Calendar(identifier: .gregorian),
+        largeVideoBytes: Int64 = 1_000_000_000, largeDeckBytes: Int64 = 500_000_000, splitPages: Int = 100, reducedWidth: Int = 1600, calendar: Calendar = Calendar(identifier: .gregorian),
         now: Date = Date()
     ) {
+        self.largeVideoBytes = largeVideoBytes
         self.largeDeckBytes = largeDeckBytes
         self.splitPages = splitPages
         self.reducedWidth = reducedWidth
@@ -92,6 +95,8 @@ public enum ExportPackPlanner {
             let files = with.reduce(0) { $0 + $1.count }
             if many { return .available(detail: "\(among(with.count)), \(files) files") }
             return .available(detail: "\(files) file\(files == 1 ? "" : "s") attached to the meeting")
+        case .video:
+            return videoAvailability(meetings)
         case .slidesCaptured:
             let decks = meetings.map { $0.decks(.captured) }
             let with = decks.filter { !$0.isEmpty }
@@ -101,6 +106,36 @@ public enum ExportPackPlanner {
             let slides = with.reduce(0) { $0 + $1.reduce(0) { $0 + $1.pageCount } }
             if many { return .available(detail: "\(among(with.count)), \(slides) slides") }
             return .available(detail: "\(slides) slide\(slides == 1 ? "" : "s") taken during the meeting")
+        }
+    }
+
+    private static func videoAvailability(_ meetings: [PackMeeting]) -> PackAvailability {
+        let withVideo = meetings.compactMap(\.video)
+        if !withVideo.isEmpty {
+            let bytes = withVideo.reduce(Int64(0)) { $0 + $1.bytes }
+            if meetings.count > 1 { return .available(detail: "In \(withVideo.count) of \(meetings.count) meetings, \(PackSize.text(bytes)) in all") }
+            return .available(detail: "The recording as it is (\(withVideo[0].fileExtension.uppercased())), \(PackSize.text(bytes))")
+        }
+        var audio = 0
+        var missing = 0
+        for meeting in meetings {
+            switch meeting.media {
+            case .file: audio += 1
+            case .missing: missing += 1
+            case .none: break
+            }
+        }
+        if meetings.count > 1 {
+            var parts: [String] = []
+            if audio > 0 { parts.append("\(audio) audio only") }
+            if missing > 0 { parts.append("\(missing) with the media missing") }
+            let extra = parts.isEmpty ? "" : " (" + parts.joined(separator: ", ") + ")"
+            return .unavailable(reason: "None of these has a video recording" + extra + ".")
+        }
+        switch meetings.first?.media ?? .none {
+        case .file: return .unavailable(reason: "Audio only. This recording has no video.")
+        case .missing: return .unavailable(reason: "Media missing. The recording file cannot be found; relink it from the Library.")
+        case .none: return .unavailable(reason: "No recording. This transcript was saved without audio or video.")
         }
     }
 
@@ -234,6 +269,26 @@ public enum ExportPackPlanner {
             }
         }
 
+        if items.contains(.video) {
+            for (index, meeting) in meetings.enumerated() {
+                guard let video = meeting.video else { continue }
+                try Task.checkCancellation()
+                files.append(
+                    PackPlanFile(
+                        path: path(index, "Recording.\(video.fileExtension)"), kind: .video, item: .video, estimatedBytes: video.bytes, meeting: index,
+                        work: .video(meeting: index)))
+                if choices.videoCaptions, !meeting.document.segments.isEmpty {
+                    var options = choices.transcript
+                    options.format = .srt
+                    let size = Int64(try await exporter.export(meeting.document, options: options).data.count)
+                    files.append(
+                        PackPlanFile(
+                            path: path(index, "Recording.srt"), kind: .videoCaptions, item: .video, estimatedBytes: size, meeting: index,
+                            work: .videoCaptions(meeting: index)))
+                }
+            }
+        }
+
         let first = meetings.first
         let day = PackNaming.dayText(many ? policy.now : (first?.date ?? policy.now), calendar: policy.calendar)
         let base = many ? "\(meetings.count) meetings" : FileNames.sanitize(first?.title ?? "Export")
@@ -243,6 +298,7 @@ public enum ExportPackPlanner {
         var plan = PackPlan(
             rootName: root, container: choices.container, files: files, issues: issues, isSingleFile: false, meetingCount: meetings.count,
             meetings: meetings, choices: choices, chatSelection: chatSelection)
+        plan.largeVideoBytes = policy.largeVideoBytes
         if files.count == 1, choices.container == .folder, !many, let only = files.first, only.kind != .slidePicture, only.kind != .chatPicture {
             plan.isSingleFile = true
             let title = FileNames.sanitize(first?.title ?? "Export")

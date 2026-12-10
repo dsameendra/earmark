@@ -68,6 +68,8 @@ public enum DSTypography {
     /// Row titles and body.
     public static let body: Font = .body
     public static let caption: Font = .caption
+    /// Code in an answer: SF Mono at the callout size.
+    public static let code: Font = .system(.callout, design: .monospaced)
     public static let badge: Font = .caption2.weight(.semibold)
     /// SF Pro 12 with tabular numerals.
     public static let timestamp: Font = .caption.monospacedDigit()

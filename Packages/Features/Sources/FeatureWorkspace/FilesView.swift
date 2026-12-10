@@ -159,7 +159,7 @@ struct FilesView: View {
                 DisclosureGroup(
                     isExpanded: Binding(get: { expanded.contains(attachment.id) }, set: { if $0 { expanded.insert(attachment.id) } else { expanded.remove(attachment.id) } })
                 ) {
-                    Text(summary).font(DSTypography.body).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                    MarkdownText(summary).frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.top, DSSpacing.xs)
                 } label: { Text("Summary of this file").font(DSTypography.caption.weight(.semibold)) }
             }

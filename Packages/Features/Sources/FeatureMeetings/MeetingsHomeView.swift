@@ -446,7 +446,7 @@ struct DetectionChoices: View {
                 ForEach(MeetingApp.allCases, id: \.self) { DetectionChoice(model: model, app: $0) }
             }
         }
-        .padding(DSSpacing.md)
+        .padding(DSSpacing.lg)
         .dsSolidSurface(.inset, radius: DSRadius.card)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("meetings.detection")
@@ -492,16 +492,30 @@ struct MeetingCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             card
-            if row.hasSilentVideo, progress == nil {
-                attachVideo.padding(.horizontal, DSSpacing.sm).padding(.bottom, DSSpacing.sm)
-            }
+            footer
+                .padding(.horizontal, DSSpacing.sm).padding(.bottom, DSSpacing.sm)
+                .frame(maxWidth: .infinity, minHeight: Self.footerHeight, maxHeight: Self.footerHeight, alignment: .leading)
         }
-        // One minimum height and a top edge, so cards with and without a progress bar or link line up in a row.
-        .frame(maxWidth: .infinity, minHeight: Self.minimumHeight, alignment: .topLeading)
+        // The footer slot (progress bar, Attach Video link or nothing) always takes the same height, so every card in a row
+        // has the same height whatever it shows.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .dsSolidSurface(.inset, radius: DSRadius.large)
     }
 
-    private static let minimumHeight: CGFloat = 212
+    static let footerHeight: CGFloat = 36
+
+    @ViewBuilder private var footer: some View {
+        if let progress {
+            ProgressView(value: min(max(progress, 0), 1)) {
+                Text("Processing…").font(DSTypography.caption)
+            }
+            .accessibilityIdentifier("meetings.row.\(row.id).processing")
+        } else if row.hasSilentVideo {
+            attachVideo
+        } else {
+            Color.clear.accessibilityHidden(true)
+        }
+    }
 
     private var attachVideo: some View {
         Button(model.attachingVideo == row.id ? "Adding video…" : "Attach Video") { confirmsAttach = true }
@@ -551,12 +565,6 @@ struct MeetingCard: View {
             .font(DSTypography.timestamp).foregroundStyle(DSColor.secondaryText).lineLimit(1)
             // Two lines are always reserved, so the cards in a row keep one height.
             Text(details).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText).lineLimit(2, reservesSpace: true)
-            if let progress {
-                ProgressView(value: min(max(progress, 0), 1)) {
-                    Text("Processing…").font(DSTypography.caption)
-                }
-                .accessibilityIdentifier("meetings.row.\(row.id).processing")
-            }
         }
         .padding(DSSpacing.sm)
         .frame(maxWidth: .infinity, alignment: .topLeading)

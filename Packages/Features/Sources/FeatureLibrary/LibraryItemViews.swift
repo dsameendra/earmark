@@ -11,27 +11,43 @@ private func durationText(_ seconds: TimeInterval) -> String {
 private struct ItemBadges: View {
     let item: Transcript
     let model: LibraryModel
+    /// The grid card shows only what is not already in its text lines or on the picture (no speaker count, tags or days left).
+    var forCard = false
 
     var body: some View {
         HStack(spacing: DSSpacing.xs) {
             ForEach(item.languages.sorted(), id: \.self) { LanguageBadge($0) }
-            if !item.speakers.isEmpty {
+            if !forCard, !item.speakers.isEmpty {
                 Label("\(item.speakers.count)", symbol: .speaker).font(DSTypography.caption)
                     .foregroundStyle(DSColor.secondaryText)
                     .accessibilityLabel("\(item.speakers.count) speakers")
             }
-            ForEach(item.tags.prefix(3), id: \.self) { StatusPill(LocalizedStringKey($0), systemImage: "tag") }
+            if !forCard { ForEach(item.tags.prefix(3), id: \.self) { StatusPill(LocalizedStringKey($0), systemImage: "tag") } }
             if model.inProgressIDs.contains(item.id) {
                 StatusPill("Transcribing", symbol: .waveform, tone: .info)
             }
             if model.mediaStates[item.id] == .missing {
                 StatusPill("Media missing", systemImage: "exclamationmark.triangle", tone: .warning)
             }
-            if let days = model.daysRemaining(for: item) {
+            if !forCard, let days = model.daysRemaining(for: item) {
                 StatusPill("\(days) days left", systemImage: "clock", tone: days <= 3 ? .warning : .neutral)
             }
         }
     }
+}
+
+/// The one layout rule for a grid card, so every tile in a row has the same height whatever it holds: the picture is 16:9 of the
+/// card width, the title is one line, and the text block always has the same number of line slots. A search snippet takes the
+/// place of the date and source lines; the badge row is reserved even when empty (Comfortable only).
+enum LibraryTileLayout {
+    /// Lines of secondary text under the title: date and source (Comfortable) or one (Compact). A snippet fills the same slots.
+    static func detailLineSlots(compact: Bool) -> Int { compact ? 1 : 2 }
+    /// Whether the badge row is part of the tile even when it has nothing to show.
+    static func reservesBadgeRow(compact: Bool) -> Bool { !compact }
+    /// Height of the reserved badge row.
+    static let badgeRowHeight: CGFloat = 22
+    /// The number of text lines a tile always has, title included.
+    static func textLineSlots(compact: Bool) -> Int { 1 + detailLineSlots(compact: compact) }
 }
 
 private func sourceSymbol(_ source: TranscriptSource) -> DSSymbol {
@@ -153,18 +169,22 @@ struct LibraryCard: View {
             VStack(alignment: .leading, spacing: DSSpacing.xxs) {
                 Text(item.title).font(DSTypography.headline).lineLimit(1)
                 if let hit = model.snippets[item.id] {
-                    Text(hit.snippet).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText).lineLimit(isCompact ? 1 : 2)
+                    Text(hit.snippet).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                        .lineLimit(LibraryTileLayout.detailLineSlots(compact: isCompact), reservesSpace: true)
                 } else {
                     Text(detailLine).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText).lineLimit(1)
                     if !isCompact { Text(sourceLine).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText).lineLimit(1) }
                 }
             }
             .padding(.horizontal, DSSpacing.xs)
-            if !isCompact, model.mediaStates[item.id] == .missing || model.inProgressIDs.contains(item.id) {
-                ItemBadges(item: item, model: model).padding(.horizontal, DSSpacing.xs)
+            if LibraryTileLayout.reservesBadgeRow(compact: isCompact) {
+                ItemBadges(item: item, model: model, forCard: true)
+                    .padding(.horizontal, DSSpacing.xs)
+                    .frame(maxWidth: .infinity, minHeight: LibraryTileLayout.badgeRowHeight, maxHeight: LibraryTileLayout.badgeRowHeight, alignment: .leading)
+                    .clipped()
             }
         }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(DSSpacing.sm)
         .dsSolidSurface(.inset, radius: DSRadius.card, selected: isSelected)
         .contentShape(Rectangle())

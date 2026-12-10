@@ -189,8 +189,9 @@ public struct StatusPill: View {
             } else if let systemImage {
                 Image(systemName: systemImage).accessibilityHidden(true)
             }
-            Text(text)
+            Text(text).lineLimit(1)
         }
+        .fixedSize(horizontal: true, vertical: false)
         .font(DSTypography.badge)
         .foregroundStyle(tone.color)
         .padding(.horizontal, DSSpacing.sm)

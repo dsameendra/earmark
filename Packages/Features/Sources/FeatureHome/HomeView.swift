@@ -119,7 +119,7 @@ public struct HomeView: View {
                     .frame(width: 42, height: 42).background(DSColor.accentTint, in: RoundedRectangle(cornerRadius: DSRadius.large))
                 VStack(alignment: .leading, spacing: DSSpacing.xs) {
                     Text(title).font(DSTypography.headline)
-                    Text(detail).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                    Text(detail).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText).lineLimit(2, reservesSpace: true)
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 112, alignment: .leading)
@@ -148,7 +148,7 @@ public struct HomeView: View {
                 )
                 .frame(minHeight: 280)
             } else {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: DSSpacing.md), count: columns), spacing: DSSpacing.md) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: DSSpacing.md, alignment: .top), count: columns), spacing: DSSpacing.md) {
                     ForEach(model.recent.prefix(6)) { transcript in
                         Button {
                             actions.openTranscript(transcript.id)
@@ -244,9 +244,9 @@ struct RecentTranscriptCard: View {
                 Spacer(minLength: 0)
             }
             .foregroundStyle(DSColor.secondaryText)
-            Text(transcript.title).font(DSTypography.headline).lineLimit(2)
+            Text(transcript.title).font(DSTypography.headline).lineLimit(2, reservesSpace: true)
             Text(transcript.speakers.isEmpty ? "Saved on this Mac" : transcript.speakers.map(\.name).joined(separator: ", "))
-                .font(DSTypography.transcript).foregroundStyle(DSColor.secondaryText).lineLimit(2)
+                .font(DSTypography.transcript).foregroundStyle(DSColor.secondaryText).lineLimit(2, reservesSpace: true)
             HStack {
                 ForEach(transcript.languages.sorted().prefix(3), id: \.self) { LanguageBadge($0) }
                 Spacer(minLength: 0)

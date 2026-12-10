@@ -41,6 +41,14 @@ enum Schema {
             try createWorkspaceTables(db)
             try migrateFoldersFromSettings(db)
         }
+        // SCR-035 (Earmark 1.2.6): automatic cleanup marks the media it removed, so the editor can say so.
+        migrator.registerMigration("v5-media-removal") { db in
+            try db.execute(
+                sql: """
+                    ALTER TABLE mediaAsset ADD COLUMN removalScope TEXT;
+                    ALTER TABLE mediaAsset ADD COLUMN removedAt DOUBLE;
+                    """)
+        }
         return migrator
     }
 

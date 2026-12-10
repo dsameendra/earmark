@@ -168,7 +168,7 @@ public final class MeetingCleanupModel {
 
     public func setDays(_ days: Int) {
         var next = policy
-        next.days = days
+        next.days = CleanupPolicy.clamped(days)
         change(to: next)
     }
 
@@ -309,6 +309,7 @@ public final class MeetingCleanupModel {
         guard !plan.isEmpty else { return "Nothing is old enough to remove right now." }
         let count = plan.videoCount + plan.audioCount
         let items = count == 1 ? "1 file" : "\(count) files"
-        return "Right now this would remove \(items) from \(plan.items.count) meetings (\(Self.bytes(plan.totalBytes)))."
+        let meetings = plan.items.count == 1 ? "1 meeting" : "\(plan.items.count) meetings"
+        return "Right now this would remove \(items) from \(meetings) (\(Self.bytes(plan.totalBytes)))."
     }
 }

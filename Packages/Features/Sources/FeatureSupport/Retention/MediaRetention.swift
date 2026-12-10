@@ -40,7 +40,7 @@ public struct CleanupPolicy: Codable, Equatable, Sendable {
     /// At least one day, so a typo can never make cleanup remove today's meeting.
     public static func clamped(_ days: Int) -> Int { min(max(days, customRange.lowerBound), customRange.upperBound) }
 
-    public var interval: TimeInterval { TimeInterval(days) * 86_400 }
+    public var interval: TimeInterval { TimeInterval(Self.clamped(days)) * 86_400 }
 
     /// True when `other` removes something this policy would keep (a shorter age or a wider scope). The sheet that explains
     /// the effect is shown again then.

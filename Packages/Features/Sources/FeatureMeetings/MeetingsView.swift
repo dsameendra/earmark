@@ -43,27 +43,7 @@ public struct MeetingsView: View {
     @ToolbarContentBuilder private var policyToolbar: some ToolbarContent {
         // Each control is its own View so it observes the model itself: reading it inside the toolbar builder's closures is
         // not tracked. Written out (not ForEach): Swift 6.3 (Xcode 26.x) cannot resolve a ForEach of ToolbarItems here.
-        ToolbarItem { DetectMeetingsButton(model: model) }
         ToolbarItem { MeetingPolicyMenu(model: model) }
-    }
-}
-
-/// "Detect meetings": looks again right now and lists every live call that can be transcribed. For a missed notification,
-/// a muted join, or a call Earmark does not start on its own (Meet in a tab, a Discord channel).
-struct DetectMeetingsButton: View {
-    let model: MeetingsModel
-
-    var body: some View {
-        Button {
-            Task { await model.detect() }
-        } label: {
-            DSToolbarLabel(model.isDetecting ? "Detecting…" : "Detect meetings", symbol: MeetingsSymbol.detect)
-        }
-        .labelStyle(.titleAndIcon)
-        .dsToolbarControl()
-        .disabled(model.isDetecting)
-        .accessibilityIdentifier("meetings.detect")
-        .help("Look for meetings that are running now (Zoom, Teams, Meet, Discord, other browser calls)")
     }
 }
 

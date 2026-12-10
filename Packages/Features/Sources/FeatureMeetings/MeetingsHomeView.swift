@@ -248,7 +248,7 @@ struct MeetingHeroCard: View {
         card(identifier: "meetings.hero.idle", label: "No meeting running") {
             VStack(alignment: .leading, spacing: DSSpacing.xs) {
                 Text("No meeting running").font(DSTypography.title2).accessibilityAddTraits(.isHeader)
-                Text("When a call starts it appears here. If one is running already, use Detect meetings.")
+                Text("When a call starts it appears here. A call that is already running is found automatically.")
                     .font(DSTypography.body).foregroundStyle(DSColor.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }

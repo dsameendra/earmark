@@ -200,6 +200,11 @@ public struct RetentionPlan: Sendable, Equatable {
     /// Oldest first.
     public var items: [RetentionItem]
     public var skipped: [RetentionSkip]
+    public init(policy: CleanupPolicy, items: [RetentionItem], skipped: [RetentionSkip]) {
+        self.policy = policy
+        self.items = items
+        self.skipped = skipped
+    }
     public var isEmpty: Bool { items.isEmpty }
     public var totalBytes: Int64 { items.reduce(0) { $0 + $1.bytes } }
     public var videoCount: Int { items.reduce(0) { $0 + $1.videoCount } }

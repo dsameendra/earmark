@@ -627,6 +627,8 @@ final class EarmarkUITests: XCTestCase {
             for index in 0..<count {
                 let toggle = switches.element(boundBy: index)
                 guard toggle.exists, toggle.isHittable, toggle.isEnabled else { continue }
+                // The cleanup switch asks first (a sheet) instead of flipping; testMeetingsCleanupAsksBeforeItTurnsOn covers it.
+                if toggle.identifier == "settings.meetings.cleanup.enabled" { continue }
                 let before = "\(toggle.value ?? "nil")"
                 toggle.click()
                 Thread.sleep(forTimeInterval: 0.4)
@@ -665,6 +667,35 @@ final class EarmarkUITests: XCTestCase {
         quiet.click()
         XCTAssertTrue(window.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@ OR value BEGINSWITH %@", "From", "From")).firstMatch.waitForExistence(timeout: 3), "Quiet hours reveals its range")
         capture(app, "settings-meetings-after", window: window)
+    }
+
+    /// Issue #44: the meeting video folder is visible and changeable, and automatic cleanup is off until the explanation sheet
+    /// is confirmed. Cancelling the sheet leaves it off.
+    func testMeetingsCleanupAsksBeforeItTurnsOn() throws {
+        let app = launch(appearance: "light", width: 1440, height: 900)
+        defer { app.terminate() }
+        app.typeKey(",", modifierFlags: .command)
+        XCTAssertTrue(app.buttons["settings.section.meetings"].waitForExistence(timeout: 5))
+        app.buttons["settings.section.meetings"].click()
+        let window = app.windows.containing(.button, identifier: "settings.section.general").firstMatch
+        let path = window.descendants(matching: .any)["settings.meetings.video.path"]
+        XCTAssertTrue(path.waitForExistence(timeout: 5), "the full video folder path is shown")
+        for id in ["settings.meetings.video.reveal", "settings.meetings.video.choose"] {
+            XCTAssertTrue(window.buttons[id].exists, "\(id) exists")
+        }
+        let toggle = window.switches["settings.meetings.cleanup.enabled"]
+        if !toggle.exists { window.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: -2000) }
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        XCTAssertEqual("\(toggle.value ?? "")", "0", "cleanup is off by default")
+        XCTAssertFalse(window.buttons["settings.meetings.cleanup.now"].isEnabled, "Clean Up Now waits for cleanup to be on")
+        toggle.click()
+        let sheet = app.descendants(matching: .any)["settings.meetings.cleanup.sheet"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5), "an explanation sheet comes first")
+        XCTAssertTrue(app.buttons["settings.meetings.cleanup.confirm"].exists)
+        capture(app, "settings-meetings-cleanup-sheet", window: app.windows.firstMatch)
+        app.buttons["settings.meetings.cleanup.cancel"].click()
+        XCTAssertTrue(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: sheet)], timeout: 3) == .completed)
+        XCTAssertEqual("\(toggle.value ?? "")", "0", "cancelling leaves cleanup off")
     }
 
     /// The navigation pane is persistent: no sidebar toggle in the main window or in Settings, including after Settings is closed

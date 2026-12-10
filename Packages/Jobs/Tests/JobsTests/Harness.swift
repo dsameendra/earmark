@@ -196,6 +196,29 @@ struct FakeDiarizer: Diarizer {
     func diarize(audio: AsyncThrowingStream<AudioChunk, any Error>, options: DiarizationOptions) async throws -> [SpeakerTurn] { [] }
 }
 
+/// A manual clock and a gated sleeper for the memory-pressure hold, so tests never depend on wall-clock timing.
+final class HoldControl: Sendable {
+    private let state = OSAllocatedUnfairLock<(offset: TimeInterval, sleepers: [CheckedContinuation<Void, Never>], entered: Int)>(
+        initialState: (0, [], 0))
+    private let base = Date()
+    var now: Date { state.withLock { base.addingTimeInterval($0.offset) } }
+    var entered: Int { state.withLock { $0.entered } }
+    func sleep() async {
+        await withCheckedContinuation { continuation in
+            state.withLock { $0.entered += 1; $0.sleepers.append(continuation) }
+        }
+    }
+    /// Moves the clock past the hold and wakes everything waiting on it.
+    func expire(by seconds: TimeInterval) {
+        let waiting = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+            state.offset += seconds
+            defer { state.sleepers = [] }
+            return state.sleepers
+        }
+        for continuation in waiting { continuation.resume() }
+    }
+}
+
 // MARK: - Harness
 
 struct Harness {
@@ -217,7 +240,7 @@ struct Harness {
         installed: Set<ModelID> = [Harness.largeModel], decoder: FakeDecoder = FakeDecoder(), diarizer: (any Diarizer)? = nil,
         memoryHold: Duration = .milliseconds(100), database: AppDatabase? = nil,
         handlers: [JobKind: JobHandler] = [:], engineResolver: FileEngineResolver? = nil, jobRepository: (any JobRepository)? = nil,
-        libraryRoot: URL? = nil
+        libraryRoot: URL? = nil, holdControl: HoldControl? = nil
     ) throws {
         let db = try database ?? AppDatabase.inMemory()
         self.database = db
@@ -240,6 +263,10 @@ struct Harness {
         var configuration = JobQueueConfiguration()
         configuration.memoryPressureHold = memoryHold
         configuration.progressInterval = 0
+        if let holdControl {
+            configuration.now = { holdControl.now }
+            configuration.holdSleep = { _ in await holdControl.sleep() }
+        }
         queue = PersistentJobQueue(
             services: JobQueueServices(
                 jobs: jobRepository ?? db.jobs, transcripts: db.transcripts, media: db.media, rules: db.rules, settings: settings,

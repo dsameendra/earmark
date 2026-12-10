@@ -5,6 +5,11 @@ import Foundation
 /// One thing an export can contain.
 public enum ExportPackItem: String, Codable, Sendable, CaseIterable, Hashable {
     case transcript, notes, chat, slidesAdded, slidesCaptured
+    /// The recording's video file (SCR-034). Never part of the default choices: it can be very large.
+    case video
+
+    /// What the Export sheet starts with: everything except the video.
+    public static let defaults: Set<ExportPackItem> = Set(allCases).subtracting([.video])
 }
 
 /// Formats offered for the notes page and for chat.
@@ -56,15 +61,18 @@ public struct ExportPackChoices: Codable, Sendable, Hashable {
     /// Pictures attached to chat questions are exported only when this is on.
     public var chatIncludePictures: Bool
     public var largeDeck: ExportLargeDeckChoice
+    /// With the video: also save the transcript as `Recording.srt` beside it, so a player shows captions (SCR-034). Captions are
+    /// never burned into the video.
+    public var videoCaptions: Bool
 
     public init(
-        included: Set<ExportPackItem> = Set(ExportPackItem.allCases),
+        included: Set<ExportPackItem> = ExportPackItem.defaults,
         transcript: ExportOptions = ExportOptions(format: .markdown, paragraphGrouping: true),
         notesFormat: ExportDocumentFormat = .markdown, chatFormat: ExportDocumentFormat = .markdown,
         addedSlidesFormat: ExportSlideFormat = .pdfDeck, capturedSlidesFormat: ExportSlideFormat = .pdfDeck,
         combineSlides: Bool = false, container: ExportContainer = .folder, mergeTranscripts: Bool = false,
         chatShowSources: Bool = true, chatNameAI: Bool = true, chatIncludePictures: Bool = false,
-        largeDeck: ExportLargeDeckChoice = .reduce
+        largeDeck: ExportLargeDeckChoice = .reduce, videoCaptions: Bool = false
     ) {
         self.included = included
         self.transcript = transcript
@@ -79,6 +87,7 @@ public struct ExportPackChoices: Codable, Sendable, Hashable {
         self.chatNameAI = chatNameAI
         self.chatIncludePictures = chatIncludePictures
         self.largeDeck = largeDeck
+        self.videoCaptions = videoCaptions
     }
 
     public init(from decoder: any Decoder) throws {
@@ -97,5 +106,6 @@ public struct ExportPackChoices: Codable, Sendable, Hashable {
         chatNameAI = try c.decodeIfPresent(Bool.self, forKey: .chatNameAI) ?? d.chatNameAI
         chatIncludePictures = try c.decodeIfPresent(Bool.self, forKey: .chatIncludePictures) ?? d.chatIncludePictures
         largeDeck = try c.decodeIfPresent(ExportLargeDeckChoice.self, forKey: .largeDeck) ?? d.largeDeck
+        videoCaptions = try c.decodeIfPresent(Bool.self, forKey: .videoCaptions) ?? d.videoCaptions
     }
 }

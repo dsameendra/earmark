@@ -59,6 +59,37 @@ public struct PackDeck: Sendable, Hashable, Identifiable {
     func pictureURL(_ index: Int) -> URL { location.appendingPathComponent(String(format: "%04d.png", index + 1)) }
 }
 
+/// The recording of a meeting or transcript, as found on this Mac (SCR-034).
+public struct PackMedia: Sendable, Hashable {
+    public enum Kind: String, Sendable, Hashable { case video, audio }
+    public var kind: Kind
+    public var url: URL
+    /// Measured when the meeting was loaded.
+    public var bytes: Int64
+    /// The file is outside the library and reached through a security-scoped bookmark: access is started around the copy.
+    public var needsSecurityScope: Bool
+    public init(kind: Kind, url: URL, bytes: Int64, needsSecurityScope: Bool = false) {
+        self.kind = kind
+        self.url = url
+        self.bytes = bytes
+        self.needsSecurityScope = needsSecurityScope
+    }
+    /// `mov`, `mp4`: letters and digits only, lower case.
+    var fileExtension: String {
+        let ext = url.pathExtension.lowercased().filter { $0.isLetter || $0.isNumber }
+        return ext.isEmpty ? (kind == .video ? "mov" : "m4a") : ext
+    }
+}
+
+/// Whether a recording can be exported, and why not.
+public enum PackMediaStatus: Sendable, Hashable {
+    case file(PackMedia)
+    /// A media file is linked but cannot be opened (moved, deleted, a drive that is not connected).
+    case missing
+    /// The transcript never had audio or video (saved without a recording).
+    case none
+}
+
 /// Everything one meeting or transcript can put into an export.
 public struct PackMeeting: Sendable {
     public var document: TranscriptDocument
@@ -70,9 +101,10 @@ public struct PackMeeting: Sendable {
     public var summaryBy: String?
     public var chat: [PackChatMessage]
     public var decks: [PackDeck]
+    public var media: PackMediaStatus
     public init(
         document: TranscriptDocument, date: Date? = nil, notes: String? = nil, notesUpdatedAt: Date? = nil, summaryBy: String? = nil,
-        chat: [PackChatMessage] = [], decks: [PackDeck] = []
+        chat: [PackChatMessage] = [], decks: [PackDeck] = [], media: PackMediaStatus = .none
     ) {
         self.document = document
         self.date = date ?? document.transcript.createdAt
@@ -81,10 +113,13 @@ public struct PackMeeting: Sendable {
         self.summaryBy = summaryBy
         self.chat = chat
         self.decks = decks
+        self.media = media
     }
 
     public var title: String { document.transcript.title }
     var hasNotes: Bool { !(notes ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// The video file, when the recording has one.
+    var video: PackMedia? { if case .file(let media) = media, media.kind == .video { media } else { nil } }
     func decks(_ origin: PackSlideOrigin) -> [PackDeck] { decks.filter { $0.origin == origin && $0.pageCount > 0 } }
 }
 
@@ -105,7 +140,7 @@ public enum PackAvailability: Sendable, Equatable {
 
 // MARK: - Plan
 
-public enum PackFileKind: String, Sendable, Hashable { case transcript, mergedTranscripts, notes, chat, chatPicture, slidesPDF, slidePicture }
+public enum PackFileKind: String, Sendable, Hashable { case transcript, mergedTranscripts, notes, chat, chatPicture, slidesPDF, slidePicture, video, videoCaptions }
 
 /// One file the export will write. The size is a measurement for text and an estimate for slides.
 public struct PackPlanFile: Sendable, Hashable, Identifiable {
@@ -131,6 +166,8 @@ enum PackWork: Sendable {
     case chatPicture(meeting: Int, message: Int, name: String)
     case slidesPDF(decks: [SlideSource], reduce: Bool)
     case slidePictures(deck: SlideSource)
+    case video(meeting: Int)
+    case videoCaptions(meeting: Int)
 }
 
 /// A page range of a deck.
@@ -161,6 +198,7 @@ public struct PackPlan: Sendable {
     let meetings: [PackMeeting]
     let choices: ExportPackChoices
     let chatSelection: Set<ChatMessageID>?
+    var largeVideoBytes: Int64 = PackPolicy().largeVideoBytes
 
     public var estimatedBytes: Int64 { files.reduce(0) { $0 + $1.estimatedBytes } }
     public var isEmpty: Bool { files.isEmpty }
@@ -169,6 +207,10 @@ public struct PackPlan: Sendable {
         if isSingleFile, let file = files.first { return file.path }
         return container == .zip ? rootName + ".zip" : rootName
     }
+    /// Bytes of video files in the plan.
+    public var videoBytes: Int64 { files.filter { $0.kind == .video }.reduce(0) { $0 + $1.estimatedBytes } }
+    /// A zip of this much video is slow to make and to open; the sheet warns and points to Folder.
+    public var warnsLargeVideoZip: Bool { container == .zip && !isSingleFile && videoBytes > largeVideoBytes }
     public var largeDeck: [PackIssue] { issues.filter { if case .largeDeck = $0 { true } else { false } } }
     public var missingFiles: [PackIssue] { issues.filter { if case .missingFiles = $0 { true } else { false } } }
 }
@@ -209,6 +251,8 @@ public enum PackError: Error, Equatable, LocalizedError {
     case nothingReadable
     case notEnoughRoom(needed: Int64, available: Int64, volume: String)
     case cannotWrite(String)
+    /// The video file could not be read while copying.
+    case cannotReadVideo(String)
 
     public var errorDescription: String? {
         switch self {
@@ -218,6 +262,8 @@ public enum PackError: Error, Equatable, LocalizedError {
             "Nothing could be read for this export, so nothing was saved. The slides or pictures may have been moved or deleted."
         case .notEnoughRoom(let needed, let available, let volume):
             "Not enough room to save. The pack needs about \(PackSize.text(needed)) and \(volume) has \(PackSize.text(available)) free. Nothing was written, and nothing was left behind."
+        case .cannotReadVideo(let name):
+            "Could not read the video \(name) while copying it. It may have been moved, or its drive disconnected. Nothing was left behind."
         case .cannotWrite(let reason):
             "Could not write the export. \(reason) Nothing was left behind."
         }

@@ -8,6 +8,8 @@ import SwiftUI
 struct FolderCardsRow: View {
     let model: LibraryModel
     let onNewFolder: () -> Void
+    /// The height of the folder cards, measured, so the New Folder tile is exactly as tall and shares their top edge.
+    @State private var cardHeight: CGFloat?
 
     private var newFolderOutline: some View {
         RoundedRectangle(cornerRadius: DSRadius.medium).strokeBorder(DSColor.hairline, style: StrokeStyle(lineWidth: 1, dash: [4]))
@@ -15,8 +17,11 @@ struct FolderCardsRow: View {
 
     var body: some View {
         ScrollView(.horizontal) {
-            HStack(spacing: DSSpacing.md) {
-                ForEach(model.folders) { folder in FolderCard(model: model, folder: folder) }
+            HStack(alignment: .top, spacing: DSSpacing.md) {
+                ForEach(model.folders) { folder in
+                    FolderCard(model: model, folder: folder)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { cardHeight = $0 }
+                }
                 Button(action: onNewFolder) {
                     VStack(alignment: .leading, spacing: DSSpacing.xxs) {
                         Label("New Folder", symbol: .folder).font(DSTypography.body.weight(.medium))
@@ -24,6 +29,7 @@ struct FolderCardsRow: View {
                     }
                     .padding(DSSpacing.md)
                     .frame(width: FolderCard.width(for: model.density), alignment: .leading)
+                    .frame(height: cardHeight, alignment: .leading)
                     .overlay(newFolderOutline)
                     .contentShape(RoundedRectangle(cornerRadius: DSRadius.medium))
                 }

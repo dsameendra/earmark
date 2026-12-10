@@ -351,9 +351,10 @@ final class AppEnvironment {
             attachments: services.workspace.attachmentPurge, thumbnails: removeThumbnails)
         settingsDependencies.thumbnails = services.thumbnails
         let playing = PlayingProbe()
+        let thumbnailsRemoved = removeThumbnails
         let maintenance = MediaMaintenance.make(
             database: database, settings: settings, queue: queue, meetings: meetings, playing: playing, roots: services.mediaRoots,
-            thumbnailsChanged: { ids in await removeThumbnails?(ids) })
+            thumbnailsChanged: { ids in await thumbnailsRemoved?(ids) })
         settingsDependencies.mediaCleanup = maintenance.cleanup
         settingsDependencies.videoMover = maintenance.videoMover
         settingsDependencies.recordingsRoot = meetings.recordingsRoot

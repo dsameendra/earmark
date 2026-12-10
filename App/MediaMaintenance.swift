@@ -3,6 +3,7 @@ import FeatureSettings
 import FeatureSupport
 import Foundation
 import Meetings
+import Persistence
 import os
 
 /// Where the playing transcript is read from. The shell owns the player, which exists after the services are built, so the

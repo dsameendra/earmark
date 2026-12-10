@@ -26,6 +26,22 @@ public struct AppDatabase: Sendable {
         try open(at: url, migrator: Schema.migrator())
     }
 
+    /// Whether opening the existing database at `url` would have to run migrations (and so copy the file to
+    /// `*.premigration.bak` first). A cheap read-only check, safe on the main thread, so launch can show the window
+    /// immediately and do that heavy work in the background. A missing or unreadable file answers `false`: a fresh
+    /// database migrates instantly and an unreadable one reports its error through ``open(at:)``.
+    public static func needsMigration(at url: URL) -> Bool {
+        needsMigration(at: url, migrator: Schema.migrator())
+    }
+
+    static func needsMigration(at url: URL, migrator: DatabaseMigrator) -> Bool {
+        guard FileManager.default.fileExists(atPath: url.path) else { return false }
+        var configuration = Configuration()
+        configuration.readonly = true
+        guard let queue = try? DatabaseQueue(path: url.path, configuration: configuration) else { return false }
+        return (try? queue.read { db in try !migrator.hasCompletedMigrations(db) }) ?? false
+    }
+
     static func open(at url: URL, migrator: DatabaseMigrator) throws -> AppDatabase {
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

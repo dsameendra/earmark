@@ -36,6 +36,9 @@ import Transcription
 @MainActor
 final class AppEnvironment {
     let startupFailure: String?
+    /// True while a pending database migration (which first copies the whole file to `*.premigration.bak`) runs off the main
+    /// thread: the window shows "Opening library..." and the app is replaced by a ready environment when it finishes.
+    let isOpeningLibrary: Bool
     let updates = AppUpdateController()
     let services: AppServices
     /// Full wiring for the Settings scene (rules and presets persist through the database).
@@ -57,12 +60,14 @@ final class AppEnvironment {
     /// before the first window can appear, is where startup time goes.
     private static let signposter = OSSignposter(subsystem: "lk.dumindu.earmark", category: "Startup")
 
-    init() {
+    /// - Parameter prepared: the outcome of opening the database elsewhere (see ``openLibraryInBackground()``).
+    init(prepared: Result<AppDatabase, any Error>? = nil) {
         let launch = Self.signposter.beginInterval("AppEnvironment.init")
         defer { Self.signposter.endInterval("AppEnvironment.init", launch) }
-        let composition = Self.makeServices()
+        let composition = Self.makeServices(prepared: prepared)
         let services = composition.services
         startupFailure = composition.startupFailure
+        isOpeningLibrary = composition.isOpeningLibrary
         self.services = services
         var dependencies = composition.settingsDependencies
         dependencies.microphonePreviewErrors = { source in
@@ -82,7 +87,7 @@ final class AppEnvironment {
         shell = ShellModel(services: services)
         menuBar = MenuBarModel(services: services)
         activation = ActivationPolicyController(settings: services.settings)
-        guard startupFailure == nil else { return }
+        guard startupFailure == nil, !isOpeningLibrary else { return }
         menuBar.start()
         // The single shared model key became one key per use case; copy the old choice to file transcription once.
         let settingsStore = services.settings
@@ -176,6 +181,7 @@ final class AppEnvironment {
     /// Everything `init` needs from the composition.
     private struct Composition {
         var startupFailure: String?
+        var isOpeningLibrary = false
         var services: AppServices
         var settingsDependencies: SettingsDependencies
         var live: LiveRuntime?
@@ -200,7 +206,7 @@ final class AppEnvironment {
 
     // Keep the composition root's service ownership and wiring in one place.
     // swiftlint:disable:next function_body_length
-    private static func makeServices() -> Composition {
+    private static func makeServices(prepared: Result<AppDatabase, any Error>?) -> Composition {
         #if DEBUG
             if usesMocks {
                 let mocks = mockServices()
@@ -215,9 +221,15 @@ final class AppEnvironment {
             }
         #endif
         let database: AppDatabase
+        if prepared == nil, AppDatabase.needsMigration(at: databaseURL() ?? URL(fileURLWithPath: "/")) {
+            // The heavy part of launch: a backup copy of the whole library, then the migration. Show the window first.
+            let placeholder = AppServices.preview()
+            return Composition(
+                isOpeningLibrary: true, services: placeholder, settingsDependencies: .standalone(store: placeholder.settings))
+        }
         let opening = signposter.beginInterval("openDatabase")
         do {
-            database = try openDatabase()
+            database = try prepared?.get() ?? openDatabase()
             signposter.endInterval("openDatabase", opening)
         } catch {
             signposter.endInterval("openDatabase", opening)
@@ -495,11 +507,22 @@ final class AppEnvironment {
                 }))
     }
 
-    private static func openDatabase() throws -> AppDatabase {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-        guard let support else { throw AppError.persistence(reason: "Application Support is unavailable.") }
-        let url = support.appendingPathComponent("Earmark/earmark.sqlite")
+    private nonisolated static func databaseURL() -> URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("Earmark/earmark.sqlite")
+    }
+
+    private nonisolated static func openDatabase() throws -> AppDatabase {
+        guard let url = databaseURL() else { throw AppError.persistence(reason: "Application Support is unavailable.") }
         return try AppDatabase.open(at: url)
+    }
+
+    /// Opens the library (backup and migration included) on a background thread, then composes the ready environment.
+    static func openLibraryInBackground() async -> AppEnvironment {
+        let signpost = signposter.beginInterval("openLibraryInBackground")
+        let outcome = await Task.detached(priority: .userInitiated) { Result { try openDatabase() } }.value
+        signposter.endInterval("openLibraryInBackground", signpost)
+        return AppEnvironment(prepared: outcome)
     }
 
     #if DEBUG

@@ -53,10 +53,18 @@ struct EarmarkApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var environment = AppEnvironment()
 
+    /// Runs the pending migration off the main thread, then swaps the ready environment in.
+    private func finishOpeningLibrary() async {
+        guard environment.isOpeningLibrary else { return }
+        environment = await AppEnvironment.openLibraryInBackground()
+    }
+
     var body: some Scene {
         Window("Earmark", id: MainWindow.id) {
             if let message = environment.startupFailure {
                 LibraryRecoveryView(message: message) { environment = AppEnvironment() }
+            } else if environment.isOpeningLibrary {
+                OpeningLibraryView().task { Task { await finishOpeningLibrary() } }  // unstructured: closing the window must not cancel the migration
             } else {
                 ShellView(model: environment.shell)
                     .background(WorkspaceWindowChrome())
@@ -85,6 +93,8 @@ struct EarmarkApp: App {
         Window("", id: OnboardingWindow.id) {
             if let message = environment.startupFailure {
                 LibraryRecoveryView(message: message) { environment = AppEnvironment() }
+            } else if environment.isOpeningLibrary {
+                OpeningLibraryView()
             } else {
                 OnboardingWindowRoot(services: environment.services, router: environment.engineRouter)
                     .environment(\.accessibilityPolicyOverride, UITestConfiguration.accessibilityPolicy)
@@ -108,6 +118,8 @@ struct EarmarkApp: App {
         Settings {
             if let message = environment.startupFailure {
                 LibraryRecoveryView(message: message) { environment = AppEnvironment() }
+            } else if environment.isOpeningLibrary {
+                OpeningLibraryView()
             } else {
                 SettingsRootView(dependencies: environment.settingsDependencies)
                     .background(WorkspaceWindowChrome(isSettings: true))
@@ -119,8 +131,8 @@ struct EarmarkApp: App {
         }
 
         MenuBarExtra {
-            if environment.startupFailure != nil {
-                LibraryUnavailableMenu()
+            if environment.startupFailure != nil || environment.isOpeningLibrary {
+                LibraryUnavailableMenu(isOpening: environment.isOpeningLibrary)
             } else {
                 MenuBarHost(environment: environment).tint(DSColor.accent)
                     .environment(\.accessibilityPolicyOverride, UITestConfiguration.accessibilityPolicy)
@@ -282,14 +294,34 @@ private struct LibraryRecoveryView: View {
     }
 }
 
+/// Shown while a library update (backup, then migration) runs in the background.
+private struct OpeningLibraryView: View {
+    var body: some View {
+        VStack(spacing: DSSpacing.md) {
+            ProgressView().controlSize(.large)
+            Text("Opening library\u{2026}").font(DSTypography.headline)
+            Text("Earmark is updating your library. A backup is made first.")
+                .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(minWidth: 660, minHeight: 360)
+        .background(DSColor.contentBackground)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("startup.openingLibrary")
+    }
+}
+
 private struct LibraryUnavailableMenu: View {
+    var isOpening = false
     @Environment(\.openWindow) private var openWindow
     var body: some View {
         VStack(alignment: .leading, spacing: DSSpacing.md) {
-            Text("Library unavailable").font(DSTypography.headline)
-            Button("Open recovery") {
-                openWindow(id: MainWindow.id)
-                NSApplication.shared.activate()
+            Text(isOpening ? "Opening library\u{2026}" : "Library unavailable").font(DSTypography.headline)
+            if !isOpening {
+                Button("Open recovery") {
+                    openWindow(id: MainWindow.id)
+                    NSApplication.shared.activate()
+                }
             }
             Button("Quit Earmark") { NSApplication.shared.terminate(nil) }
         }.padding(DSSpacing.lg)

@@ -662,7 +662,7 @@ private struct EditorMoreMenu: View {
                 .disabled(model.actionsAreLocked)
             if let info = model.mediaFileInfo {
                 Divider()
-                Button("Show Recording in Finder (\(ByteCountFormatter.string(fromByteCount: info.bytes, countStyle: .file)))", systemImage: "folder") {
+                Button("Show Recording in Finder (\(ByteCountFormatter.string(fromByteCount: info.bytes, countStyle: .file)))", symbol: .folder) {
                     model.revealMediaInFinder()
                 }
                 .help(info.url.path)

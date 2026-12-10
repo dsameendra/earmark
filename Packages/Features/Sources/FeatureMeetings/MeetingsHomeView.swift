@@ -571,7 +571,7 @@ struct MeetingCard: View {
             if let videoFile {
                 Button(
                     "Show Video in Finder (\(ByteCountFormatter.string(fromByteCount: videoFile.bytes, countStyle: .file)))",
-                    systemImage: "folder"
+                    symbol: .folder
                 ) {
                     NSWorkspace.shared.activateFileViewerSelecting([videoFile.url])
                 }

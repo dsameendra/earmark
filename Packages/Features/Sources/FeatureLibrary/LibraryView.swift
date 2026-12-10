@@ -206,7 +206,7 @@ public struct LibraryView: View {
     private var grid: some View {
         ScrollView {
             LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: model.density.minimumCardWidth), spacing: DSSpacing.md)], spacing: DSSpacing.md, pinnedViews: [.sectionHeaders]
+                columns: [GridItem(.adaptive(minimum: model.density.minimumCardWidth), spacing: DSSpacing.md, alignment: .top)], spacing: DSSpacing.md, pinnedViews: [.sectionHeaders]
             ) {
                 ForEach(model.groups) { group in
                     Section {

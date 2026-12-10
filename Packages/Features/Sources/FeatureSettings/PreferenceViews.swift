@@ -262,6 +262,7 @@ struct MeetingsSettingsView: View {
                 LabeledContent("Audio and notes folder") {
                     Text(model.storageLocation.value.isEmpty ? (video.defaultFolder?.path ?? "Library default") : model.storageLocation.value)
                         .textSelection(.enabled).multilineTextAlignment(.trailing).foregroundStyle(DSColor.secondaryText)
+                        .lineLimit(3).truncationMode(.middle).fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("settings.meetings.recordingsPath")
                 }
             } header: {

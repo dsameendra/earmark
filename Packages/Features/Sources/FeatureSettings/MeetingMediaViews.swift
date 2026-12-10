@@ -14,6 +14,7 @@ struct MeetingVideoLocationSection: View {
                 Text(model.effectiveFolder?.path ?? "Earmark's own folder")
                     .textSelection(.enabled).multilineTextAlignment(.trailing)
                     .foregroundStyle(DSColor.secondaryText)
+                    .lineLimit(3).truncationMode(.middle).fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("settings.meetings.video.path")
             }
             HStack {

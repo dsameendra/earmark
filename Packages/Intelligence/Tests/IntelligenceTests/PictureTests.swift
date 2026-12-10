@@ -327,7 +327,7 @@ struct PicturePromptTests {
     @Test func withNoPictureThePromptIsTheOneItWasBefore() async throws {
         let request = try await run(ChatPictures())
         #expect(request.images.isEmpty && !request.user.contains("SCREEN TEXT"))
-        #expect(request.system.contains("Not stated in the transcript"))
+        #expect(request.system.contains(AnswerPolicy.generalMarker))
     }
 
     @Test func aSilentDropIsImpossibleForABackendWithNoImageInput() async throws {

@@ -4,6 +4,12 @@ Releases are listed newest first. The website carries the same history: https://
 
 ## 1.2.6 (unreleased)
 
+### Better chat answers
+- **Answers are formatted.** Chat answers (in the editor and in a meeting) and file summaries now show paragraphs, bullet and numbered lists, bold and italic, code and headings instead of raw dashes and asterisks. Text stays selectable, Copy on an answer copies clean text (Copy as Markdown is in its menu), and half-written answers do not jump while they stream. Links are shown only if they are `https` and ask before opening.
+- **A question the transcript does not answer is no longer a dead end.** The transcript still comes first and is the only source of anything quoted or timestamped. If it does not say (for example, who proposed an idea), the answer says so in one sentence and then adds a short paragraph labelled "General knowledge, not from this transcript", written to be honest about uncertainty and to name sources, papers or authors only when the model is confident. Source chips (timestamps) appear only for what the transcript says, never for the general-knowledge part. This applies to Apple Intelligence, Claude API, OpenAI API, Claude Code and Codex. Apple Intelligence's small model is held to a stricter rule: it states a general fact only when it passes its own certainty checks, otherwise it says "I'm not sure" and suggests choosing another provider in Settings; its label adds "May be wrong, check it". It also no longer talks about itself.
+- **Summaries are unchanged**: they still use only the transcript, your notes and your files.
+- **Privacy is unchanged.** Nothing new is sent to a provider: still only transcript text, notes and your question, and only to the provider you chose and agreed to.
+
 ### Export
 - **Video can now be exported.** The Export sheet has a Video item that saves the recording itself (the file as it was recorded or imported, not re-encoded) into the folder or zip. It is off unless you choose it, the Meeting pack preset leaves it unchecked, and the new Video only preset selects just the video. The size is shown before you export, a zip over 1 GB of video is warned about, free space is checked first, and a folder on the same disk is copied instantly. You can also save the captions as a .srt file beside it (never burned in). It is greyed out with the reason when there is no video: no recording, audio only, or media missing. Cancelling or a failure leaves nothing behind.
 

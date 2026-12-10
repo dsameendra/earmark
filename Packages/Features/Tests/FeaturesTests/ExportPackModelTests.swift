@@ -37,6 +37,13 @@ private enum PackModelFixture {
         CGImageDestinationFinalize(destination)
     }
 
+    /// A file standing in for a recording (the model only plans and copies it).
+    static func media(_ root: URL, kind: PackMedia.Kind = .video, bytes: Int = 40_000) throws -> PackMedia {
+        let url = root.appendingPathComponent(kind == .video ? "call.mov" : "call.m4a")
+        try Data(count: bytes).write(to: url)
+        return PackMedia(kind: kind, url: url, bytes: Int64(bytes))
+    }
+
     static func deck(_ root: URL, origin: PackSlideOrigin, title: String, count: Int) throws -> PackDeck {
         let id = AttachmentID()
         let folder = root.appendingPathComponent(id.rawValue.uuidString, isDirectory: true)
@@ -45,7 +52,9 @@ private enum PackModelFixture {
         return PackDeck(id: id, origin: origin, title: title, kind: .images, location: folder, pageCount: count)
     }
 
-    static func meeting(title: String = "Release planning", notes: String? = "# Decisions\n\n- Ship on Thursday", decks: [PackDeck] = []) -> PackMeeting {
+    static func meeting(
+        title: String = "Release planning", notes: String? = "# Decisions\n\n- Ship on Thursday", decks: [PackDeck] = [], media: PackMediaStatus = .none
+    ) -> PackMeeting {
         let speakers = [Speaker(name: "Priya", colorHex: "#1E88E5"), Speaker(name: "Sam", colorHex: "#E53935")]
         let transcript = Transcript(title: title, source: .meeting, duration: 2820, speakers: speakers, createdAt: now)
         let segments = [
@@ -61,7 +70,7 @@ private enum PackModelFixture {
         ]
         return PackMeeting(
             document: TranscriptDocument(transcript: transcript, segments: segments), date: now, notes: notes, notesUpdatedAt: now,
-            summaryBy: notes == nil ? nil : "Apple Intelligence · on this Mac", chat: chat, decks: decks)
+            summaryBy: notes == nil ? nil : "Apple Intelligence · on this Mac", chat: chat, decks: decks, media: media)
     }
 
     @MainActor static func model(
@@ -90,6 +99,92 @@ private enum PackModelFixture {
         #expect(!model.isIncluded(.notes))
         #expect(model.plan?.files.map(\.path).contains { $0.contains("Notes") } == false)
         #expect(model.plan?.files.isEmpty == false)
+    }
+
+    // MARK: Video (SCR-034)
+
+    @Test func videoIsListedButOffByDefaultAndInNoDefaultPlan() async throws {
+        let root = try PackModelFixture.scratch()
+        let model = PackModelFixture.model([PackModelFixture.meeting(media: .file(try PackModelFixture.media(root)))])
+        await model.start()
+        #expect(model.availability[.video]?.isAvailable == true)
+        #expect(!model.isIncluded(.video))
+        #expect(model.plan?.files.contains { $0.kind == .video } == false)
+        model.set(.video, included: true)
+        await model.refreshPlan()
+        #expect(model.plan?.files.contains { $0.kind == .video } == true)
+        #expect(model.summaryLine.contains("files"))
+    }
+
+    @Test func videoOnlyPresetSelectsOnlyTheVideoAndMeetingPackPutsItBackOff() async throws {
+        let root = try PackModelFixture.scratch()
+        let model = PackModelFixture.model([PackModelFixture.meeting(media: .file(try PackModelFixture.media(root)))])
+        await model.start()
+        model.choices.container = .zip
+        model.apply(.videoOnly)
+        await model.refreshPlan()
+        #expect(model.choices.included == [.video])
+        #expect(model.choices.container == .folder)
+        #expect(model.plan?.files.map(\.kind) == [.video])
+        #expect(model.plan?.isSingleFile == true)
+        model.apply(.meetingPack)
+        #expect(!model.choices.included.contains(.video))
+        #expect(model.choices.included.contains(.transcript))
+    }
+
+    @Test func videoIsDisabledWithTheRightReasonAndVideoOnlyFollows() async throws {
+        let root = try PackModelFixture.scratch()
+        let cases: [(PackMediaStatus, String)] = [
+            (.none, "No recording"), (.missing, "Media missing"),
+            (.file(try PackModelFixture.media(root, kind: .audio)), "Audio only"),
+        ]
+        for (media, prefix) in cases {
+            let model = PackModelFixture.model([PackModelFixture.meeting(media: media)])
+            await model.start()
+            #expect(model.availability[.video]?.isAvailable == false)
+            #expect(model.availability[.video]?.text.hasPrefix(prefix) == true)
+            #expect(model.unavailableReason(.videoOnly)?.hasPrefix(prefix) == true)
+            model.set(.video, included: true)
+            #expect(!model.isIncluded(.video))
+            model.apply(.videoOnly)
+            #expect(model.choices.included == ExportPackItem.defaults)
+            #expect(model.unavailableReason(.meetingPack) == nil)
+        }
+    }
+
+    @Test func aLargeVideoInAZipWarnsButNotInAFolder() async throws {
+        let root = try PackModelFixture.scratch()
+        var policy = PackModelFixture.policy
+        policy.largeVideoBytes = 1000
+        let model = PackModelFixture.model([PackModelFixture.meeting(media: .file(try PackModelFixture.media(root)))], policy: policy)
+        await model.start()
+        model.apply(.videoOnly)
+        await model.refreshPlan()
+        #expect(model.videoWarning == nil)
+        model.choices.container = .zip
+        await model.refreshPlan()
+        #expect(model.videoWarning?.contains("40 KB") == true)
+    }
+
+    @Test func videoIsNeverRememberedAndExportsTheCopy() async throws {
+        let root = try PackModelFixture.scratch()
+        let out = try PackModelFixture.scratch()
+        let settings = InMemorySettingsStore()
+        let video = try PackModelFixture.media(root)
+        let model = PackModelFixture.model([PackModelFixture.meeting(media: .file(video))], settings: settings, destination: out)
+        await model.start()
+        model.apply(.videoOnly)
+        await model.refreshPlan()
+        model.export()
+        await model.waitUntilDone()
+        #expect(model.phase == .finished)
+        let saved = try FileManager.default.contentsOfDirectory(atPath: out.path)
+        #expect(saved == ["Release planning - Recording.mov"])
+        let stored = await settings.value(for: SettingsKey.exportPackChoices, as: ExportPackChoices.self)
+        #expect(stored?.included.contains(.video) == false)
+        let next = PackModelFixture.model([PackModelFixture.meeting(media: .file(video))], settings: settings)
+        await next.start()
+        #expect(!next.isIncluded(.video))
     }
 
     @Test func choosingFewerItemsShrinksThePlanAndTheSummary() async throws {
@@ -342,6 +437,21 @@ private struct StubFiles: AttachmentFileManaging {
             several.choices.container = .zip
             await several.refreshPlan()
             try render(ExportPackSheet(model: several) {}, size: CGSize(width: 640, height: 900), dark: dark, to: "export-several")
+
+            let big = PackMedia(kind: .video, url: root.appendingPathComponent("lecture.mov"), bytes: 3_400_000_000)
+            let withVideo = PackModelFixture.model([PackModelFixture.meeting(decks: [added], media: .file(big))])
+            await withVideo.start()
+            withVideo.set(.video, included: true)
+            withVideo.choices.videoCaptions = true
+            withVideo.choices.container = .zip
+            await withVideo.refreshPlan()
+            try render(ExportPackSheet(model: withVideo) {}, size: CGSize(width: 640, height: 900), dark: dark, to: "export-video-zip")
+
+            let audio = PackModelFixture.model([
+                PackModelFixture.meeting(media: .file(PackMedia(kind: .audio, url: root.appendingPathComponent("a.m4a"), bytes: 900_000)))
+            ])
+            await audio.start()
+            try render(ExportPackSheet(model: audio) {}, size: CGSize(width: 640, height: 900), dark: dark, to: "export-video-audio-only")
         }
         #expect(true)
     }

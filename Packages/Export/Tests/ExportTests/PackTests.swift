@@ -127,7 +127,7 @@ private final class TaskBox: @unchecked Sendable {
     @Test func emptyAndOldValuesDecodeToDefaults() throws {
         let empty = try JSONDecoder().decode(ExportPackChoices.self, from: Data("{}".utf8))
         #expect(empty == ExportPackChoices())
-        #expect(empty.included == Set(ExportPackItem.allCases))
+        #expect(empty.included == ExportPackItem.defaults)
         #expect(empty.chatIncludePictures == false)
         let partial = try JSONDecoder().decode(ExportPackChoices.self, from: Data(#"{"container":"zip","notesFormat":"pdf","futureField":1}"#.utf8))
         #expect(partial.container == .zip)

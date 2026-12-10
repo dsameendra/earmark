@@ -107,6 +107,54 @@ public final class ExportPackModel {
         return nil
     }
 
+    // MARK: Presets (SCR-034)
+
+    public enum Preset: String, CaseIterable, Sendable {
+        /// Everything except the video.
+        case meetingPack
+        /// Only the recording's video.
+        case videoOnly
+
+        public var title: String {
+            switch self {
+            case .meetingPack: "Meeting pack"
+            case .videoOnly: "Video only"
+            }
+        }
+    }
+
+    /// Why a preset cannot be used for these meetings; nil when it can.
+    public func unavailableReason(_ preset: Preset) -> String? {
+        switch preset {
+        case .meetingPack: return nil
+        case .videoOnly:
+            if isLoading { return "Loading" }
+            let video = availability[.video] ?? .unavailable(reason: "Loading")
+            return video.isAvailable ? nil : video.text
+        }
+    }
+
+    public func apply(_ preset: Preset) {
+        guard unavailableReason(preset) == nil else { return }
+        switch preset {
+        case .meetingPack:
+            // The video is listed but stays unchecked: it can be many gigabytes.
+            choices.included = ExportPackItem.defaults
+            choices.videoCaptions = false
+        case .videoOnly:
+            choices.included = [.video]
+            choices.videoCaptions = false
+            // A video is already compressed: a zip only costs time, so the copy goes straight into a folder.
+            choices.container = .folder
+        }
+    }
+
+    /// A warning under the preview when the plan holds a lot of video for a zip, in the user's words.
+    public var videoWarning: String? {
+        guard let plan, plan.warnsLargeVideoZip else { return nil }
+        return "The video is \(PackSize.text(plan.videoBytes)). A zip of this size is slow to make and to open, and needs that much free space. Folder copies it directly and is usually instant on the same disk."
+    }
+
     public var canExport: Bool { phase == .choosing && !(plan?.isEmpty ?? true) && planError == nil }
 
     public var chatMessages: [PackChatMessage] { meetings.first?.chat ?? [] }
@@ -126,7 +174,12 @@ public final class ExportPackModel {
         isLoading = true
         if let settings {
             remember = await settings.value(for: SettingsKey.exportPackRemember, as: Bool.self) ?? true
-            if remember, let saved = await settings.value(for: SettingsKey.exportPackChoices, as: ExportPackChoices.self) { choices = saved }
+            if remember, let saved = await settings.value(for: SettingsKey.exportPackChoices, as: ExportPackChoices.self) {
+                choices = saved
+                // A video is never switched on by something remembered: it is a large, deliberate choice each time.
+                choices.included.remove(.video)
+                choices.videoCaptions = false
+            }
         }
         meetings = await load()
         if let view = viewOptions {
@@ -254,7 +307,10 @@ public final class ExportPackModel {
     /// Names, places and the chat selection are never remembered.
     private func rememberChoices() async {
         guard remember, let settings else { return }
-        await settings.set(choices, for: SettingsKey.exportPackChoices)
+        var saved = choices
+        saved.included.remove(.video)
+        saved.videoCaptions = false
+        await settings.set(saved, for: SettingsKey.exportPackChoices)
     }
 
     // MARK: Copy and share (one transcript)

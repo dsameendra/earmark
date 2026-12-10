@@ -31,7 +31,7 @@ public struct ExportPackRunner: Sendable {
         do { try fm.createDirectory(at: parent, withIntermediateDirectories: true) } catch {
             throw PackError.cannotWrite("The folder \(parent.lastPathComponent) cannot be used.")
         }
-        let needed = plan.container == .zip && !plan.isSingleFile ? plan.estimatedBytes * 2 : plan.estimatedBytes
+        let needed = neededBytes(plan, parent: parent)
         if let free = freeSpace(parent), free < needed {
             let volume = (try? parent.resourceValues(forKeys: [.volumeNameKey]))?.volumeName ?? "this disk"
             throw PackError.notEnoughRoom(needed: needed, available: free, volume: volume)
@@ -39,10 +39,12 @@ public struct ExportPackRunner: Sendable {
         Self.sweepStaleStaging(in: parent, now: policy.now)
         let staging = parent.appendingPathComponent("\(Self.stagingPrefix)\(UUID().uuidString)", isDirectory: true)
         var zipTemp: URL?
+        // Videos a zip reads straight from their files instead of staging a copy.
+        var direct: [String: PackMedia] = [:]
         do {
             try fm.createDirectory(at: staging, withIntermediateDirectories: true)
             var skipped: [PackSkip] = []
-            let written = try await writeFiles(plan, staging: staging, skipped: &skipped, progress: progress)
+            let written = try await writeFiles(plan, staging: staging, skipped: &skipped, direct: &direct, progress: progress)
             // Every file unreadable: no empty folder, archive or file named like a result.
             guard !written.isEmpty else { throw PackError.nothingReadable }
             let result: PackResult
@@ -54,11 +56,11 @@ public struct ExportPackRunner: Sendable {
             } else if plan.container == .zip {
                 let temp = parent.appendingPathComponent("\(Self.stagingPrefix)\(UUID().uuidString).zip")
                 zipTemp = temp
-                try await zip(written, from: staging, root: plan.rootName, to: temp, progress: progress, plan: plan)
+                try await zip(written, from: staging, direct: direct, root: plan.rootName, to: temp, progress: progress, plan: plan)
                 let target = unique(plan.rootName + ".zip", in: parent)
                 try fm.moveItem(at: temp, to: parent.appendingPathComponent(target))
                 zipTemp = nil
-                let bytes = Self.size(of: staging)
+                let bytes = Self.size(of: staging) + direct.values.reduce(Int64(0)) { $0 + $1.bytes }
                 try? fm.removeItem(at: staging)
                 var r = makeResult(parent.appendingPathComponent(target), plan, written, skipped, staging: nil, bytesFrom: nil)
                 r.bytes = bytes
@@ -99,15 +101,28 @@ public struct ExportPackRunner: Sendable {
 
     // MARK: Steps
 
-    private func writeFiles(_ plan: PackPlan, staging: URL, skipped: inout [PackSkip], progress: @escaping @Sendable (PackProgress) -> Void) async throws -> [String] {
+    private func writeFiles(_ plan: PackPlan, staging: URL, skipped: inout [PackSkip], direct: inout [String: PackMedia], progress: @escaping @Sendable (PackProgress) -> Void) async throws -> [String] {
         let fm = FileManager.default
-        let total = Double(max(1, plan.estimatedBytes + Int64(plan.files.count)))
+        let inZip = plan.container == .zip && !plan.isSingleFile
+        // A zip reads its video from the original file, so the first phase only does the small files.
+        let first = inZip ? plan.files.filter { $0.kind != .video } : plan.files
+        let phase = inZip && first.count != plan.files.count ? 0.1 : 1.0
+        let total = Double(max(1, first.reduce(Int64(0)) { $0 + $1.estimatedBytes } + Int64(plan.files.count)))
         var doneWeight = 0.0
         var written: [String] = []
         let count = plan.files.count
         let pictureNames = chatPictureNames(plan)
         for (offset, file) in plan.files.enumerated() {
             try Task.checkCancellation()
+            if inZip, file.kind == .video, case .video(let index) = file.work {
+                if let media = plan.meetings[index].video, fm.isReadableFile(atPath: media.url.path) {
+                    direct[file.path] = media
+                    written.append(file.path)
+                } else {
+                    skipped.append(PackSkip(path: file.path, reason: "The video could not be found, so it was not saved."))
+                }
+                continue
+            }
             let weight = Double(file.estimatedBytes + 1)
             let base = doneWeight
             let step = offset + 1
@@ -115,7 +130,7 @@ public struct ExportPackRunner: Sendable {
                 progress(
                     PackProgress(
                         step: step, stepCount: count, item: file.item, path: file.path, detail: detail,
-                        fraction: min(0.99, (base + weight * inner) / total)))
+                        fraction: min(0.99, phase * (base + weight * inner) / total)))
             }
             report(nil, 0)
             let url = staging.appendingPathComponent(file.path)
@@ -182,6 +197,17 @@ public struct ExportPackRunner: Sendable {
             return missing
         case .slidePictures(let deck):
             if try !PackSlides.writePicture(deck, to: url) { return ["slide"] }
+        case .video(let index):
+            guard let media = plan.meetings[index].video, PackVideo.isReadable(media) else { return [] }
+            try PackVideo.copy(media, to: url) { done, total in
+                let text = "Copying the video, \(PackSize.text(done)) of \(PackSize.text(total))"
+                report(text, total > 0 ? Double(done) / Double(total) : 1)
+            }
+        case .videoCaptions:
+            var options = choices.transcript
+            options.format = .srt
+            guard case .videoCaptions(let index) = file.work else { return [] }
+            try await exporter.export(plan.meetings[index].document, options: options).data.write(to: url, options: .atomic)
         }
         return []
     }
@@ -201,15 +227,35 @@ public struct ExportPackRunner: Sendable {
     }
 
     private func zip(
-        _ files: [String], from staging: URL, root: String, to url: URL, progress: @escaping @Sendable (PackProgress) -> Void, plan: PackPlan
+        _ files: [String], from staging: URL, direct: [String: PackMedia], root: String, to url: URL, progress: @escaping @Sendable (PackProgress) -> Void, plan: PackPlan
     ) async throws {
         let archive = try Archive(url: url, accessMode: .create)
+        // The small files are done (10%); the video, if any, takes the rest by bytes.
+        let hasDirect = !direct.isEmpty
+        let allBytes = max(1, direct.values.reduce(Int64(0)) { $0 + $1.bytes })
+        var videoDone: Int64 = 0
+        var floor = 0.1
         for (offset, path) in files.enumerated() {
             try Task.checkCancellation()
+            if let media = direct[path] {
+                let before = videoDone
+                let step = plan.files.firstIndex { $0.path == path }.map { $0 + 1 } ?? plan.files.count
+                try PackVideo.addToArchive(media, as: "\(root)/\(path)", in: archive) { done, total in
+                    let all = Double(before + done) / Double(allBytes)
+                    progress(
+                        PackProgress(
+                            step: step, stepCount: plan.files.count, item: .video, path: path,
+                            detail: "Adding the video to the .zip, \(PackSize.text(done)) of \(PackSize.text(total))",
+                            fraction: min(0.99, 0.1 + 0.89 * all)))
+                }
+                videoDone += media.bytes
+                floor = min(0.99, 0.1 + 0.89 * Double(videoDone) / Double(allBytes))
+                continue
+            }
             progress(
                 PackProgress(
                     step: plan.files.count, stepCount: plan.files.count, item: plan.files.last?.item ?? .transcript, path: path,
-                    detail: "Adding to the .zip, file \(offset + 1) of \(files.count)", fraction: 0.99))
+                    detail: "Adding to the .zip, file \(offset + 1) of \(files.count)", fraction: hasDirect ? floor : 0.99))
             let ext = (path as NSString).pathExtension.lowercased()
             let packed = ["pdf", "png", "jpg", "jpeg", "docx"].contains(ext)
             try archive.addEntry(with: "\(root)/\(path)", fileURL: staging.appendingPathComponent(path), compressionMethod: packed ? .none : .deflate)
@@ -217,6 +263,30 @@ public struct ExportPackRunner: Sendable {
     }
 
     // MARK: Helpers
+
+    /// Space the export needs at `parent`. A zip is built from a staged copy of the small files plus the archive, so they count
+    /// twice; its video is read from the original, so it counts once. A folder copies the video, except on the same volume where
+    /// a clone costs nothing.
+    private func neededBytes(_ plan: PackPlan, parent: URL) -> Int64 {
+        let video = plan.videoBytes
+        let rest = plan.estimatedBytes - video
+        if plan.isSingleFile || plan.container == .folder {
+            let clones = plan.files.filter { $0.kind == .video }.allSatisfy { file in
+                guard case .video(let index) = file.work, let media = plan.meetings[index].video else { return false }
+                return Self.canClone(media.url, to: parent)
+            }
+            return clones ? rest : plan.estimatedBytes
+        }
+        return rest * 2 + video
+    }
+
+    static func canClone(_ source: URL, to parent: URL) -> Bool {
+        let keys: Set<URLResourceKey> = [.volumeIdentifierKey, .volumeSupportsFileCloningKey]
+        guard let a = try? source.resourceValues(forKeys: keys), let b = try? parent.resourceValues(forKeys: keys),
+            let idA = a.volumeIdentifier as? NSObject, let idB = b.volumeIdentifier as? NSObject
+        else { return false }
+        return idA.isEqual(idB) && b.volumeSupportsFileCloning == true
+    }
 
     private func makeResult(_ location: URL, _ plan: PackPlan, _ written: [String], _ skipped: [PackSkip], staging: URL?, bytesFrom: URL?) -> PackResult {
         var byItem: [ExportPackItem: Int] = [:]

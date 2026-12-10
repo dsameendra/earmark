@@ -54,7 +54,13 @@ final class AppEnvironment {
     /// The Apple-aware router, shared with onboarding so its model recommendations match what live and dictation will use.
     let engineRouter: any EngineRouter
 
+    /// Launch intervals for Instruments (Points of Interest / os_signpost): the composition, which runs on the main thread
+    /// before the first window can appear, is where startup time goes.
+    private static let signposter = OSSignposter(subsystem: "lk.dumindu.earmark", category: "Startup")
+
     init() {
+        let launch = Self.signposter.beginInterval("AppEnvironment.init")
+        defer { Self.signposter.endInterval("AppEnvironment.init", launch) }
         let composition = Self.makeServices()
         let services = composition.services
         startupFailure = composition.startupFailure
@@ -218,7 +224,12 @@ final class AppEnvironment {
             }
         #endif
         let database: AppDatabase
-        do { database = try openDatabase() } catch {
+        let opening = signposter.beginInterval("openDatabase")
+        do {
+            database = try openDatabase()
+            signposter.endInterval("openDatabase", opening)
+        } catch {
+            signposter.endInterval("openDatabase", opening)
             AppLog.logger("AppEnvironment").error("Library could not be opened: \(String(describing: error), privacy: .public)")
             let recoveryServices = AppServices.preview()
             return Composition(

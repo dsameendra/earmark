@@ -156,6 +156,14 @@ extension TranscriptEditorModel {
         ConnectionGapSpan.placement(of: connectionGaps, rowStarts: rowStarts)
     }
 
+    /// The same placement, built lazily: most transcripts have no connection gap, and then the row starts (one entry per
+    /// row, 10,000 rows in a long recording) are never collected. The list calls this on every body evaluation.
+    func gapPlacement<Rows: Collection>(of rows: Rows, start: (Rows.Element) -> TimeInterval) -> [Int: [ConnectionGapSpan]] {
+        let gaps = connectionGaps
+        guard !gaps.isEmpty else { return [:] }
+        return ConnectionGapSpan.placement(of: gaps, rowStarts: rows.map(start))
+    }
+
     /// "Show the Gap": scrolls to the newest gap and puts the playhead where the call returned. Returns whether there is one.
     @discardableResult
     public func showLatestGap() -> Bool {

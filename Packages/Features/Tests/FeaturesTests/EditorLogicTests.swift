@@ -260,12 +260,11 @@ import Testing
     }
 
     @MainActor @Test func typingNeverWaitsForPersistence() async {
-        let (model, _) = await Fixtures.model(persistDelay: .seconds(30))
-        let clock = ContinuousClock()
-        let elapsed = clock.measure {
-            for i in 0..<50 { model.editText(model.segments[0].id, to: "typing \(i)") }
-        }
-        #expect(elapsed < .milliseconds(500))  // 50 edits, none waiting on the repository
+        let (model, repo) = await Fixtures.model(persistDelay: .seconds(30))
+        // Each edit is synchronous on the main actor and the repository takes 30 s per save, so finishing the loop at all
+        // proves no edit waits for it; the store has not been written yet either.
+        for i in 0..<50 { model.editText(model.segments[0].id, to: "typing \(i)") }
+        #expect(await repo.replaceCalls == 0, "nothing was persisted while typing")
         #expect(model.segments[0].text == "typing 49")
         await model.flush()
     }

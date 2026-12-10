@@ -11,7 +11,7 @@ let package = Package(
         .package(path: "../ModelStore"),
         .package(path: "../SpeechNative"),
         .package(url: "https://github.com/argmaxinc/argmax-oss-swift.git", from: "1.1.1"),
-        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.4", traits: ["Diarizer"]),
+        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.5", traits: ["Diarizer"]),
     ],
     targets: [
         .target(

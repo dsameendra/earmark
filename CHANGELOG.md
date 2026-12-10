@@ -11,6 +11,9 @@ Releases are listed newest first. The website carries the same history: https://
 - **Honest about space.** Removed files go to the Trash, so the space comes back when you empty it; the log says "moved to the Trash", not "freed". On a disk with no Trash, cleanup skips the files and offers to delete them for good only if you agree. Cleanup runs when Earmark opens and then once a day, quietly in the background and never during a meeting. Clean Up Now runs it at once. Settings shows the last run.
 - **A removed video says so.** The transcript shows "Video removed to save space" (or "Recording removed to save space") instead of "Media file not found", with no Relink button.
 
+### Export
+- **Video can now be exported.** The Export sheet has a Video item that saves the recording itself (the file as it was recorded or imported, not re-encoded) into the folder or zip. It is off unless you choose it, the Meeting pack preset leaves it unchecked, and the new Video only preset selects just the video. The size is shown before you export, a zip over 1 GB of video is warned about, free space is checked first, and a folder on the same disk is copied instantly. You can also save the captions as a .srt file beside it (never burned in). It is greyed out with the reason when there is no video: no recording, audio only, or media missing. Cancelling or a failure leaves nothing behind.
+
 ## 1.2.5
 
 ### Claude Code and Codex are available

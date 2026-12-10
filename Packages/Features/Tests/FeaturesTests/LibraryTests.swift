@@ -53,6 +53,27 @@ private func item(
         #expect(library.groupsComputations == afterFirstRead + 2)
     }
 
+    @Test func typingInSearchDoesNotRefetchTheWholeLibraryForFilterOptions() async {
+        let items = (0..<50).map { item("note \($0)", speakers: ["Ann"], tags: ["t\($0 % 3)"]) }
+        let (library, repo) = makeModel(items)
+        await library.start()
+        library.searchText = "n"
+        await library.refresh()  // first narrowed load builds the options from the whole library
+        let afterFirstSearch = await repo.listCallCount
+        for text in ["no", "not", "note", "note 1"] {
+            library.searchText = text
+            await library.refresh()
+        }
+        let afterTyping = await repo.listCallCount
+        // One list per keystroke for the results, none extra for the facets (before: two per keystroke).
+        #expect(afterTyping - afterFirstSearch == 4)
+        #expect(library.availableTags == ["t0", "t1", "t2"], "options still come from the whole library")
+        #expect(library.availableSpeakers == ["Ann"])
+        // A data change rebuilds them.
+        await library.addTag("fresh", to: [items[0].id])
+        #expect(library.availableTags.contains("fresh"))
+    }
+
     @Test func filtersByEveryDimension() async {  // LIB-AC-01
         let folder = FolderID()
         let a = item("a", source: .file, duration: 120, languages: ["en"], speakers: ["Ann"], tags: ["x"], folder: folder)

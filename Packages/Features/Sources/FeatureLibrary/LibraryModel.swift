@@ -196,7 +196,8 @@ public final class LibraryModel {
     /// Runs `start()` the first time and `reload()` afterwards (used by the view's query-change task).
     public func refresh() async {
         if hasStarted {
-            await reload()
+            // The query changed, not the data: the tag/speaker/language options stay as they were.
+            await reload(keepingFacets: true)
         } else {
             hasStarted = true
             await start()
@@ -204,7 +205,11 @@ public final class LibraryModel {
     }
 
     /// Reloads the list. A non-empty search uses full-text hits for snippets (LIB-AC-02).
-    public func reload() async {
+    public func reload() async { await reload(keepingFacets: false) }
+
+    /// - Parameter keepingFacets: the data did not change (only the search or filters did), so the filter options built
+    ///   from the whole library are reused instead of fetching the whole library again.
+    private func reload(keepingFacets: Bool) async {
         let query = currentQuery
         do {
             let result = try await transcripts.list(query)
@@ -219,19 +224,30 @@ public final class LibraryModel {
             items = result
             selection.formIntersection(Set(result.map(\.id)))
             errorMessage = nil
-            await loadFacets(from: result)
+            await loadFacets(from: result, reusingCache: keepingFacets)
         } catch {
             errorMessage = String(describing: error)
         }
         isLoading = false
     }
 
-    private func loadFacets(from current: [Transcript]) async {
-        var source = current
-        if isNarrowed, let all = try? await transcripts.list(LibraryQuery(deletedOnly: mode == .recentlyDeleted)) { source = all }
+    /// The filter options come from the whole library, not just the narrowed list. They are built once per data change: a
+    /// keystroke in the search field narrows the list without re-fetching every transcript.
+    private func loadFacets(from current: [Transcript], reusingCache: Bool) async {
+        if isNarrowed {
+            if reusingCache, facetsAreCurrent { return }
+            guard let all = try? await transcripts.list(LibraryQuery(deletedOnly: mode == .recentlyDeleted)) else { return }
+            applyFacets(from: all)
+        } else {
+            applyFacets(from: current)
+        }
+    }
+
+    private func applyFacets(from source: [Transcript]) {
         availableTags = Array(Set(source.flatMap(\.tags))).sorted()
         availableSpeakers = Array(Set(source.flatMap { $0.speakers.map(\.name) })).sorted()
         availableLanguages = Array(Set(source.flatMap(\.languages))).sorted()
+        facetsAreCurrent = true
     }
 
     // MARK: Layout & retention (LIB-AC-04, LIB-AC-08)
@@ -584,6 +600,8 @@ public final class LibraryModel {
     @ObservationIgnored private var groupsCache: (stamp: Int, day: Date, groups: [LibraryGroup])?
     /// How many times the groups were actually rebuilt (tests prove the cache with it).
     @ObservationIgnored public private(set) var groupsComputations = 0
+    /// Whether the tag/speaker/language options match the library as it is now (cleared by every data reload).
+    @ObservationIgnored private var facetsAreCurrent = false
 
     public func setGrouping(_ value: LibraryGrouping) async {
         grouping = value

@@ -692,8 +692,14 @@ final class EarmarkUITests: XCTestCase {
         for id in ["settings.meetings.video.reveal", "settings.meetings.video.choose"] {
             XCTAssertTrue(window.buttons[id].exists, "\(id) exists")
         }
-        let toggle = window.switches["settings.meetings.cleanup.enabled"]
-        if !toggle.exists { window.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: -2000) }
+        let toggle = window.descendants(matching: .any)["settings.meetings.cleanup.enabled"].firstMatch
+        // The cleanup section sits below the video folder: scroll the settings form in steps until the switch is on screen.
+        window.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: 4000)  // back to the top: the section is under the video folder
+        Thread.sleep(forTimeInterval: 0.4)
+        for _ in 0..<10 where !toggle.exists || !toggle.isHittable {
+            window.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: -150)
+            Thread.sleep(forTimeInterval: 0.3)
+        }
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
         XCTAssertEqual("\(toggle.value ?? "")", "0", "cleanup is off by default")
         XCTAssertFalse(window.buttons["settings.meetings.cleanup.now"].isEnabled, "Clean Up Now waits for cleanup to be on")

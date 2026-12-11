@@ -226,6 +226,10 @@ final class AppEnvironment {
                 settings.captureFeatures = mocks.captureFeatures
                 settings.intelligence = mocks.workspace.intelligence
                 settings.aiProviders = mocks.workspace.aiProviders
+                // The cleanup section of Settings, Meetings is only shown with a service: give the mock app an empty one.
+                settings.mediaCleanup = MediaCleanupService(
+                    settings: mocks.settings, transcripts: mocks.transcripts, meetings: mocks.meetings,
+                    media: mocks.media ?? InMemoryMedia(items: []), roots: { [] })
                 return Composition(services: mocks, settingsDependencies: settings)
             }
         #endif

@@ -30,6 +30,7 @@ public final class SettingsEnvironment {
     public let translation: TranslationSettingsModel
     public let exportDefaults: ExportDefaultsModel
     public let storage: StorageSettingsModel
+    public let obsidian: ObsidianSettingsModel
     public let shortcuts: ShortcutsModel
     public let permissions: PermissionsSettingsModel
     public let voiceProfiles: VoiceProfilesModel
@@ -82,6 +83,7 @@ public final class SettingsEnvironment {
         storage = StorageSettingsModel(
             store: deps.store, models: deps.models, transcripts: deps.transcripts, purger: deps.mediaPurger, clearCaches: deps.clearCaches,
             thumbnails: deps.thumbnails)
+        obsidian = ObsidianSettingsModel(store: deps.store)
         shortcuts = ShortcutsModel(
             store: deps.store, hotkeys: deps.hotkeys, diagnostics: deps.hotkeyDiagnostics, retryRegistration: deps.retryHotkeys)
         permissions = PermissionsSettingsModel(service: deps.permissions)
@@ -277,6 +279,7 @@ public struct SettingsRootView: View {
         case .translation: TranslationSettingsView(model: environment.translation, models: environment.modelManager)
         case .exportDefaults: ExportDefaultsView(model: environment.exportDefaults)
         case .storage: StorageSettingsView(model: environment.storage)
+        case .obsidian: ObsidianSettingsView(model: environment.obsidian)
         case .keyboardShortcuts: ShortcutsSettingsView(model: environment.shortcuts)
         case .privacyPermissions: PrivacySettingsView(model: environment.permissions, voiceProfiles: environment.voiceProfiles)
         }

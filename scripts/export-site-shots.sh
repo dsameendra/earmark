@@ -14,8 +14,8 @@ for test in json.load(open(tmp + "/raw/manifest.json")):
     for a in test.get("attachments", []):
         shutil.copy(f"{tmp}/raw/{a['exportedFileName']}", f"{tmp}/png/{a['suggestedHumanReadableName'].split('_')[0]}.png")
 PY
-# The 1.2.6 UI-test run predates the Meetings toolbar fix (Detect meetings button), so the two Meetings captures still show the old Detection menu:
-# recapture them from a build that includes it before the next release.
+
+
 out=docs/assets/screens; mkdir -p "$out"
 # name:attachment
 while IFS=: read -r name src; do

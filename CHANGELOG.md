@@ -2,13 +2,23 @@
 
 Releases are listed newest first. The website carries the same history: https://dsameendra.github.io/earmark/changelog.html
 
-## 1.2.6 (unreleased)
+## 1.2.6
+
+Earmark 1.2.6 adds video export, a place of your choice for meeting videos, optional cleanup of old recordings, formatted chat answers, and a round of speed and tidiness fixes.
+
+### Tidier and faster
+- **Every tile in a row is the same height.** The Library grid, the folder cards and New Folder tile, Recently Deleted, the Meetings cards and the Home cards no longer stagger when their contents differ. The New Folder tile is centred with a plus.
+- **Meetings has one Detect meetings button** and one place, on the page, to choose what happens when a Zoom, Teams, Meet or Discord call starts; the duplicate Detection menu in the toolbar is gone.
+- **Faster to open and to scroll.** A database upgrade at launch no longer freezes the window (it shows "Opening library…"), slides and chat pictures render off the main thread, Library filters stop refetching on every keystroke, and opening a long one-speaker transcript is much quicker (a 10,000-segment recording went from 1.8 s to 5 ms to lay out in a Debug build).
+- **More reliable.** Several timing-sensitive tests were made deterministic. FluidAudio is updated to 0.18.5 and GRDB to 7.12.1.
+
 
 ### Meeting videos: where they are, and clearing out old ones
 - **Choose where meeting videos are saved.** Settings, Meetings, Meeting videos shows the full folder path (select and copy it), a Show in Finder button and a Choose Folder button. Only videos go to the folder you pick; the transcript database, audio, notes and the rest of the library stay where they are. A change affects new recordings, and Earmark offers (never forces) to move the earlier ones, with progress and Cancel. Earmark still records into its own folder first and moves the video once the meeting is saved, so a missing, unplugged, read-only or full folder can never lose a recording: the video stays put and Settings shows a warning. Earmark checks that the folder can be written to and has room before it accepts it.
 - **Show the video in Finder** from a meeting card (right-click) and from the transcript's More menu, with the file size.
 - **Automatic cleanup of old recordings, off by default.** Pick an age (7, 14, 30, 60, 90 or 180 days, or your own number) and what goes: only the video (the default; the meeting's audio stays and keeps playing), or all media for the meeting. Transcripts, notes, slides, chat and summaries are never removed. Switching it on first shows what it will do, with a dry run of how many files and how much space it would affect right now and the oldest few meetings; nothing happens until you confirm. Pinned meetings are kept (meetings in folders are cleaned like any other), and so is anything being recorded, processed, exported or open in the player. It also applies to recordings made before you turned it on.
 - **Honest about space.** Removed files go to the Trash, so the space comes back when you empty it; the log says "moved to the Trash", not "freed". On a disk with no Trash, cleanup skips the files and offers to delete them for good only if you agree. Cleanup runs when Earmark opens and then once a day, quietly in the background and never during a meeting. Clean Up Now runs it at once. Settings shows the last run.
+- **Checked for data safety.** An adversarial review of the new delete and move code led to 15 fixes: a video move to another disk is flushed and verified before the original is removed, permanent delete is offered only when the disk really has no Trash and only for the files you were shown, a video attached late is not removed at once, meetings whose processing failed are protected, and moving, cleanup and export never touch the same file at the same time.
 - **A removed video says so.** The transcript shows "Video removed to save space" (or "Recording removed to save space") instead of "Media file not found", with no Relink button.
 
 ### Better chat answers

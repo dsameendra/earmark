@@ -23,13 +23,20 @@ struct FolderCardsRow: View {
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { cardHeight = $0 }
                 }
                 Button(action: onNewFolder) {
-                    VStack(alignment: .leading, spacing: DSSpacing.xxs) {
-                        Label("New Folder", symbol: .folder).font(DSTypography.body.weight(.medium))
-                        Text("Drag transcripts onto a folder").font(DSTypography.caption).foregroundStyle(DSColor.secondaryText).lineLimit(1)
+                    VStack(spacing: DSSpacing.xs) {
+                        Image(systemName: "plus")
+                            .font(DSTypography.body.weight(.semibold))
+                            .foregroundStyle(DSColor.accentText)
+                            .frame(width: 36, height: 36)
+                            .background(Circle().fill(DSColor.accentTint))
+                            .accessibilityHidden(true)
+                        Text("New Folder").font(DSTypography.body.weight(.medium)).foregroundStyle(DSColor.primaryText)
+                        Text("Then drag transcripts onto it").font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                            .multilineTextAlignment(.center).lineLimit(2)
                     }
                     .padding(DSSpacing.md)
-                    .frame(width: FolderCard.width(for: model.density), alignment: .leading)
-                    .frame(height: cardHeight, alignment: .leading)
+                    .frame(width: FolderCard.width(for: model.density))
+                    .frame(height: cardHeight)
                     .overlay(newFolderOutline)
                     .contentShape(RoundedRectangle(cornerRadius: DSRadius.medium))
                 }

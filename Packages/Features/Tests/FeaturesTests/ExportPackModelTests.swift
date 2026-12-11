@@ -90,6 +90,17 @@ private enum PackModelFixture {
 }
 
 @Suite @MainActor struct ExportPackModelTests {
+    @Test func theExportSheetKeepsItsMeetingsRecordingsFromBeingMovedOrCleanedUp() async throws {
+        let gate = MediaMaintenanceGate()
+        let meeting = PackModelFixture.meeting(notes: nil)
+        var model: ExportPackModel? = ExportPackModel(
+            transcriptIDs: [meeting.document.transcript.id], settings: nil, mediaGate: gate, load: { [meeting] }, reveal: { _ in })
+        await model?.start()
+        #expect(gate.exportingTranscripts == [meeting.document.transcript.id])
+        model = nil
+        #expect(gate.exportingTranscripts.isEmpty, "closing the sheet releases them")
+    }
+
     @Test func unavailableItemsAreDisabledWithAReasonAndLeftOut() async throws {
         let model = PackModelFixture.model([PackModelFixture.meeting(notes: nil)])
         await model.start()

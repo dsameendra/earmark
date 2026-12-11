@@ -4,7 +4,7 @@ import Foundation
 /// Sections of the Settings window (SET-AC-01). Only General is functional in the shell task.
 public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
     case general, models, intelligence, languages, audio, meetings, liveCaptions, dictation, transcriptAppearance
-    case ignoredSegments, replacements, translation, exportDefaults, storage, obsidian, keyboardShortcuts, privacyPermissions
+    case ignoredSegments, replacements, translation, exportDefaults, storage, keyboardShortcuts, privacyPermissions
 
     public var id: String { rawValue }
 
@@ -24,7 +24,6 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
         case .translation: "Translation"
         case .exportDefaults: "Export Defaults"
         case .storage: "Storage"
-        case .obsidian: "Obsidian"
         case .keyboardShortcuts: "Keyboard Shortcuts"
         case .privacyPermissions: "Privacy & Permissions"
         }
@@ -43,7 +42,7 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
         case .ignoredSegments: .hidden
         case .translation: .translate
         case .exportDefaults: .export
-        case .intelligence, .transcriptAppearance, .replacements, .storage, .obsidian, .keyboardShortcuts, .privacyPermissions: nil
+        case .intelligence, .transcriptAppearance, .replacements, .storage, .keyboardShortcuts, .privacyPermissions: nil
         }
     }
 
@@ -63,7 +62,6 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
         case .translation: DSSymbol.translate.systemImageName
         case .exportDefaults: DSSymbol.export.systemImageName
         case .storage: "internaldrive"
-        case .obsidian: "arrow.up.forward.square"
         case .keyboardShortcuts: "keyboard"
         case .privacyPermissions: "hand.raised"
         }
@@ -87,7 +85,7 @@ public enum SettingsSectionGroup: String, CaseIterable, Identifiable, Sendable {
         case .app: [.general, .models, .intelligence, .languages, .audio]
         case .capture: [.meetings, .liveCaptions, .dictation]
         case .transcripts: [.transcriptAppearance, .ignoredSegments, .replacements, .translation, .exportDefaults]
-        case .system: [.storage, .obsidian, .keyboardShortcuts, .privacyPermissions]
+        case .system: [.storage, .keyboardShortcuts, .privacyPermissions]
         }
     }
 }
@@ -110,7 +108,6 @@ extension SettingsSection {
         case .translation: "Choose how local translation handles your transcripts."
         case .exportDefaults: "Keep your preferred document and subtitle settings close at hand."
         case .storage: "Manage what Earmark keeps on this Mac."
-        case .obsidian: "Choose where Notes pages are saved in your Obsidian vault."
         case .keyboardShortcuts: "Move through Earmark and capture audio from the keyboard."
         case .privacyPermissions: "Grant access when you need it. Your recordings and transcripts stay on this Mac."
         }

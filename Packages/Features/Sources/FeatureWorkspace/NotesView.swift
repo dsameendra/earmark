@@ -47,7 +47,6 @@ struct NotesView: View {
                 canIncludeTranscript: workspace.hasSegments && !workspace.isLive && !workspace.isFinalizing
             ) { showsObsidianSheet = false }
         }
-        .task { await obsidian.load() }
     }
 
     // MARK: Formatting

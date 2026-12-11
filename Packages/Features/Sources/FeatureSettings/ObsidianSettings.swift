@@ -10,62 +10,28 @@ import UniformTypeIdentifiers
 public final class ObsidianSettingsModel {
     private(set) var folder: URL?
     private(set) var isUsingCLI = false
+    private(set) var isRefreshing = false
+    private(set) var unusedManualFolder: URL?
     private(set) var errorMessage: String?
     @ObservationIgnored private let store: any SettingsStore
 
     public init(store: any SettingsStore) { self.store = store }
 
-    var displayPath: String? {
-        guard let folder else { return nil }
-        return (folder.path as NSString).abbreviatingWithTildeInPath
-    }
+    var displayPath: String? { folder.map(Self.display) }
+    var unusedManualPath: String? { unusedManualFolder.map(Self.display) }
+
+    private static func display(_ url: URL) -> String { (url.path as NSString).abbreviatingWithTildeInPath }
 
     func load() async {
-        var cliError: String?
-        do {
-            let activeVault = try await ObsidianCLI.activeVault()
-            folder = activeVault
-            isUsingCLI = true
-            errorMessage = nil
-            return
-        } catch {
-            cliError = error.localizedDescription
-        }
-        isUsingCLI = false
-        var bookmark = await store.value(for: SettingsKey.obsidianVaultBookmark, as: Data.self)
-        if bookmark == nil || bookmark?.isEmpty == true,
-            let legacy = await store.value(for: SettingsKey.obsidianVaultLegacyPath, as: String.self), !legacy.isEmpty
-        {
-            let legacyURL = URL(fileURLWithPath: legacy, isDirectory: true)
-            if let migrated = try? ObsidianVaultAccess.bookmark(for: legacyURL) {
-                bookmark = migrated
-                await store.set(migrated, for: SettingsKey.obsidianVaultBookmark)
-            }
-        }
-        guard let bookmark, !bookmark.isEmpty else {
-            folder = nil
-            errorMessage = cliError
-            return
-        }
-        do {
-            let resolved = try ObsidianVaultAccess.resolve(bookmark)
-            let access = resolved.folder.startAccessingSecurityScopedResource()
-            defer { if access { resolved.folder.stopAccessingSecurityScopedResource() } }
-            var isDirectory: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: resolved.folder.path, isDirectory: &isDirectory), isDirectory.boolValue else {
-                folder = nil
-                errorMessage = "This folder is unavailable. Choose it again to reconnect Earmark to Obsidian."
-                return
-            }
-            folder = resolved.folder
-            errorMessage = cliError
-            if resolved.isStale, let refreshed = try? ObsidianVaultAccess.bookmark(for: resolved.folder) {
-                await store.set(refreshed, for: SettingsKey.obsidianVaultBookmark)
-            }
-        } catch {
-            folder = nil
-            errorMessage = "This folder can’t be opened. Choose it again to reconnect Earmark to Obsidian."
-        }
+        guard !isRefreshing else { return }
+        isRefreshing = true
+        defer { isRefreshing = false }
+        let location = await ObsidianVaultLocator.locate(store: store)
+        folder = location.folder
+        isUsingCLI = location.isUsingCLI
+        unusedManualFolder = location.unusedManualFolder
+        // With no folder at all, explain why the CLI did not work. Otherwise show only a problem with the saved folder.
+        errorMessage = location.folder == nil ? (location.folderError ?? location.cliError) : location.folderError
     }
 
     func choose(_ url: URL) async {
@@ -77,9 +43,7 @@ public final class ObsidianSettingsModel {
         do {
             let bookmark = try ObsidianVaultAccess.bookmark(for: url)
             await store.set(bookmark, for: SettingsKey.obsidianVaultBookmark)
-            folder = url
-            isUsingCLI = false
-            errorMessage = nil
+            await load()
         } catch {
             errorMessage = "Earmark couldn’t remember this folder. Check its permissions, then choose it again."
         }
@@ -87,51 +51,52 @@ public final class ObsidianSettingsModel {
 
     func forget() async {
         await store.set(Data(), for: SettingsKey.obsidianVaultBookmark)
-        await store.set("", for: SettingsKey.obsidianVaultLegacyPath)
-        folder = nil
-        errorMessage = nil
+        await load()
     }
 }
 
-struct ObsidianSettingsView: View {
+/// The Obsidian section of Settings → Export Defaults.
+struct ObsidianSettingsSection: View {
     let model: ObsidianSettingsModel
     @State private var choosingFolder = false
 
     var body: some View {
-        Form {
-            Section("Save to Obsidian") {
-                LabeledContent("Folder") {
-                    Text(model.displayPath ?? "No vault connected")
-                        .foregroundStyle(DSColor.secondaryText)
-                        .lineLimit(2).truncationMode(.middle)
-                        .textSelection(.enabled)
-                        .accessibilityIdentifier("settings.obsidian.location")
-                }
-                HStack {
-                    if model.isUsingCLI {
-                        Button("Refresh active vault") { Task { await model.load() } }
-                            .accessibilityIdentifier("settings.obsidian.refresh")
-                    } else {
-                        Button(model.folder == nil ? "Choose Vault or Folder…" : "Change…") { choosingFolder = true }
-                            .accessibilityIdentifier("settings.obsidian.choose")
-                    }
-                    if model.folder != nil && !model.isUsingCLI {
+        Section("Obsidian") {
+            LabeledContent(model.isUsingCLI ? "Active vault" : "Folder") {
+                Text(model.displayPath ?? "No vault connected")
+                    .foregroundStyle(DSColor.secondaryText)
+                    .lineLimit(2).truncationMode(.middle)
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("settings.obsidian.location")
+            }
+            HStack {
+                Button(model.isRefreshing ? "Refreshing…" : "Refresh") { Task { await model.load() } }
+                    .disabled(model.isRefreshing)
+                    .accessibilityIdentifier("settings.obsidian.refresh")
+                if !model.isUsingCLI {
+                    Button(model.folder == nil ? "Choose Vault or Folder…" : "Change…") { choosingFolder = true }
+                        .accessibilityIdentifier("settings.obsidian.choose")
+                    if model.folder != nil {
                         Button("Forget Location", role: .destructive) { Task { await model.forget() } }
                             .accessibilityIdentifier("settings.obsidian.forget")
                     }
                 }
-                Text(model.isUsingCLI
-                    ? "Connected through Obsidian’s official local CLI. Earmark uses the active vault, so there is no path to choose. Switch vaults in Obsidian before saving to another vault."
-                    : "Open Obsidian and enable Command line interface in Settings → General for automatic active-vault connection. You can also choose a vault folder manually. Earmark creates Summary and Transcript subfolders here. Nothing is sent to Obsidian online.")
+            }
+            Text(model.isUsingCLI
+                ? "Connected through Obsidian’s official local CLI. Earmark saves into the active vault, so switch vaults in Obsidian before saving to another one. Choose the folder inside it when you save a note."
+                : "Open Obsidian and enable Command line interface in Settings → General for automatic active-vault connection. You can also choose a vault folder manually. Earmark creates Summary and Transcript subfolders there. Nothing is sent to Obsidian online.")
                 .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
-                if let error = model.errorMessage {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .font(DSTypography.caption).foregroundStyle(DSColor.danger)
-                        .accessibilityIdentifier("settings.obsidian.error")
-                }
+            if let unused = model.unusedManualPath {
+                Label("The folder you chose, \(unused), is not used while Obsidian’s CLI is connected.", systemImage: "info.circle")
+                    .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                    .accessibilityIdentifier("settings.obsidian.unusedFolder")
+            }
+            if let error = model.errorMessage {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .font(DSTypography.caption).foregroundStyle(DSColor.danger)
+                    .accessibilityIdentifier("settings.obsidian.error")
             }
         }
-        .formStyle(.grouped)
         .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
             guard case .success(let url) = result else { return }
             Task { await model.choose(url) }

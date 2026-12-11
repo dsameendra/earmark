@@ -1,11 +1,11 @@
 # SCR-036: save Notes pages to Obsidian
 
-Status: implemented in working copy.
+Status: implemented (PR #59), pending owner acceptance.
 Reason: users need a direct, local Markdown destination for summaries and notes, with an optional separate transcript file.
 
 ## Change
 
-- Add a Settings destination stored as a security-scoped bookmark. It is independent of Earmark's library location.
+- Add an Obsidian section to Settings, Export Defaults. Its fallback destination is stored as a security-scoped bookmark. It is independent of Earmark's library location.
 - Add Save to Obsidian to the Notes toolbar and a review sheet for the note name and optional transcript.
 - Preserve the note body and add YAML metadata. Export an optional transcript with the existing Markdown transcript exporter, into a separate file linked from the note.
 - Require an explicit choice when output filenames collide. Stage output before installing it and restore replaced files if installation fails.

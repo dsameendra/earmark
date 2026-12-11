@@ -27,6 +27,8 @@ final class ObsidianExportModel {
     private(set) var isSaving = false
     private(set) var errorMessage: String?
     private(set) var savedFiles: [URL] = []
+    private(set) var lastSavedName = ""
+    private(set) var unusedManualFolder: URL?
     var hasCollision = false
     private(set) var noteTitle = ""
     var noteName = ""
@@ -62,51 +64,16 @@ final class ObsidianExportModel {
     }
 
     func reloadVault() async {
-        do {
-            let activeVault = try await ObsidianCLI.activeVault()
-            vaultFolder = activeVault
-            isUsingCLI = true
-            cliConnectionMessage = nil
-            errorMessage = nil
+        let location = await ObsidianVaultLocator.locate(store: settings)
+        vaultFolder = location.folder
+        isUsingCLI = location.isUsingCLI
+        cliConnectionMessage = location.cliError
+        unusedManualFolder = location.unusedManualFolder
+        errorMessage = location.folderError
+        if location.folder == nil {
+            destinationSubfolder = ""
+        } else {
             await restoreDestinationSubfolder()
-            return
-        } catch {
-            isUsingCLI = false
-            cliConnectionMessage = error.localizedDescription
-        }
-        var bookmark = await settings.value(for: SettingsKey.obsidianVaultBookmark, as: Data.self)
-        if bookmark == nil || bookmark?.isEmpty == true,
-            let legacy = await settings.value(for: SettingsKey.obsidianVaultLegacyPath, as: String.self), !legacy.isEmpty
-        {
-            let legacyURL = URL(fileURLWithPath: legacy, isDirectory: true)
-            if let migrated = try? ObsidianVaultAccess.bookmark(for: legacyURL) {
-                bookmark = migrated
-                await settings.set(migrated, for: SettingsKey.obsidianVaultBookmark)
-            }
-        }
-        guard let bookmark, !bookmark.isEmpty else {
-            vaultFolder = nil
-            return
-        }
-        do {
-            let resolved = try ObsidianVaultAccess.resolve(bookmark)
-            let access = resolved.folder.startAccessingSecurityScopedResource()
-            defer { if access { resolved.folder.stopAccessingSecurityScopedResource() } }
-            guard Self.isFolder(resolved.folder) else {
-                vaultFolder = nil
-                errorMessage = "The saved Obsidian folder is unavailable. Choose it again in Settings."
-                return
-            }
-            vaultFolder = resolved.folder
-            isUsingCLI = false
-            await restoreDestinationSubfolder()
-            if resolved.isStale, let refreshed = try? ObsidianVaultAccess.bookmark(for: resolved.folder) {
-                await settings.set(refreshed, for: SettingsKey.obsidianVaultBookmark)
-            }
-        } catch {
-            vaultFolder = nil
-            isUsingCLI = false
-            errorMessage = "The saved Obsidian folder can’t be opened. Choose it again in Settings."
         }
     }
 
@@ -136,23 +103,12 @@ final class ObsidianExportModel {
             await settings.set(bookmark, for: SettingsKey.obsidianVaultBookmark)
             vaultFolder = folder
             isUsingCLI = false
-            destinationSubfolder = ""
+            unusedManualFolder = nil
             errorMessage = nil
-            await settings.set("", for: SettingsKey.obsidianDestinationSubfolder)
+            await rememberDestination("")
         } catch {
             errorMessage = "Earmark couldn’t remember that folder. Choose it again or check its permissions."
         }
-    }
-
-    func forgetVault() async {
-        await settings.set(Data(), for: SettingsKey.obsidianVaultBookmark)
-        await settings.set("", for: SettingsKey.obsidianVaultLegacyPath)
-        vaultFolder = nil
-        isUsingCLI = false
-        destinationSubfolder = ""
-        await settings.set("", for: SettingsKey.obsidianDestinationSubfolder)
-        savedFiles = []
-        errorMessage = nil
     }
 
     func selectDestinationSubfolder(_ relativePath: String) async {
@@ -160,9 +116,8 @@ final class ObsidianExportModel {
             errorMessage = "That folder is unavailable. Choose another folder in the vault."
             return
         }
-        destinationSubfolder = relativePath
         errorMessage = nil
-        await settings.set(relativePath, for: SettingsKey.obsidianDestinationSubfolder)
+        await rememberDestination(relativePath)
     }
 
     func childFolders(in relativePath: String) -> [ObsidianFolder] {
@@ -195,9 +150,8 @@ final class ObsidianExportModel {
         guard !FileManager.default.fileExists(atPath: child.path) else { throw ObsidianSaveError.folderAlreadyExists }
         try FileManager.default.createDirectory(at: child, withIntermediateDirectories: false)
         let relative = parentPath.isEmpty ? trimmed : parentPath + "/" + trimmed
-        destinationSubfolder = relative
         errorMessage = nil
-        await settings.set(relative, for: SettingsKey.obsidianDestinationSubfolder)
+        await rememberDestination(relative)
         return relative
     }
 
@@ -205,9 +159,19 @@ final class ObsidianExportModel {
         errorMessage = (error as? ObsidianSaveError)?.message ?? "Earmark couldn’t create that folder. Check the vault permissions and try again."
     }
 
+    /// Remembers the subfolder together with the vault it belongs to, so it is never applied to another vault.
+    private func rememberDestination(_ relativePath: String) async {
+        destinationSubfolder = relativePath
+        await settings.set(relativePath, for: SettingsKey.obsidianDestinationSubfolder)
+        await settings.set(vaultFolder?.standardizedFileURL.path ?? "", for: SettingsKey.obsidianDestinationVault)
+    }
+
     private func restoreDestinationSubfolder() async {
         let saved = await settings.value(for: SettingsKey.obsidianDestinationSubfolder, as: String.self) ?? ""
-        guard let vaultFolder, let folder = Self.folderURL(saved, under: vaultFolder), Self.isFolder(folder) else {
+        let savedVault = await settings.value(for: SettingsKey.obsidianDestinationVault, as: String.self) ?? ""
+        guard let vaultFolder, savedVault == vaultFolder.standardizedFileURL.path,
+            let folder = Self.folderURL(saved, under: vaultFolder), Self.isFolder(folder)
+        else {
             destinationSubfolder = ""
             return
         }
@@ -218,7 +182,7 @@ final class ObsidianExportModel {
     func save(notes: String, includeTranscript: Bool) async {
         guard !isSaving else { return }
         pendingNotes = notes
-        pendingName = FileNames.sanitize(noteName, fallback: "Earmark Note")
+        pendingName = Self.noteFileName(noteName)
         await savePrepared(includeTranscript: includeTranscript, collisionChoice: nil)
     }
 
@@ -234,44 +198,27 @@ final class ObsidianExportModel {
         savedFiles = []
 
         do {
-            let outputs = try await makeOutputs(notes: pendingNotes, baseName: pendingName, includeTranscript: includeTranscript)
-            guard !outputs.isEmpty else { throw ObsidianSaveError.noContent }
-            let vault: URL
-            var scopedAccess = false
-            let savedBookmark: (folder: URL, isStale: Bool)?
-            do {
-                let activeVault = try await ObsidianCLI.activeVault()
-                vault = activeVault
-                savedBookmark = nil
-                isUsingCLI = true
-                cliConnectionMessage = nil
-            } catch {
-                cliConnectionMessage = error.localizedDescription
-                guard let bookmark = await settings.value(for: SettingsKey.obsidianVaultBookmark, as: Data.self), !bookmark.isEmpty else {
-                    throw ObsidianSaveError.noDestination
-                }
-                let resolved = try ObsidianVaultAccess.resolve(bookmark)
-                vault = resolved.folder
-                savedBookmark = resolved
-                scopedAccess = vault.startAccessingSecurityScopedResource()
-                isUsingCLI = false
+            let prepared = try await prepareExport(notes: pendingNotes, includeTranscript: includeTranscript)
+            // Save into the vault the sheet shows. If Obsidian has switched vaults since, stop and let the user check.
+            guard let vault = vaultFolder else { throw ObsidianSaveError.noDestination }
+            if isUsingCLI, let active = try? await ObsidianCLI.activeVault(),
+                active.standardizedFileURL.path != vault.standardizedFileURL.path
+            {
+                await reloadVault()
+                throw ObsidianSaveError.vaultChanged(active.lastPathComponent)
             }
+            let scopedAccess = vault.startAccessingSecurityScopedResource()
             defer { if scopedAccess { vault.stopAccessingSecurityScopedResource() } }
             guard Self.isFolder(vault), let folder = Self.folderURL(destinationSubfolder, under: vault), Self.isFolder(folder) else {
                 throw ObsidianSaveError.unavailable
             }
-            if savedBookmark?.isStale == true, let refreshed = try? ObsidianVaultAccess.bookmark(for: vault) {
-                await settings.set(refreshed, for: SettingsKey.obsidianVaultBookmark)
-            }
-            vaultFolder = vault
 
             var base = pendingName
+            var outputs = prepared.outputs(baseName: base)
             var targets = Self.targetURLs(for: outputs, baseName: base, in: folder)
-            let hasExisting = targets.contains { FileManager.default.fileExists(atPath: $0.path) }
-            if hasExisting {
+            if targets.contains(where: { FileManager.default.fileExists(atPath: $0.path) }) {
                 guard let collisionChoice else {
                     hasCollision = true
-                    isSaving = false
                     return
                 }
                 hasCollision = false
@@ -282,12 +229,13 @@ final class ObsidianExportModel {
                         targets = Self.targetURLs(for: outputs, baseName: base, in: folder)
                         suffix += 1
                     } while targets.contains(where: { FileManager.default.fileExists(atPath: $0.path) })
+                    // The summary links to the transcript by name, so the link must follow the final name.
+                    outputs = prepared.outputs(baseName: base)
                 }
             }
 
-            let written = try Self.install(outputs, baseName: base, in: folder, replacing: collisionChoice == .replace)
-            savedFiles = written
-            noteName = base
+            savedFiles = try Self.install(outputs, baseName: base, in: folder, replacing: collisionChoice == .replace)
+            lastSavedName = base
         } catch {
             hasCollision = false
             if let error = error as? ObsidianSaveError {
@@ -298,7 +246,7 @@ final class ObsidianExportModel {
         }
     }
 
-    private func makeOutputs(notes: String, baseName: String, includeTranscript: Bool) async throws -> [ObsidianOutput] {
+    private func prepareExport(notes: String, includeTranscript: Bool) async throws -> ObsidianPreparedExport {
         let trimmed = notes.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw ObsidianSaveError.noContent }
         let transcript = try await workspace.services.transcripts.transcript(workspace.transcriptID)
@@ -309,7 +257,7 @@ final class ObsidianExportModel {
             summaryProvider: workspace.notes.summaryRoute.map(IntelligenceCopy.routeName), summaryDate: workspace.notes.summarizedAt)
         body += "# \(headingTitle)\n\n\(trimmed)\n"
 
-        var outputs = [ObsidianOutput(directory: Self.summaryDirectoryName, suffix: "", data: Data(body.utf8))]
+        var transcriptData: Data?
         if includeTranscript {
             guard workspace.hasSegments, !workspace.isLive, !workspace.isFinalizing, let transcript else {
                 throw ObsidianSaveError.transcriptUnavailable
@@ -319,13 +267,9 @@ final class ObsidianExportModel {
             let document = TranscriptDocument(transcript: transcript, segments: segments)
             let artifact = try await ExportService().export(
                 document, options: ExportOptions(format: .markdown, timestamps: .perSegment, includeSpeakers: true))
-            let transcriptBase = "\(baseName) - Transcript"
-            let linkPath = Self.linkPath("../\(Self.transcriptDirectoryName)/\(transcriptBase).md")
-            body += "\n## Transcript\n\n[Open the transcript](\(linkPath))\n"
-            outputs[0] = ObsidianOutput(directory: Self.summaryDirectoryName, suffix: "", data: Data(body.utf8))
-            outputs.append(ObsidianOutput(directory: Self.transcriptDirectoryName, suffix: " - Transcript", data: artifact.data))
+            transcriptData = artifact.data
         }
-        return outputs
+        return ObsidianPreparedExport(summaryBody: body, transcript: transcriptData)
     }
 
     static func frontmatter(title: String, createdAt: Date, summaryProvider: String?, summaryDate: Date?) -> String {
@@ -336,9 +280,19 @@ final class ObsidianExportModel {
         return text
     }
 
-    private static func yamlString(_ value: String) -> String {
-        let escaped = value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-            .replacingOccurrences(of: "\n", with: "\\n")
+    static func yamlString(_ value: String) -> String {
+        var escaped = ""
+        for scalar in value.unicodeScalars {
+            switch scalar {
+            case "\\": escaped += "\\\\"
+            case "\"": escaped += "\\\""
+            case "\n": escaped += "\\n"
+            case "\r": escaped += "\\r"
+            case "\t": escaped += "\\t"
+            default:
+                if !CharacterSet.controlCharacters.contains(scalar) { escaped.unicodeScalars.append(scalar) }
+            }
+        }
         return "\"\(escaped)\""
     }
 
@@ -357,7 +311,14 @@ final class ObsidianExportModel {
     }
 
     private static func defaultName(title: String, date: Date) -> String {
-        "\(FileNames.sanitize(title, fallback: "Earmark Note")) - \(dateStamp(date))"
+        "\(noteFileName(title)) - \(dateStamp(date))"
+    }
+
+    /// A file name that is valid on disk and that Obsidian can link to (it cannot link to names with `# ^ [ ]`).
+    static func noteFileName(_ title: String) -> String {
+        let sanitized = FileNames.sanitize(title, fallback: "Earmark Note")
+        let linkable = String(sanitized.map { "#^[]".contains($0) ? "-" : $0 })
+        return linkable.trimmingCharacters(in: .whitespaces)
     }
 
     private static func isFolder(_ url: URL) -> Bool {
@@ -372,7 +333,7 @@ final class ObsidianExportModel {
         }
     }
 
-    private static func folderURL(_ relativePath: String, under root: URL) -> URL? {
+    static func folderURL(_ relativePath: String, under root: URL) -> URL? {
         guard !relativePath.isEmpty else { return root.standardizedFileURL }
         let components = relativePath.split(separator: "/", omittingEmptySubsequences: false)
         guard components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." && !$0.contains(":") }) else { return nil }
@@ -444,6 +405,29 @@ final class ObsidianExportModel {
     }
 }
 
+/// The content of a save before file names are final. The summary links to the transcript by name, so the outputs are
+/// built once the final name is known (it changes when the user saves a new copy).
+@MainActor
+struct ObsidianPreparedExport {
+    var summaryBody: String
+    var transcript: Data?
+
+    func outputs(baseName: String) -> [ObsidianOutput] {
+        var body = summaryBody
+        if transcript != nil {
+            let link = ObsidianExportModel.linkPath(
+                "../\(ObsidianExportModel.transcriptDirectoryName)/\(baseName) - Transcript.md")
+            body += "\n## Transcript\n\n[Open the transcript](\(link))\n"
+        }
+        var result = [ObsidianOutput(directory: ObsidianExportModel.summaryDirectoryName, suffix: "", data: Data(body.utf8))]
+        if let transcript {
+            result.append(
+                ObsidianOutput(directory: ObsidianExportModel.transcriptDirectoryName, suffix: " - Transcript", data: transcript))
+        }
+        return result
+    }
+}
+
 struct ObsidianOutput {
     var directory: String
     var suffix: String
@@ -458,6 +442,7 @@ struct ObsidianFolder: Identifiable, Hashable {
 
 private enum ObsidianSaveError: Error {
     case noContent, noDestination, unavailable, transcriptUnavailable, collision, invalidFolderName, folderAlreadyExists
+    case vaultChanged(String)
     case rollback(String)
 
     var message: String {
@@ -469,6 +454,8 @@ private enum ObsidianSaveError: Error {
         case .collision: "A file with that name already exists. Choose Replace, Save as a New Copy, or Cancel."
         case .invalidFolderName: "Use a folder name without slashes, colons, or only dots."
         case .folderAlreadyExists: "A folder with that name already exists in this location."
+        case .vaultChanged(let name):
+            "Obsidian now has the vault “\(name)” open. Check the destination shown, then save again."
         case .rollback(let folder):
             "The save failed and Earmark couldn’t restore every replaced file. The previous files are kept in \(folder). Check that folder before trying again."
         }
@@ -522,6 +509,12 @@ struct ObsidianExportSheet: View {
                         .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                if let unused = model.unusedManualFolder {
+                    Text("The folder you chose in Settings, \((unused.path as NSString).abbreviatingWithTildeInPath), is not used while Obsidian’s CLI is connected.")
+                        .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("obsidian.unusedFolder")
+                }
                 if let refreshMessage = model.vaultRefreshMessage {
                     Text(refreshMessage).font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
@@ -547,7 +540,7 @@ struct ObsidianExportSheet: View {
                 .disabled(model.isSaving)
                 .accessibilityIdentifier("obsidian.noteName")
             if !model.savedFiles.isEmpty {
-                LabeledContent("Saved as", value: model.noteName)
+                LabeledContent("Saved as", value: model.lastSavedName)
             }
             LabeledContent("Save notes or summary") { Image(systemName: "checkmark").foregroundStyle(DSColor.success) }
             Toggle("Also save the transcript", isOn: $model.includeTranscript)
@@ -581,6 +574,7 @@ struct ObsidianExportSheet: View {
                 Spacer()
                 if model.savedFiles.isEmpty {
                     Button("Cancel", role: .cancel, action: dismiss).keyboardShortcut(.cancelAction)
+                        .accessibilityIdentifier("obsidian.cancel")
                 }
                 Button(model.isSaving ? "Saving…" : (model.savedFiles.isEmpty ? "Save" : "Save Again")) {
                     Task {
@@ -616,6 +610,7 @@ struct ObsidianExportSheet: View {
             Button("Save as a New Copy") { Task { await model.saveNewCopy() } }
                 .accessibilityIdentifier("obsidian.newCopy")
             Button("Cancel", role: .cancel) { model.cancelCollision() }
+                .accessibilityIdentifier("obsidian.collisionCancel")
         } message: {
             Text("Earmark will not overwrite files unless you choose Replace. Saving a new copy adds a number to the filename.")
         }
@@ -653,6 +648,7 @@ private struct ObsidianFolderPicker: View {
                         } label: {
                             Label("Back", systemImage: "arrow.turn.up.left")
                         }
+                        .accessibilityIdentifier("obsidian.folderBack")
                     }
                     let folders = model.childFolders(in: currentPath)
                     if folders.isEmpty {
@@ -662,7 +658,7 @@ private struct ObsidianFolderPicker: View {
                             Button {
                                 currentPath = folder.relativePath
                             } label: {
-                                Label(folder.name, systemImage: "folder")
+                                Label(folder.name, systemImage: DSSymbol.folder.systemImageName)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
                             .buttonStyle(.plain)
@@ -675,6 +671,7 @@ private struct ObsidianFolderPicker: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", action: dismiss).keyboardShortcut(.cancelAction)
+                        .accessibilityIdentifier("obsidian.folderCancel")
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button("New Folder") { showingNewFolder = true }
@@ -683,6 +680,7 @@ private struct ObsidianFolderPicker: View {
             }
             .alert("Create Folder", isPresented: $showingNewFolder) {
                 TextField("Folder name", text: $newFolderName)
+                    .accessibilityIdentifier("obsidian.newFolderName")
                 Button("Create") {
                     let name = newFolderName
                     Task {
@@ -694,11 +692,15 @@ private struct ObsidianFolderPicker: View {
                         }
                     }
                 }
+                .accessibilityIdentifier("obsidian.newFolderCreate")
                 Button("Cancel", role: .cancel) { newFolderName = "" }
+                    .accessibilityIdentifier("obsidian.newFolderCancel")
             } message: {
                 Text("Create a folder inside \(currentPath.isEmpty ? "the vault root" : currentPath).")
             }
         }
         .frame(minWidth: 440, minHeight: 420)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("obsidian.folderPicker")
     }
 }

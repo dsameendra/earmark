@@ -277,9 +277,8 @@ public struct SettingsRootView: View {
         case .ignoredSegments: IgnoredSegmentsView(model: environment.ignored)
         case .replacements: ReplacementsView(model: environment.replacements)
         case .translation: TranslationSettingsView(model: environment.translation, models: environment.modelManager)
-        case .exportDefaults: ExportDefaultsView(model: environment.exportDefaults)
+        case .exportDefaults: ExportDefaultsView(model: environment.exportDefaults, obsidian: environment.obsidian)
         case .storage: StorageSettingsView(model: environment.storage)
-        case .obsidian: ObsidianSettingsView(model: environment.obsidian)
         case .keyboardShortcuts: ShortcutsSettingsView(model: environment.shortcuts)
         case .privacyPermissions: PrivacySettingsView(model: environment.permissions, voiceProfiles: environment.voiceProfiles)
         }

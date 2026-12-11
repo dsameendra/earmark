@@ -2,41 +2,54 @@ import Foundation
 
 /// Connects to Obsidian through its documented local command-line interface.
 public enum ObsidianCLI {
+    /// How long Earmark waits for Obsidian before giving up. A frozen Obsidian must never freeze a save.
+    static let timeout: TimeInterval = 5
+
     /// Returns the path of the active vault reported by Obsidian.
     public static func activeVault() async throws -> URL {
         guard let executable = executableURL() else { throw ObsidianCLIError.notInstalled }
-        return try await withCheckedThrowingContinuation { continuation in
+        let outputText = try await run(executable, arguments: ["vault", "info=path"], timeout: timeout)
+        guard let path = parseVaultPath(outputText) else {
+            throw ObsidianCLIError.invalidVaultPath(outputText.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            throw ObsidianCLIError.vaultUnavailable
+        }
+        return URL(fileURLWithPath: path, isDirectory: true)
+    }
+
+    /// Runs a command and returns what it printed. Stops the process and throws if it has not finished within `timeout`.
+    static func run(_ executable: URL, arguments: [String], timeout: TimeInterval) async throws -> String {
+        try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 let process = Process()
                 let output = Pipe()
+                let finished = DispatchSemaphore(value: 0)
                 process.executableURL = executable
-                process.arguments = ["vault", "info=path"]
+                process.arguments = arguments
                 process.currentDirectoryURL = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
                 process.standardOutput = output
                 process.standardError = output
+                process.terminationHandler = { _ in finished.signal() }
                 do {
                     try process.run()
-                    let outputData = output.fileHandleForReading.readDataToEndOfFile()
-                    process.waitUntilExit()
-                    guard process.terminationStatus == 0 else {
-                        let detail = String(decoding: outputData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-                        continuation.resume(throwing: ObsidianCLIError.commandFailed(detail))
-                        return
-                    }
-                    let outputText = String(decoding: outputData, as: UTF8.self)
-                    guard let path = parseVaultPath(outputText) else {
-                        continuation.resume(throwing: ObsidianCLIError.invalidVaultPath(outputText.trimmingCharacters(in: .whitespacesAndNewlines)))
-                        return
-                    }
-                    var isDirectory: ObjCBool = false
-                    guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else {
-                        continuation.resume(throwing: ObsidianCLIError.vaultUnavailable)
-                        return
-                    }
-                    continuation.resume(returning: URL(fileURLWithPath: path, isDirectory: true))
                 } catch {
                     continuation.resume(throwing: ObsidianCLIError.commandFailed(error.localizedDescription))
+                    return
                 }
+                if finished.wait(timeout: .now() + timeout) == .timedOut {
+                    process.terminate()
+                    continuation.resume(throwing: ObsidianCLIError.timedOut)
+                    return
+                }
+                let data = output.fileHandleForReading.readDataToEndOfFile()
+                let text = String(decoding: data, as: UTF8.self)
+                guard process.terminationStatus == 0 else {
+                    continuation.resume(throwing: ObsidianCLIError.commandFailed(text.trimmingCharacters(in: .whitespacesAndNewlines)))
+                    return
+                }
+                continuation.resume(returning: text)
             }
         }
     }
@@ -91,11 +104,12 @@ public enum ObsidianCLI {
     }
 }
 
-private enum ObsidianCLIError: LocalizedError {
+enum ObsidianCLIError: LocalizedError, Equatable {
     case notInstalled
     case commandFailed(String)
     case invalidVaultPath(String)
     case vaultUnavailable
+    case timedOut
 
     var errorDescription: String? {
         switch self {
@@ -109,6 +123,8 @@ private enum ObsidianCLIError: LocalizedError {
                 : "Obsidian CLI returned an unexpected vault response: \(output)"
         case .vaultUnavailable:
             "The active Obsidian vault folder is unavailable."
+        case .timedOut:
+            "Obsidian did not respond. Check that Obsidian is running and not busy, then try again."
         }
     }
 }

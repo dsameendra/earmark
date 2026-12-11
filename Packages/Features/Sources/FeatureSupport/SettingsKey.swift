@@ -167,10 +167,10 @@ public enum SettingsKey {
     public static let exportDefaultOptions = "export.defaultOptions"
     /// `Data`; security-scoped bookmark for the user's Obsidian vault or folder, authorized on this Mac.
     public static let obsidianVaultBookmark = "export.obsidianVaultBookmark"
-    /// Legacy `String` path from the incomplete first implementation. Read only to migrate it to a bookmark.
-    public static let obsidianVaultLegacyPath = "export.obsidianVaultPath"
     /// `String`; relative folder path selected within the active Obsidian vault or manual destination.
     public static let obsidianDestinationSubfolder = "export.obsidianDestinationSubfolder"
+    /// `String`; path of the vault that `obsidianDestinationSubfolder` belongs to, so a subfolder is never reused in another vault.
+    public static let obsidianDestinationVault = "export.obsidianDestinationVault"
     /// `String`; library folder path (empty means the default location).
     public static let libraryLocation = "storage.libraryLocation"
     /// `Int`; Recently Deleted retention in days (default 30).

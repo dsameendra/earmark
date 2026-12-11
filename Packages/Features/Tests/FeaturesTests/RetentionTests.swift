@@ -11,17 +11,34 @@ final class FakeRetentionFiles: RetentionFileSystem, @unchecked Sendable {
     private(set) var deleted: [String] = []
     var hasTrash = true
     var failOn: Set<String> = []
+    /// Paths whose move to the Trash fails with an ordinary error (a permission, a lock) while deleting would still work.
+    var trashFails: Set<String> = []
+    /// When each file was last written (default: long ago).
+    var modified: [String: Date] = [:]
+    /// Extra copies of a stored path, as other stored names (a second root holding the same video).
+    var duplicates: [String: [String]] = [:]
+    /// A stored path whose file now lives under another name (a video the mover renamed after the plan was made).
+    var relocated: [String: String] = [:]
 
     init(_ files: [String: Int64]) { self.files = files }
 
     func file(forRelativePath path: String) -> RetentionFile? {
-        lock.withLock { files[path].map { RetentionFile(url: URL(fileURLWithPath: "/fake/\(path)"), bytes: $0) } }
+        allCopies(forRelativePath: path).first
+    }
+
+    func allCopies(forRelativePath path: String) -> [RetentionFile] {
+        lock.withLock {
+            ([relocated[path] ?? path] + (duplicates[path] ?? [])).compactMap { name in
+                files[name].map { RetentionFile(url: URL(fileURLWithPath: "/fake/\(name)"), bytes: $0, modified: modified[name]) }
+            }
+        }
     }
 
     func moveToTrash(_ url: URL) throws {
         let path = String(url.path.dropFirst("/fake/".count))
         try lock.withLock {
-            guard hasTrash, !failOn.contains(path) else { throw CocoaError(.fileWriteUnknown) }
+            guard hasTrash else { throw RetentionNoTrashError() }
+            guard !failOn.contains(path), !trashFails.contains(path) else { throw CocoaError(.fileWriteNoPermission) }
             files[path] = nil
             trashed.append(path)
         }
@@ -37,6 +54,23 @@ final class FakeRetentionFiles: RetentionFileSystem, @unchecked Sendable {
     }
 
     var remaining: Set<String> { lock.withLock { Set(files.keys) } }
+
+    /// Moves a file to another stored name and points the original path at it.
+    func relocate(_ path: String, to name: String) {
+        lock.withLock {
+            files[name] = files[path]
+            files[path] = nil
+            relocated[path] = name
+        }
+    }
+
+    /// Adds a second copy of `path` under another name.
+    func add(_ name: String, bytes: Int64, duplicateOf path: String) {
+        lock.withLock {
+            files[name] = bytes
+            duplicates[path, default: []].append(name)
+        }
+    }
 }
 
 private let day: TimeInterval = 86_400
@@ -284,4 +318,274 @@ private func fakeFiles(_ fixtures: [Fixture]) -> FakeRetentionFiles {
         let (service, _, _, _, _) = service([item], files: files)
         #expect(await service.runIfDue() == nil && files.trashed.isEmpty)
     }
+}
+
+// MARK: Safety review (data safety of cleanup, move and export)
+
+private struct Rig {
+    var service: MediaCleanupService
+    var media: InMemoryMedia
+    var meetings: InMemoryMeetings
+    var transcripts: InMemoryTranscripts
+    var store: InMemorySettingsStore
+}
+
+private func rig(
+    _ fixtures: [Fixture], files: FakeRetentionFiles, store: InMemorySettingsStore = InMemorySettingsStore(),
+    busy: RetentionBusy = RetentionBusy(), extra: [Transcript] = [], extraAssets: [MediaAsset] = [],
+    meetingsOverride: [Meeting]? = nil, gate: MediaMaintenanceGate = MediaMaintenanceGate(),
+    isRecording: @escaping @Sendable () async -> Bool = { false }
+) -> Rig {
+    let media = InMemoryMedia(items: fixtures.map(\.asset) + extraAssets)
+    let meetings = InMemoryMeetings(items: meetingsOverride ?? fixtures.map(\.meeting))
+    let transcripts = InMemoryTranscripts(items: fixtures.map(\.transcript) + extra)
+    let service = MediaCleanupService(
+        settings: store, transcripts: transcripts, meetings: meetings, media: media, roots: { [] }, busy: { busy },
+        isRecording: isRecording, fileSystem: { _ in files }, now: { now }, gate: gate)
+    return Rig(service: service, media: media, meetings: meetings, transcripts: transcripts, store: store)
+}
+
+private let policy30 = CleanupPolicy(isEnabled: true, days: 30)
+
+@Suite struct MediaSafetyBusyTests {
+    private func job(_ state: JobState, kind: JobKind = .finalizeMeeting, deleted: Bool = false) -> Job {
+        Job(kind: kind, state: state, input: URL(fileURLWithPath: "/rec/m1"), transcriptID: nil, deletedAt: deleted ? now : nil)
+    }
+
+    @Test func failedFinalizeJobsAndExportsCountAsBusyButFinishedOnesDoNot() {
+        let exporting = TranscriptID()
+        let busy = RetentionBusy.make(
+            jobs: [job(.failed), job(.completed, kind: .finalizeMeeting), job(.cancelled)], recordingDirectories: [], playing: [],
+            exporting: [exporting], currentMeeting: nil)
+        #expect(busy.directories.map(\.path) == ["/rec/m1"], "a failed job may be retried, so its folder stays")
+        #expect(busy.transcripts == [exporting])
+        let dismissed = RetentionBusy.make(
+            jobs: [job(.failed, deleted: true)], recordingDirectories: [], playing: [], exporting: [], currentMeeting: nil)
+        #expect(dismissed.directories.isEmpty)
+        let running = RetentionBusy.make(jobs: [job(.running), job(.paused)], recordingDirectories: [], playing: [], exporting: [], currentMeeting: nil)
+        #expect(running.directories.count == 2)
+    }
+
+    @Test func aMeetingWithoutAFinalTranscriptIsNeverCleaned() {
+        var item = Fixture(age: 90 * day, name: "a")
+        item.meeting.transcriptID = nil
+        let plan = RetentionPlanner.plan(
+            policy: policy30, snapshot: snapshot([item]), now: now, fileSystem: fakeFiles([item]))
+        #expect(plan.isEmpty && plan.skipped(for: .notFinished) == 1)
+    }
+
+    @Test func aFailedJobProtectsItsMeetingFromCleanup() {
+        let item = Fixture(age: 90 * day, name: "a")
+        let busy = RetentionBusy.make(
+            jobs: [Job(kind: .finalizeMeeting, state: .failed, input: URL(fileURLWithPath: "/fake/a"))], recordingDirectories: [],
+            playing: [], exporting: [], currentMeeting: nil)
+        let plan = RetentionPlanner.plan(
+            policy: CleanupPolicy(isEnabled: true, days: 30, scope: .allMedia), snapshot: snapshot([item], busy: busy), now: now,
+            fileSystem: fakeFiles([item]))
+        #expect(plan.isEmpty && plan.skipped(for: .inUse) == 1)
+    }
+
+    @Test func anExportLeaseProtectsUntilItIsDropped() {
+        let gate = MediaMaintenanceGate()
+        let id = TranscriptID()
+        var lease: MediaUseLease? = gate.exportLease(for: [id])
+        #expect(gate.exportingTranscripts == [id] && lease != nil)
+        lease = nil
+        #expect(gate.exportingTranscripts.isEmpty)
+    }
+}
+
+@Suite struct MediaSafetyPlannerTests {
+    @Test func aVideoAttachedTodayToAnOldMeetingIsNotOldEnoughToRemove() {
+        let item = Fixture(age: 90 * day, name: "a")
+        let files = fakeFiles([item])
+        files.modified["a/meeting.mov"] = now.addingTimeInterval(-3600)
+        let plan = RetentionPlanner.plan(policy: policy30, snapshot: snapshot([item]), now: now, fileSystem: files)
+        #expect(plan.isEmpty && plan.skipped(for: .recentFile) == 1)
+        files.modified["a/meeting.mov"] = now.addingTimeInterval(-31 * day)
+        #expect(RetentionPlanner.plan(policy: policy30, snapshot: snapshot([item]), now: now, fileSystem: files).items.count == 1)
+    }
+
+    @Test func anotherAssetRowPointingAtTheSameFileCountsAsSharing() {
+        let item = Fixture(age: 90 * day, name: "a")
+        let other = MediaAsset(kind: .video, libraryRelativePath: "a/meeting.mov", duration: 60, isOwnedByLibrary: true)
+        let copy = Transcript(title: "copy", source: .file, mediaAssetID: other.id)
+        var snap = snapshot([item], extra: [copy])
+        snap.assets[other.id] = other
+        let plan = RetentionPlanner.plan(policy: policy30, snapshot: snap, now: now, fileSystem: fakeFiles([item]))
+        #expect(plan.isEmpty && plan.skipped(for: .shared) == 1)
+    }
+
+    @Test func aMeetingSharingATrackPathWithAnotherMeetingIsKept() {
+        let item = Fixture(age: 90 * day, name: "a")
+        let twin = Fixture(age: 5 * day, name: "a")
+        let plan = RetentionPlanner.plan(
+            policy: policy30, snapshot: RetentionSnapshot(meetings: [item.meeting, twin.meeting], transcripts: [item.transcript, twin.transcript]),
+            now: now, fileSystem: fakeFiles([item]))
+        #expect(plan.isEmpty && plan.skipped(for: .shared) == 1)
+    }
+
+    @Test func aSymbolicLinkCanNeverLeadOutsideTheRoots() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("retention-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("root", isDirectory: true)
+        let outside = base.appendingPathComponent("outside", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try Data(repeating: 1, count: 10).write(to: outside.appendingPathComponent("meeting.mov"))
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("a"), withDestinationURL: outside)
+        let system = SystemRetentionFileSystem(roots: [root])
+        #expect(system.file(forRelativePath: "a/meeting.mov") == nil)
+        #expect(system.allCopies(forRelativePath: "a/meeting.mov").isEmpty)
+        // An ordinary file in the root is still found, and carries its own age.
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("b"), withIntermediateDirectories: true)
+        try Data(repeating: 1, count: 10).write(to: root.appendingPathComponent("b/meeting.mov"))
+        let found = try #require(system.file(forRelativePath: "b/meeting.mov"))
+        #expect(found.bytes == 10 && found.modified != nil)
+    }
+}
+
+@Suite struct MediaSafetyServiceTests {
+    @Test func anOrdinaryTrashFailureNeverLeadsToDeleting() async throws {
+        let item = Fixture(age: 90 * day, name: "a")
+        let files = fakeFiles([item])
+        files.trashFails = ["a/meeting.mov"]
+        let r = rig([item], files: files)
+        let report = try #require(await r.service.run(policy: policy30, trigger: .manual, allowPermanentDelete: true))
+        #expect(report.failedFiles == 1 && report.deletedFiles == 0 && report.skippedNoTrash == 0)
+        #expect(files.deleted.isEmpty && files.remaining.contains("a/meeting.mov"))
+        #expect(await r.service.consentPlan() == nil)
+    }
+
+    @Test func deletingForGoodExecutesOnlyTheFilesTheUserWasAskedAbout() async throws {
+        let first = Fixture(age: 90 * day, name: "a")
+        let second = Fixture(age: 80 * day, name: "b")
+        let files = fakeFiles([first, second])
+        files.hasTrash = false
+        let r = rig([first], files: files)
+        let report = try #require(await r.service.run(policy: policy30, trigger: .scheduled, allowPermanentDelete: false))
+        #expect(report.skippedNoTrash == 1)
+        let consent = try #require(await r.service.consentPlan())
+        #expect(consent.items.flatMap { $0.files.map(\.relativePath) } == ["a/meeting.mov"])
+        // Another old meeting appears while the dialog is open.
+        try await r.meetings.save(second.meeting)
+        try await r.transcripts.save(second.transcript)
+        try await r.media.save(second.asset)
+        let agreed = try #require(await r.service.run(plan: consent, trigger: .manual, allowPermanentDelete: true))
+        #expect(agreed.deletedFiles == 1)
+        #expect(files.deleted == ["a/meeting.mov"], "the new meeting was never part of what the user agreed to")
+        #expect(files.remaining.contains("b/meeting.mov"))
+    }
+
+    @Test func theRealRunExecutesWhatTheSheetShowedAndSkipsWhatChanged() async throws {
+        let shown = Fixture(age: 90 * day, name: "a")
+        var pinnedLater = Fixture(age: 80 * day, name: "b")
+        let late = Fixture(age: 70 * day, name: "c")
+        let files = fakeFiles([shown, pinnedLater, late])
+        let r = rig([shown, pinnedLater], files: files)
+        let plan = await r.service.plan(for: policy30)
+        #expect(plan.items.count == 2)
+        // After the sheet opened: one meeting became pinned, another crossed the age limit.
+        pinnedLater.transcript.pinOrder = 0
+        try await r.transcripts.save(pinnedLater.transcript)
+        try await r.meetings.save(late.meeting)
+        try await r.transcripts.save(late.transcript)
+        let report = try #require(await r.service.run(plan: plan, trigger: .scheduled, allowPermanentDelete: false))
+        #expect(files.trashed == ["a/meeting.mov"])
+        #expect(report.skippedChanged == 1 && report.videos == 1)
+    }
+
+    @Test func urlsAreResolvedAgainWhenTheRunExecutes() async throws {
+        let item = Fixture(age: 90 * day, name: "a")
+        let files = fakeFiles([item])
+        files.hasTrash = true
+        let r = rig([item], files: files)
+        let plan = await r.service.plan(for: policy30)
+        // The mover renamed the video into another folder after planning.
+        files.relocate("a/meeting.mov", to: "videos/a/meeting.mov")
+        _ = try #require(await r.service.run(plan: plan, trigger: .manual, allowPermanentDelete: false))
+        #expect(files.trashed == ["videos/a/meeting.mov"])
+    }
+
+    @Test func everyCopyOfAVideoIsRemoved() async throws {
+        let item = Fixture(age: 90 * day, name: "a")
+        let files = fakeFiles([item])
+        files.add("videos/a/meeting.mov", bytes: 1_000, duplicateOf: "a/meeting.mov")
+        let r = rig([item], files: files)
+        let report = try #require(await r.service.run(policy: policy30, trigger: .manual, allowPermanentDelete: false))
+        #expect(Set(files.trashed) == ["a/meeting.mov", "videos/a/meeting.mov"])
+        #expect(report.videos == 1 && report.bytes == 2_000)
+    }
+
+    @Test func videoOnlyRepointsOnlyToAudioThatExists() async throws {
+        var item = Fixture(age: 90 * day, name: "a")
+        item.meeting.recording?.tracks.append(RecordingTrack(role: .mic, relativePath: "a/mic.m4a"))
+        let files = FakeRetentionFiles(["a/meeting.mov": 1_000, "a/mic.m4a": 50])  // the mix is gone
+        let r = rig([item], files: files)
+        await r.service.run(policy: policy30, trigger: .manual, allowPermanentDelete: false)
+        #expect(try await r.media.asset(item.asset.id)?.libraryRelativePath == "a/mic.m4a")
+    }
+
+    @Test func cleanUpNowAlsoWaitsForAnUnfinishedRecording() async throws {
+        let item = Fixture(age: 90 * day, name: "a")
+        let files = fakeFiles([item])
+        let r = rig([item], files: files, isRecording: { true })
+        #expect(await r.service.run(policy: policy30, trigger: .manual, allowPermanentDelete: false) == nil)
+        #expect(files.trashed.isEmpty)
+    }
+
+    @Test func aReportDatedInTheFutureDoesNotStallCleanup() async throws {
+        let item = Fixture(age: 90 * day, name: "a")
+        let files = fakeFiles([item])
+        let store = InMemorySettingsStore()
+        await store.set(policy30, for: SettingsKey.meetingCleanupPolicy)
+        await store.set(CleanupReport(date: now.addingTimeInterval(10 * day), scope: .videoOnly), for: SettingsKey.meetingCleanupReport)
+        let r = rig([item], files: files, store: store)
+        #expect(await r.service.runIfDue() != nil && files.trashed == ["a/meeting.mov"])
+    }
+
+    @Test func twoCallersNeverRunAtOnce() async throws {
+        let item = Fixture(age: 90 * day, name: "a")
+        let r = rig([item], files: fakeFiles([item]), isRecording: {
+            try? await Task.sleep(for: .milliseconds(80))
+            return false
+        })
+        async let one = r.service.run(policy: policy30, trigger: .scheduled, allowPermanentDelete: false)
+        async let two = r.service.run(policy: policy30, trigger: .scheduled, allowPermanentDelete: false)
+        let results = await [one, two].compactMap { $0 }
+        #expect(results.count == 1)
+    }
+
+    @Test func aHeldGateKeepsCleanupAway() async throws {
+        let item = Fixture(age: 90 * day, name: "a")
+        let files = fakeFiles([item])
+        let gate = MediaMaintenanceGate()
+        let r = rig([item], files: files, gate: gate)
+        #expect(gate.tryAcquire())
+        #expect(await r.service.run(policy: policy30, trigger: .manual, allowPermanentDelete: false) == nil && files.trashed.isEmpty)
+        gate.release()
+        #expect(await r.service.run(policy: policy30, trigger: .manual, allowPermanentDelete: false) != nil)
+    }
+
+    @Test func turningCleanupOffStopsARunBetweenItems() async throws {
+        let first = Fixture(age: 90 * day, name: "a")
+        let second = Fixture(age: 80 * day, name: "b")
+        let files = fakeFiles([first, second])
+        let store = InMemorySettingsStore()
+        await store.set(policy30, for: SettingsKey.meetingCleanupPolicy)
+        let calls = OSCounter()
+        let r = rig([first, second], files: files, store: store, isRecording: {
+            // The user switches cleanup off while the first meeting is being handled.
+            if calls.next() == 2 { await store.set(CleanupPolicy(isEnabled: false, days: 30), for: SettingsKey.meetingCleanupPolicy) }
+            return false
+        })
+        _ = await r.service.runIfDue()
+        #expect(files.trashed == ["a/meeting.mov"])
+    }
+}
+
+final class OSCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    func next() -> Int { lock.withLock { value += 1; return value } }
 }

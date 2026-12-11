@@ -60,32 +60,116 @@ public enum VideoFolder {
         return Int64(values?.volumeAvailableCapacity ?? 0)
     }
 
-    /// Puts `source` at `destination`: a rename on the same volume, otherwise copy to a temporary name, check the size,
-    /// rename, then delete the source. A failure at any step leaves the source whole and no partial file behind.
+    /// Puts `source` at `destination`: a rename on the same volume, otherwise copy to a temporary name, flush it to the disk,
+    /// check the size, rename, check the size and sampled parts of the content again at the final place, and only then delete
+    /// the source. A failure at any step leaves the source whole and no partial file behind. When an earlier move copied the
+    /// video but could not delete the source, the identical destination is accepted and the source is deleted now.
     public static func moveSafely(from source: URL, to destination: URL) throws {
+        try moveSafely(from: source, to: destination, forceCopy: false, copy: { try FileManager.default.copyItem(at: $0, to: $1) })
+    }
+
+    static func moveSafely(from source: URL, to destination: URL, forceCopy: Bool, copy: (URL, URL) throws -> Void) throws {
         let fm = FileManager.default
         try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-        guard !fm.fileExists(atPath: destination.path) else { throw CocoaError(.fileWriteFileExists) }
+        if fm.fileExists(atPath: destination.path) {
+            guard (try? sameContent(source, destination)) == true else { throw CocoaError(.fileWriteFileExists) }
+            try fm.removeItem(at: source)
+            return
+        }
         let sourceVolume = try? source.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject
         let targetVolume = try? destination.deletingLastPathComponent().resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier
             as? NSObject
-        if let sourceVolume, let targetVolume, sourceVolume.isEqual(targetVolume) {
+        if !forceCopy, let sourceVolume, let targetVolume, sourceVolume.isEqual(targetVolume) {
             try fm.moveItem(at: source, to: destination)
             return
         }
         let partial = destination.deletingLastPathComponent().appendingPathComponent(".\(destination.lastPathComponent).partial")
         try? fm.removeItem(at: partial)
+        var placed = false
         do {
-            try fm.copyItem(at: source, to: partial)
+            try copy(source, partial)
+            try flushToDisk(partial)
             let expected = try source.resourceValues(forKeys: [.fileSizeKey]).fileSize
             let copied = try partial.resourceValues(forKeys: [.fileSizeKey]).fileSize
             guard expected == copied else { throw CocoaError(.fileWriteUnknown) }
             try fm.moveItem(at: partial, to: destination)
+            placed = true
+            // At the final place: the size again, and the content at the start, end and spread through the file, read past
+            // the cache so a short or zero-filled copy is seen.
+            guard try sameContent(source, destination) else { throw CocoaError(.fileWriteUnknown) }
+            if let attributes = try? fm.attributesOfItem(atPath: source.path) {
+                var dates: [FileAttributeKey: Any] = [:]
+                dates[.creationDate] = attributes[.creationDate]
+                dates[.modificationDate] = attributes[.modificationDate]
+                try? fm.setAttributes(dates, ofItemAtPath: destination.path)
+            }
+            try flushToDisk(destination.deletingLastPathComponent())
         } catch {
             try? fm.removeItem(at: partial)
+            if placed { try? fm.removeItem(at: destination) }
             throw error
         }
         try fm.removeItem(at: source)
+    }
+
+    /// Asks the drive itself (not just the cache) to write the file or folder out. Not every volume supports the strong
+    /// form, so the ordinary flush is the fallback.
+    static func flushToDisk(_ url: URL) throws {
+        let descriptor = open(url.path, O_RDONLY)
+        guard descriptor >= 0 else { throw CocoaError(.fileReadUnknown) }
+        defer { close(descriptor) }
+        if fcntl(descriptor, F_FULLFSYNC) == 0 { return }
+        guard fsync(descriptor) == 0 else { throw CocoaError(.fileWriteUnknown) }
+    }
+
+    /// True when both files have the same size and the same bytes at the start, the end and 32 places in between.
+    static func sameContent(_ first: URL, _ second: URL) throws -> Bool {
+        let size = try first.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? -1
+        guard size >= 0, try second.resourceValues(forKeys: [.fileSizeKey]).fileSize == size else { return false }
+        let a = try FileHandle(forReadingFrom: first)
+        let b = try FileHandle(forReadingFrom: second)
+        defer {
+            try? a.close()
+            try? b.close()
+        }
+        _ = fcntl(a.fileDescriptor, F_NOCACHE, 1)
+        _ = fcntl(b.fileDescriptor, F_NOCACHE, 1)
+        let edge = 1 << 20
+        let block = 64 << 10
+        var ranges: [(offset: Int, length: Int)] = [(0, min(edge, size)), (max(0, size - edge), min(edge, size))]
+        let step = size / 33
+        if step > 0 { for index in 1...32 { ranges.append((index * step, min(block, size - index * step))) } }
+        for range in ranges where range.length > 0 {
+            try a.seek(toOffset: UInt64(range.offset))
+            try b.seek(toOffset: UInt64(range.offset))
+            guard try a.read(upToCount: range.length) == b.read(upToCount: range.length) else { return false }
+        }
+        return true
+    }
+
+    /// Removes the unfinished copies (`.name.partial`) an interrupted move left behind in the folder or in its meeting folders.
+    /// Only files untouched for `age` seconds go, so a copy being written right now is left alone.
+    @discardableResult
+    public static func sweepStalePartials(in folder: URL, age: TimeInterval = 86_400, now: Date = Date()) -> Int {
+        let fm = FileManager.default
+        let keys: [URLResourceKey] = [.isDirectoryKey, .contentModificationDateKey]
+        var removed = 0
+        func sweep(_ directory: URL, descend: Bool) {
+            for url in (try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: keys, options: [])) ?? [] {
+                let values = try? url.resourceValues(forKeys: Set(keys))
+                if values?.isDirectory == true {
+                    if descend { sweep(url, descend: false) }
+                    continue
+                }
+                let name = url.lastPathComponent
+                guard name.hasPrefix("."), name.hasSuffix(".partial"), let modified = values?.contentModificationDate,
+                    now.timeIntervalSince(modified) >= age
+                else { continue }
+                if (try? fm.removeItem(at: url)) != nil { removed += 1 }
+            }
+        }
+        sweep(folder, descend: true)
+        return removed
     }
 }
 
@@ -154,6 +238,7 @@ public actor MeetingVideoMover {
         public var source: URL
         public var bytes: Int64
         public var recordedAt: Date
+        public var transcriptID: TranscriptID?
     }
 
     public struct Outcome: Sendable, Equatable {
@@ -168,6 +253,9 @@ public actor MeetingVideoMover {
     private let meetings: any MeetingRepository
     private let otherRoots: @Sendable () async -> [URL]
     private let busy: @Sendable () async -> RetentionBusy
+    private let isRecording: @Sendable () async -> Bool
+    private let gate: MediaMaintenanceGate
+    private let gateTimeout: Duration
     private let move: @Sendable (URL, URL) throws -> Void
     private var isMoving = false
     private static let log = AppLog.logger("meetings.videofolder")
@@ -176,8 +264,13 @@ public actor MeetingVideoMover {
     public init(
         settings: VideoFolderSettings, meetings: any MeetingRepository, otherRoots: @escaping @Sendable () async -> [URL],
         busy: @escaping @Sendable () async -> RetentionBusy = { RetentionBusy() },
+        isRecording: @escaping @Sendable () async -> Bool = { false }, gate: MediaMaintenanceGate = MediaMaintenanceGate(),
+        gateTimeout: Duration = .seconds(120),
         move: @escaping @Sendable (URL, URL) throws -> Void = { try VideoFolder.moveSafely(from: $0, to: $1) }
     ) {
+        self.isRecording = isRecording
+        self.gate = gate
+        self.gateTimeout = gateTimeout
         self.settings = settings
         self.meetings = meetings
         self.otherRoots = otherRoots
@@ -192,21 +285,34 @@ public actor MeetingVideoMover {
         let since = await settings.since()
         let busy = await busy()
         let busyDirectories = Set(busy.directories.map { $0.standardizedFileURL.path })
-        let sources = await otherRoots().filter { $0.standardizedFileURL != target.standardizedFileURL }
+        // The recordings folder, the default places and every folder used before (moving from folder A to B takes A's videos).
+        var sources: [URL] = []
+        for root in await otherRoots() + settings.roots() where root.standardizedFileURL != target.standardizedFileURL {
+            if !sources.contains(where: { $0.standardizedFileURL == root.standardizedFileURL }) { sources.append(root) }
+        }
         var out: [Pending] = []
         for meeting in (try? await meetings.meetings()) ?? [] where meeting.deletedAt == nil {
-            guard meeting.transcriptID != nil, meeting.endedAt != nil, !busy.meetings.contains(meeting.id),
+            guard let transcriptID = meeting.transcriptID, meeting.endedAt != nil, !busy.meetings.contains(meeting.id),
+                !busy.transcripts.contains(transcriptID),
                 let track = meeting.recording?.tracks.first(where: { $0.role == .video }),
                 (track.relativePath as NSString).lastPathComponent == "meeting.mov", MediaFiles.isSafe(track.relativePath)
             else { continue }
             if onlyNew, let since, meeting.startedAt < since { continue }
-            if FileManager.default.fileExists(atPath: target.appending(path: track.relativePath).path) { continue }
             guard let source = sources.map({ $0.appending(path: track.relativePath) }).first(where: {
                 FileManager.default.isReadableFile(atPath: $0.path)
             }) else { continue }
             if busyDirectories.contains(source.deletingLastPathComponent().standardizedFileURL.path) { continue }
             let bytes = Int64((try? source.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
-            out.append(Pending(meetingID: meeting.id, relativePath: track.relativePath, source: source, bytes: bytes, recordedAt: meeting.startedAt))
+            let existing = target.appending(path: track.relativePath)
+            if FileManager.default.fileExists(atPath: existing.path) {
+                // Already copied by an earlier move that could not delete the source: finish that move, unless it is a different file.
+                let copied = Int64((try? existing.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? -1)
+                if copied != bytes { continue }
+            }
+            out.append(
+                Pending(
+                    meetingID: meeting.id, relativePath: track.relativePath, source: source, bytes: bytes, recordedAt: meeting.startedAt,
+                    transcriptID: transcriptID))
         }
         return out.sorted { $0.recordedAt < $1.recordedAt }
     }
@@ -223,9 +329,16 @@ public actor MeetingVideoMover {
 
     private func run(onlyNew: Bool, progress: @Sendable (Int, Int) -> Void) async -> Outcome {
         var outcome = Outcome()
-        guard !isMoving, let target = await settings.folder() else { return outcome }
+        // Set before the first await so two callers never both start.
+        guard !isMoving else { return outcome }
         isMoving = true
         defer { isMoving = false }
+        guard let target = await settings.folder() else { return outcome }
+        // Never during a meeting, and never at the same time as cleanup or another move.
+        if await isRecording() { return outcome }
+        guard await gate.acquire(timeout: gateTimeout) else { return outcome }
+        defer { gate.release() }
+        _ = await Task.detached(priority: .utility) { VideoFolder.sweepStalePartials(in: target) }.value
         let items = await pending(onlyNew: onlyNew)
         outcome.remaining = items.count
         guard !items.isEmpty else { return outcome }
@@ -235,6 +348,9 @@ public actor MeetingVideoMover {
                 break
             }
             progress(index, items.count)
+            // Checked again for each video: a recording may have started, or the video begun playing, since the list was made.
+            if await isRecording() { break }
+            if isBusy(item, await busy()) { continue }
             let check = VideoFolder.validate(target, requiredBytes: item.bytes)
             guard check.isUsable else {
                 outcome.warning = (check.message ?? "The video folder cannot be used.")
@@ -260,5 +376,12 @@ public actor MeetingVideoMover {
             await settings.setWarning(nil)
         }
         return outcome
+    }
+
+    private func isBusy(_ item: Pending, _ busy: RetentionBusy) -> Bool {
+        if busy.meetings.contains(item.meetingID) { return true }
+        if let id = item.transcriptID, busy.transcripts.contains(id) { return true }
+        let directory = item.source.deletingLastPathComponent().standardizedFileURL.path
+        return busy.directories.contains { $0.standardizedFileURL.path == directory }
     }
 }

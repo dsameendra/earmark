@@ -46,16 +46,20 @@ public final class ExportPackModel {
     @ObservationIgnored private var largeDeckDecided = false
     @ObservationIgnored private var missingAccepted = false
     @ObservationIgnored private var runTask: Task<Void, Never>?
+    @ObservationIgnored private let mediaGate: MediaMaintenanceGate?
+    /// Keeps these meetings' recordings from being moved or cleaned up while the sheet is open.
+    @ObservationIgnored private var mediaLease: MediaUseLease?
     @ObservationIgnored private var viewOptions: ExportOptions?
     @ObservationIgnored private var remember = true
 
     public init(
         transcriptIDs: [TranscriptID], settings: (any SettingsStore)?, policy: PackPolicy = PackPolicy(), runner: ExportPackRunner? = nil,
-        load: @escaping @MainActor () async -> [PackMeeting],
+        mediaGate: MediaMaintenanceGate? = nil, load: @escaping @MainActor () async -> [PackMeeting],
         chooseFolder: @escaping @MainActor () async -> URL? = ExportPackModel.systemFolderPicker,
         reveal: @escaping @MainActor (URL) -> Void = ExportPackModel.systemReveal
     ) {
         self.transcriptIDs = transcriptIDs
+        self.mediaGate = mediaGate
         self.settings = settings
         self.policy = policy
         self.runner = runner ?? ExportPackRunner(policy: policy)
@@ -172,6 +176,7 @@ public final class ExportPackModel {
 
     public func start() async {
         isLoading = true
+        mediaLease = mediaGate?.exportLease(for: transcriptIDs)
         if let settings {
             remember = await settings.value(for: SettingsKey.exportPackRemember, as: Bool.self) ?? true
             if remember, let saved = await settings.value(for: SettingsKey.exportPackChoices, as: ExportPackChoices.self) {

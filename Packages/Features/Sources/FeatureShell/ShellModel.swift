@@ -47,7 +47,7 @@ public final class ShellModel {
         guard !ids.isEmpty else { return }
         let services = services
         exportPack = ExportPackModel(
-            transcriptIDs: ids, settings: services.settings, load: { await ExportPackSource.load(ids, services: services) })
+            transcriptIDs: ids, settings: services.settings, mediaGate: services.mediaGate, load: { await ExportPackSource.load(ids, services: services) })
     }
     @ObservationIgnored private let persistence: SectionPersistence
     @ObservationIgnored private var hasSelected = false

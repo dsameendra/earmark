@@ -47,6 +47,8 @@ public struct AppServices: Sendable {
     public var connectionSignals: (any ConnectionSignaling)?
     /// Folders, pins, notes, attachments, summaries and chat (SCR-018 to SCR-021).
     public var workspace: WorkspaceServices = .inMemory()
+    /// The lock that keeps moving, cleaning up and exporting recordings from touching the same files at once.
+    public var mediaGate = MediaMaintenanceGate()
     /// Library thumbnails (N7); `nil` where there are none (previews), and cards then show a type glyph.
     public var thumbnails: ThumbnailService?
 

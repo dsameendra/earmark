@@ -141,6 +141,7 @@ public final class MeetingCleanupModel {
     @ObservationIgnored private let service: MediaCleanupService?
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private var planTask: Task<Void, Never>?
+    @ObservationIgnored private var permanentPlan: RetentionPlan?
 
     public init(store: any SettingsStore, service: MediaCleanupService?, now: @escaping @Sendable () -> Date = { Date() }) {
         self.store = store
@@ -163,7 +164,13 @@ public final class MeetingCleanupModel {
     public func setEnabled(_ enabled: Bool) {
         var next = policy
         next.isEnabled = enabled
-        if enabled { propose(next) } else { save(next) }
+        if enabled {
+            propose(next)
+        } else {
+            save(next)
+            // A run that is under way stops after the file it is on.
+            if let service { Task { await service.stop() } }
+        }
     }
 
     public func setDays(_ days: Int) {
@@ -201,15 +208,22 @@ public final class MeetingCleanupModel {
     /// The user agreed: save, then run once in the background.
     public func confirmProposal() {
         guard let next = proposal else { return }
+        // What the sheet listed is what runs (each item is checked again first); nothing the sheet did not show is removed.
+        let shown = proposalPlan
         proposal = nil
         proposalPlan = nil
         isPlanning = false
         save(next)
         guard next.isEnabled, let service else { return }
+        isRunning = true
         Task { [weak self] in
-            self?.isRunning = true
-            let result = await service.run(policy: next, trigger: .scheduled, allowPermanentDelete: false)
-            self?.finish(result)
+            let result: CleanupReport?
+            if let shown {
+                result = await service.run(plan: shown, trigger: .scheduled, allowPermanentDelete: false)
+            } else {
+                result = await service.run(policy: next, trigger: .scheduled, allowPermanentDelete: false)
+            }
+            await self?.finish(result)
         }
     }
 
@@ -240,29 +254,36 @@ public final class MeetingCleanupModel {
         let current = policy
         Task { [weak self] in
             let result = await service.run(policy: current, trigger: .manual, allowPermanentDelete: false)
-            self?.finish(result)
+            await self?.finish(result)
         }
     }
 
     /// After the user agreed to delete for good what could not go to the Trash.
+    /// Only the files the user was asked about are deleted, not a fresh list.
     public func deletePermanently() {
-        guard let service, !isRunning else { return }
+        guard let service, !isRunning, let agreed = permanentPlan else { return }
         permanentOffer = nil
+        permanentPlan = nil
         isRunning = true
-        let current = policy
         Task { [weak self] in
-            let result = await service.run(policy: current, trigger: .manual, allowPermanentDelete: true)
-            self?.finish(result)
+            let result = await service.run(plan: agreed, trigger: .manual, allowPermanentDelete: true)
+            await self?.finish(result)
         }
     }
 
-    public func declinePermanentDelete() { permanentOffer = nil }
+    public func declinePermanentDelete() {
+        permanentOffer = nil
+        permanentPlan = nil
+    }
 
-    private func finish(_ result: CleanupReport?) {
+    private func finish(_ result: CleanupReport?) async {
         isRunning = false
         if let result {
             report = result
-            if result.skippedNoTrash > 0 { permanentOffer = result.skippedNoTrash }
+            if result.skippedNoTrash > 0, let consent = await service?.consentPlan() {
+                permanentPlan = consent
+                permanentOffer = consent.items.reduce(0) { $0 + $1.files.count }
+            }
         }
         Task { await refreshLivePlan() }
     }
@@ -291,9 +312,10 @@ public final class MeetingCleanupModel {
         }
         let what = Self.noun(report)
         let size = Self.bytes(report.bytes)
-        if report.deletedFiles > 0, report.trashedFiles == 0 { return "Last cleanup: \(date), \(what) deleted, \(size) freed." }
-        if report.deletedFiles > 0 { return "Last cleanup: \(date), \(what) removed, \(size) (some deleted for good, the rest in the Trash)." }
-        return "Last cleanup: \(date), \(what) moved to the Trash, \(size). Empty the Trash to free the space."
+        let kept = report.skippedChanged > 0 ? " \(report.skippedChanged) in use or changed since the list was made were left alone." : ""
+        if report.deletedFiles > 0, report.trashedFiles == 0 { return "Last cleanup: \(date), \(what) deleted, \(size) freed.\(kept)" }
+        if report.deletedFiles > 0 { return "Last cleanup: \(date), \(what) removed, \(size) (some deleted for good, the rest in the Trash).\(kept)" }
+        return "Last cleanup: \(date), \(what) moved to the Trash, \(size). Empty the Trash to free the space.\(kept)"
     }
 
     private static func noun(_ report: CleanupReport) -> String {

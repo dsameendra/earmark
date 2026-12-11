@@ -94,7 +94,7 @@ private struct EditorContent: View {
         let document = TranscriptDocument(transcript: transcript, segments: model.segments)
         let services = services
         let next = ExportPackModel(
-            transcriptIDs: [transcript.id], settings: services.settings,
+            transcriptIDs: [transcript.id], settings: services.settings, mediaGate: services.mediaGate,
             load: { [await ExportPackSource.meeting(document, services: services)] })
         next.adoptViewOptions(export.options)
         pack = next

@@ -2,7 +2,7 @@ import AppCore
 import AppCoreTesting
 import FeatureEditor
 import FeatureSettings
-import FeatureSupport
+@testable import FeatureSupport
 import Foundation
 import Testing
 
@@ -333,5 +333,131 @@ private func finishedMeeting(folder: String, age: TimeInterval = 0, started: Dat
             persistDelay: .milliseconds(5), engineFactory: { _ in nil })
         await model.load()
         #expect(model.playback.mediaState == .missing)
+    }
+}
+
+@Suite struct MediaSafetyMoverTests {
+    private func mover(
+        _ meetings: [Meeting], store: InMemorySettingsStore, roots: [URL], busy: RetentionBusy = RetentionBusy(),
+        isRecording: @escaping @Sendable () async -> Bool = { false }, gate: MediaMaintenanceGate = MediaMaintenanceGate()
+    ) -> MeetingVideoMover {
+        MeetingVideoMover(
+            settings: VideoFolderSettings(store: store, now: { now }), meetings: InMemoryMeetings(items: meetings),
+            otherRoots: { roots }, busy: { busy }, isRecording: isRecording, gate: gate, gateTimeout: .milliseconds(150))
+    }
+
+    @Test func aCopyThatIsTheRightSizeButWrongInsideIsCaughtBeforeTheSourceGoes() throws {
+        let folder = try tempFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("a/meeting.mov")
+        let destination = folder.appendingPathComponent("b/meeting.mov")
+        try write(3_000_000, to: source)
+        #expect(throws: (any Error).self) {
+            try VideoFolder.moveSafely(from: source, to: destination, forceCopy: true) { _, partial in
+                // A drive that lost its cache: the right size, zeros inside.
+                try Data(count: 3_000_000).write(to: partial)
+            }
+        }
+        #expect(FileManager.default.fileExists(atPath: source.path), "the only good copy stays")
+        #expect(!FileManager.default.fileExists(atPath: destination.path))
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: folder.appendingPathComponent("b").path)
+        #expect(leftovers.isEmpty, "no partial file stays behind")
+    }
+
+    @Test func aGoodCrossVolumeCopyIsVerifiedAtTheFinalPlaceThenTheSourceGoes() throws {
+        let folder = try tempFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("a/meeting.mov")
+        let destination = folder.appendingPathComponent("b/meeting.mov")
+        try write(2_500_000, to: source)
+        try VideoFolder.moveSafely(from: source, to: destination, forceCopy: true) { try FileManager.default.copyItem(at: $0, to: $1) }
+        #expect(!FileManager.default.fileExists(atPath: source.path) && FileManager.default.fileExists(atPath: destination.path))
+    }
+
+    @Test func aDuplicateLeftByAFailedSourceRemovalIsFinishedNextTime() async throws {
+        let recordings = try tempFolder()
+        let target = try tempFolder()
+        defer { for url in [recordings, target] { try? FileManager.default.removeItem(at: url) } }
+        try write(500, to: recordings.appendingPathComponent("A/meeting.mov"))
+        try write(500, to: target.appendingPathComponent("A/meeting.mov"))
+        let store = InMemorySettingsStore()
+        await VideoFolderSettings(store: store, now: { now }).choose(target)
+        let mover = mover([finishedMeeting(folder: "A", started: now.addingTimeInterval(60))], store: store, roots: [recordings])
+        #expect(await mover.pending(onlyNew: false).count == 1)
+        let outcome = await mover.moveNew()
+        guard outcome.warning == nil else { return }  // a nearly full test disk
+        #expect(outcome.moved == 1)
+        #expect(!FileManager.default.fileExists(atPath: recordings.appendingPathComponent("A/meeting.mov").path))
+        #expect(FileManager.default.fileExists(atPath: target.appendingPathComponent("A/meeting.mov").path))
+    }
+
+    @Test func aDifferentFileAtTheDestinationIsNeverOverwrittenOrTreatedAsMoved() async throws {
+        let recordings = try tempFolder()
+        let target = try tempFolder()
+        defer { for url in [recordings, target] { try? FileManager.default.removeItem(at: url) } }
+        try write(500, to: recordings.appendingPathComponent("A/meeting.mov"))
+        try Data(repeating: 9, count: 500).write(to: { () -> URL in
+            let url = target.appendingPathComponent("A/meeting.mov")
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            return url
+        }())
+        #expect(throws: (any Error).self) {
+            try VideoFolder.moveSafely(from: recordings.appendingPathComponent("A/meeting.mov"), to: target.appendingPathComponent("A/meeting.mov"))
+        }
+        #expect(FileManager.default.fileExists(atPath: recordings.appendingPathComponent("A/meeting.mov").path))
+    }
+
+    @Test func movingFromOneChosenFolderToAnotherTakesTheOldFoldersVideos() async throws {
+        let recordings = try tempFolder()
+        let first = try tempFolder()
+        let second = try tempFolder()
+        defer { for url in [recordings, first, second] { try? FileManager.default.removeItem(at: url) } }
+        try write(500, to: first.appendingPathComponent("A/meeting.mov"))
+        let store = InMemorySettingsStore()
+        let settings = VideoFolderSettings(store: store, now: { now })
+        await settings.choose(first)
+        await settings.choose(second)
+        let mover = mover([finishedMeeting(folder: "A", started: now.addingTimeInterval(-day))], store: store, roots: [recordings])
+        #expect(await mover.pending(onlyNew: false).map(\.relativePath) == ["A/meeting.mov"])
+    }
+
+    @Test func aVideoThatIsPlayingIsNotMoved() async throws {
+        let recordings = try tempFolder()
+        let target = try tempFolder()
+        defer { for url in [recordings, target] { try? FileManager.default.removeItem(at: url) } }
+        try write(500, to: recordings.appendingPathComponent("A/meeting.mov"))
+        let meeting = finishedMeeting(folder: "A", started: now.addingTimeInterval(60))
+        let store = InMemorySettingsStore()
+        await VideoFolderSettings(store: store, now: { now }).choose(target)
+        let busy = RetentionBusy(transcripts: [try #require(meeting.transcriptID)])
+        #expect(await mover([meeting], store: store, roots: [recordings], busy: busy).pending(onlyNew: false).isEmpty)
+    }
+
+    @Test func nothingMovesDuringARecordingOrWhileCleanupHoldsTheGate() async throws {
+        let recordings = try tempFolder()
+        let target = try tempFolder()
+        defer { for url in [recordings, target] { try? FileManager.default.removeItem(at: url) } }
+        try write(500, to: recordings.appendingPathComponent("A/meeting.mov"))
+        let meeting = finishedMeeting(folder: "A", started: now.addingTimeInterval(60))
+        let store = InMemorySettingsStore()
+        await VideoFolderSettings(store: store, now: { now }).choose(target)
+        #expect(await mover([meeting], store: store, roots: [recordings], isRecording: { true }).moveNew().moved == 0)
+        let gate = MediaMaintenanceGate()
+        #expect(gate.tryAcquire())
+        #expect(await mover([meeting], store: store, roots: [recordings], gate: gate).moveNew().moved == 0)
+        #expect(FileManager.default.fileExists(atPath: recordings.appendingPathComponent("A/meeting.mov").path))
+    }
+
+    @Test func staleUnfinishedCopiesAreSweptButFreshOnesAreKept() throws {
+        let folder = try tempFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let stale = folder.appendingPathComponent("A/.meeting.mov.partial")
+        let fresh = folder.appendingPathComponent("B/.meeting.mov.partial")
+        let normal = folder.appendingPathComponent("A/meeting.mov")
+        for url in [stale, fresh, normal] { try write(10, to: url) }
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-2 * day)], ofItemAtPath: stale.path)
+        #expect(VideoFolder.sweepStalePartials(in: folder) == 1)
+        #expect(!FileManager.default.fileExists(atPath: stale.path))
+        #expect(FileManager.default.fileExists(atPath: fresh.path) && FileManager.default.fileExists(atPath: normal.path))
     }
 }

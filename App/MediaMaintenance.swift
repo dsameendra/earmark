@@ -28,30 +28,24 @@ struct MediaMaintenance: Sendable {
 
     static func make(
         database: AppDatabase, settings: any SettingsStore, queue: any JobQueue, meetings: MeetingRuntime, playing: PlayingProbe,
-        roots: @escaping @Sendable () async -> [URL], thumbnailsChanged: @escaping @Sendable ([TranscriptID]) async -> Void
+        roots: @escaping @Sendable () async -> [URL], gate: MediaMaintenanceGate, thumbnailsChanged: @escaping @Sendable ([TranscriptID]) async -> Void
     ) -> MediaMaintenance {
         let controller = meetings.controller
         let recordings = meetings.recordingsRoot
         let busy: @Sendable () async -> RetentionBusy = {
-            let active = await queue.jobs().filter { [.pending, .running, .paused].contains($0.state) }
-            var directories = await controller.activeRecordingDirectories
-            for job in active {
-                guard let input = job.input else { continue }
-                // A finalization job's input is the meeting's folder; any other job's input is a file in some folder.
-                directories.append(job.kind == .finalizeMeeting ? input : input.deletingLastPathComponent())
-            }
-            var transcripts = Set(active.compactMap(\.transcriptID))
-            transcripts.formUnion(await playing.transcripts())
-            let current = await controller.currentMeetingID
-            return RetentionBusy(directories: directories, transcripts: transcripts, meetings: current.map { [$0] } ?? [])
+            // Failed jobs count too (a retry needs the files), and so does anything an export has open.
+            RetentionBusy.make(
+                jobs: await queue.jobs(), recordingDirectories: await controller.activeRecordingDirectories,
+                playing: await playing.transcripts(), exporting: gate.exportingTranscripts, currentMeeting: await controller.currentMeetingID)
         }
         let cleanup = MediaCleanupService(
             settings: settings, transcripts: database.transcripts, meetings: database.meetings, media: database.media, roots: roots,
-            busy: busy, isRecording: { await controller.hasUnfinishedWork }, changed: thumbnailsChanged)
+            busy: busy, isRecording: { await controller.hasUnfinishedWork }, changed: thumbnailsChanged, gate: gate)
         let folder = VideoFolderSettings(store: settings)
         let mover = MeetingVideoMover(
             settings: folder, meetings: database.meetings,
-            otherRoots: { [await recordings()] + MediaFiles.defaultRoots }, busy: busy)
+            otherRoots: { [await recordings()] + MediaFiles.defaultRoots }, busy: busy,
+            isRecording: { await controller.hasUnfinishedWork }, gate: gate)
         return MediaMaintenance(
             cleanup: cleanup, scheduler: MediaCleanupScheduler(service: cleanup), videoMover: mover, videoFolder: folder, queue: queue)
     }

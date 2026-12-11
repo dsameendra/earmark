@@ -53,6 +53,27 @@ private func item(
         #expect(library.groupsComputations == afterFirstRead + 2)
     }
 
+    @Test func typingInSearchDoesNotRefetchTheWholeLibraryForFilterOptions() async {
+        let items = (0..<50).map { item("note \($0)", speakers: ["Ann"], tags: ["t\($0 % 3)"]) }
+        let (library, repo) = makeModel(items)
+        await library.start()
+        library.searchText = "n"
+        await library.refresh()  // first narrowed load builds the options from the whole library
+        let afterFirstSearch = await repo.listCallCount
+        for text in ["no", "not", "note", "note 1"] {
+            library.searchText = text
+            await library.refresh()
+        }
+        let afterTyping = await repo.listCallCount
+        // One list per keystroke for the results, none extra for the facets (before: two per keystroke).
+        #expect(afterTyping - afterFirstSearch == 4)
+        #expect(library.availableTags == ["t0", "t1", "t2"], "options still come from the whole library")
+        #expect(library.availableSpeakers == ["Ann"])
+        // A data change rebuilds them.
+        await library.addTag("fresh", to: [items[0].id])
+        #expect(library.availableTags.contains("fresh"))
+    }
+
     @Test func filtersByEveryDimension() async {  // LIB-AC-01
         let folder = FolderID()
         let a = item("a", source: .file, duration: 120, languages: ["en"], speakers: ["Ann"], tags: ["x"], folder: folder)
@@ -338,5 +359,31 @@ private func item(
         #expect(((try? await repo.transcript(a.id))?.pinOrder) != nil)
         await library.pinSelected()
         #expect(!library.selectionIsPinned)
+    }
+}
+
+/// Synthetic 5,000-item library. Prints start-up, grouping and per-keystroke search times; nothing is asserted about time
+/// (machines differ). Run with EARMARK_BENCHMARKS=1.
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["EARMARK_BENCHMARKS"] != nil)) @MainActor struct LibraryBenchmarkTests {
+    @Test func fiveThousandItems() async {
+        var items: [Transcript] = []
+        for index in 0..<5_000 {
+            let language: LanguageCode = index % 2 == 0 ? "en" : "si"
+            let source: TranscriptSource = index % 3 == 0 ? .meeting : .file
+            let created = epoch.addingTimeInterval(-Double(index) * 3600)
+            items.append(
+                item("Recording \(index)", source: source, languages: [language], speakers: ["Ann", "Bob"], tags: ["t\(index % 40)"], created: created))
+        }
+        let (library, _) = makeModel(items)
+        let clock = ContinuousClock()
+        let start = await clock.measure { await library.start() }
+        let groups = clock.measure { _ = library.groups }
+        var keystrokes: [Duration] = []
+        for text in ["R", "Re", "Rec", "Reco", "Recor"] {
+            library.searchText = text
+            keystrokes.append(await clock.measure { await library.refresh() })
+        }
+        print("BENCH library 5,000 items: start \(start), first groups \(groups), search keystrokes \(keystrokes)")
+        #expect(library.items.count == 5_000)
     }
 }

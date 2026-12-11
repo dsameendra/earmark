@@ -6,6 +6,20 @@ import Foundation
 import Observation
 import Processing
 
+/// A list row with its position, identified like the row itself so the list keeps its identity across rebuilds.
+public struct IndexedRow<Value: Identifiable & Sendable>: Identifiable, Sendable where Value.ID: Sendable {
+    public let index: Int
+    public let value: Value
+    public var id: Value.ID { value.id }
+
+    static func make(_ rows: [Value]) -> [IndexedRow<Value>] {
+        var result: [IndexedRow<Value>] = []
+        result.reserveCapacity(rows.count)
+        for (index, row) in rows.enumerated() { result.append(IndexedRow(index: index, value: row)) }
+        return result
+    }
+}
+
 /// Consecutive same-speaker segments shown as one block in the paragraph view.
 public struct TranscriptParagraph: Identifiable, Sendable, Hashable {
     public var segments: [Segment]
@@ -18,18 +32,19 @@ public struct TranscriptParagraph: Identifiable, Sendable, Hashable {
 public enum ParagraphBuilder {
     /// Segments of one speaker no further apart than `gap` seconds form a paragraph.
     public static func make(from segments: [Segment], gap: TimeInterval = 2) -> [TranscriptParagraph] {
-        var out: [TranscriptParagraph] = []
+        // Grow each group in place: copying the paragraph out and back made one long monologue quadratic (1.8 s for 10,000
+        // segments of one speaker).
+        var groups: [[Segment]] = []
         for segment in segments {
-            if var last = out.last, last.segments.last?.speakerID == segment.speakerID,
-                segment.start - (last.segments.last?.end ?? 0) <= gap, !(last.segments.last?.isIgnored ?? false) || segment.isIgnored
+            if let last = groups.last?.last, last.speakerID == segment.speakerID, segment.start - last.end <= gap,
+                !last.isIgnored || segment.isIgnored
             {
-                last.segments.append(segment)
-                out[out.count - 1] = last
+                groups[groups.count - 1].append(segment)
             } else {
-                out.append(TranscriptParagraph(segments: [segment]))
+                groups.append([segment])
             }
         }
-        return out
+        return groups.map { TranscriptParagraph(segments: $0) }
     }
 }
 
@@ -56,6 +71,10 @@ public final class TranscriptEditorModel {
     public private(set) var segments: [Segment] = [] { didSet { rebuildDerived() } }
     public private(set) var visibleSegments: [Segment] = []
     public private(set) var paragraphs: [TranscriptParagraph] = []
+    /// The rows the list shows (paragraphs or segments, by layout) with their position, rebuilt with the segments. The list's
+    /// body used to allocate `Array(rows.enumerated())` on every pass (10,000 entries in a long recording).
+    public private(set) var indexedParagraphRows: [IndexedRow<TranscriptParagraph>] = []
+    public private(set) var indexedSegmentRows: [IndexedRow<Segment>] = []
     /// Paragraph ID for each segment (paragraph view scrolling), empty in segment view.
     public private(set) var paragraphIDBySegment: [SegmentID: SegmentID] = [:]
     public private(set) var showWaveform = true
@@ -466,6 +485,8 @@ public final class TranscriptEditorModel {
         ribbonCache = nil
         visibleSegments = showIgnored ? segments : segments.filter { !$0.isIgnored }
         paragraphs = options.layout == .paragraphs ? ParagraphBuilder.make(from: visibleSegments) : []
+        indexedParagraphRows = IndexedRow.make(paragraphs)
+        indexedSegmentRows = options.layout == .paragraphs ? [] : IndexedRow.make(visibleSegments)
         paragraphIDBySegment = Dictionary(
             paragraphs.flatMap { paragraph in paragraph.segments.map { ($0.id, paragraph.id) } }, uniquingKeysWith: { first, _ in first })
         indexByID = Dictionary(uniqueKeysWithValues: segments.enumerated().map { ($1.id, $0) })

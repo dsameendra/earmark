@@ -72,6 +72,19 @@ struct InfrastructureTests {
         #expect(try await backup.transcripts.transcript(t.id)?.title == "before")
     }
 
+    @Test func needsMigrationIsAReadOnlyCheckThatTakesNoBackup() throws {
+        let url = tempDBURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        #expect(!AppDatabase.needsMigration(at: url), "no file: nothing to migrate or back up")
+        _ = try AppDatabase.open(at: url)
+        #expect(!AppDatabase.needsMigration(at: url), "up to date")
+        var next = Schema.migrator()
+        next.registerMigration("v-next") { db in try db.execute(sql: "ALTER TABLE transcript ADD COLUMN extra2 TEXT") }
+        #expect(AppDatabase.needsMigration(at: url, migrator: next), "a newer build has a pending migration")
+        #expect(!FileManager.default.fileExists(atPath: url.appendingPathExtension("premigration.bak").path), "the check never copies")
+        #expect(!AppDatabase.needsMigration(at: url), "and it changed nothing")
+    }
+
     @Test func manualIgnoreMigrationKeepsExistingSegments() async throws {  // SCR-010, IGN-AC-05
         let url = tempDBURL()
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }

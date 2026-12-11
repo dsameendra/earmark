@@ -29,17 +29,17 @@ struct TranscriptListView: View {
                     if model.options.layout == .paragraphs {
                         let rows = model.paragraphs
                         let placed = model.gapPlacement(of: rows, start: \.start)
-                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, paragraph in
-                            ConnectionGapDividers(gaps: placed[index] ?? [])
-                            ParagraphRowView(model: model, find: find, paragraph: paragraph).id(paragraph.id)
+                        ForEach(model.indexedParagraphRows) { row in
+                            ConnectionGapDividers(gaps: placed[row.index] ?? [])
+                            ParagraphRowView(model: model, find: find, paragraph: row.value).id(row.id)
                         }
                         ConnectionGapDividers(gaps: placed[rows.count] ?? [])
                     } else {
                         let rows = model.visibleSegments
                         let placed = model.gapPlacement(of: rows, start: \.start)
-                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, segment in
-                            ConnectionGapDividers(gaps: placed[index] ?? [])
-                            SegmentRowView(model: model, find: find, segment: segment).id(segment.id)
+                        ForEach(model.indexedSegmentRows) { row in
+                            ConnectionGapDividers(gaps: placed[row.index] ?? [])
+                            SegmentRowView(model: model, find: find, segment: row.value).id(row.id)
                         }
                         ConnectionGapDividers(gaps: placed[rows.count] ?? [])
                     }

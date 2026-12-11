@@ -112,7 +112,9 @@ private struct AttachPicker: View {
         .accessibilityIdentifier("chat.attach.picker")
         .task(id: "\(deck?.id.description ?? "")/\(deck?.pageCount ?? 0)") {
             guard let deck, let location = await workspace.files.location(of: deck) else { source = nil; return }
-            source = SlideSource(attachment: deck, location: location)
+            let opened = SlideSource(attachment: deck, location: location)
+            await opened.prepare()
+            source = opened
         }
     }
 
@@ -127,13 +129,7 @@ private struct AttachPicker: View {
                         close()
                         Task { await workspace.attachSlide(of: deck, page: index) }
                     } label: {
-                        Group {
-                            if let image = source.image(at: index, size: CGSize(width: 160, height: 100)) {
-                                Image(nsImage: image).resizable().scaledToFit()
-                            } else {
-                                Color.clear
-                            }
-                        }
+                        SlideThumbnail(source: source, index: index)
                         .frame(height: 46).frame(maxWidth: .infinity)
                         .padding(2)
                         .background(DSColor.contentBackground, in: RoundedRectangle(cornerRadius: DSRadius.small))

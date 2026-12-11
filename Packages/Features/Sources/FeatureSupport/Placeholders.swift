@@ -195,7 +195,11 @@ public actor InMemoryTranscripts: TranscriptRepository {
         segmentStore = segments
     }
 
+    /// How many times the library was listed (tests prove that a screen does not re-fetch needlessly).
+    public private(set) var listCallCount = 0
+
     public func list(_ query: LibraryQuery) async throws -> [Transcript] {
+        listCallCount += 1
         var result = items.filter { ($0.deletedAt != nil) == query.deletedOnly }
         // A meeting's live draft is hidden once its final transcript (a revision of it) exists, in Recently Deleted too.
         let revisions = query.deletedOnly ? items.filter { $0.source == .meeting } : items

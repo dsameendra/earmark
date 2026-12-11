@@ -59,7 +59,7 @@ Other pages: `changelog.html` (restyled, same data), `privacy.html` (new, plain-
 - Static HTML/CSS/JS in `docs/`, no framework, no build step beyond the existing asset scripts. It keeps Pages deployment, CI and the privacy claim simple.
 - Split CSS into tokens, base and sections. Small JS modules (reveal, sticky chapters, copy buttons, theme-aware screenshots), each under 3 KB.
 - Self-host the font; no Google Fonts or other external requests. A page-weight budget: HTML under 60 KB, CSS under 40 KB, JS under 15 KB, above-the-fold images under 250 KB (WebP).
-- New screenshots by the existing UI-test capture flow (`scripts/sync-site-assets.sh`), plus a few new captures (menu bar, Notes and Chat, summary, first-launch dialog).
+- New screenshots by the existing UI-test capture flow (now `scripts/export-site-shots.sh`), plus a few new captures (menu bar, Notes and Chat, summary, first-launch dialog).
 - Extend `scripts/check-site.py`: heading order, alt text, size budget, no external hosts, every section id referenced, contrast check of the token pairs, a reduced-motion rule present.
 - Verify locally with `python3 -m http.server` and screenshots at four widths in light and dark (headless Chrome or Safari automation, whichever is installed), plus a Lighthouse run if Chrome is available.
 

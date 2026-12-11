@@ -1,17 +1,18 @@
+<!doctype html>
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Changelog: Earmark</title>
-<meta name="description" content="What changed in each Earmark release: new speech and translation models, notes, summaries and fixes.">
+<meta name="description" content="What changed in each Earmark release, from 1.0.0 to 1.2.6: meetings, notes, summaries, your choice of AI, video export and fixes.">
 <link rel="canonical" href="https://dsameendra.github.io/earmark/changelog.html">
-<meta name="theme-color" content="#f5f0e7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#f6f1e8" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#12110f" media="(prefers-color-scheme: dark)">
 <meta name="color-scheme" content="light dark">
-
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Earmark">
 <meta property="og:title" content="Changelog: Earmark">
-<meta property="og:description" content="What changed in each Earmark release: new speech and translation models, notes, summaries and fixes.">
+<meta property="og:description" content="What changed in each Earmark release, from 1.0.0 to 1.2.6: meetings, notes, summaries, your choice of AI, video export and fixes.">
 <meta property="og:url" content="https://dsameendra.github.io/earmark/changelog.html">
 <meta property="og:image" content="https://dsameendra.github.io/earmark/assets/og.png">
 <meta property="og:image:width" content="1200">
@@ -19,302 +20,123 @@
 <meta property="og:image:alt" content="Earmark app icon beside the words Listen once. Keep what matters.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Changelog: Earmark">
-<meta name="twitter:description" content="What changed in each Earmark release: new speech and translation models, notes, summaries and fixes.">
+<meta name="twitter:description" content="What changed in each Earmark release, from 1.0.0 to 1.2.6: meetings, notes, summaries, your choice of AI, video export and fixes.">
 <meta name="twitter:image" content="https://dsameendra.github.io/earmark/assets/og.png">
-
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="favicon-32.png" type="image/png" sizes="32x32">
 <link rel="icon" href="favicon-16.png" type="image/png" sizes="16x16">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-
 <link rel="preload" href="assets/fonts/Newsreader.woff2" as="font" type="font/woff2" crossorigin>
-<script>try{var t=localStorage.getItem("earmark-theme"),q=/[?&]theme=(light|dark)/.exec(location.search);if(q)t=q[1];if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
-<link rel="stylesheet" href="assets/site.css?v=7">
-<script>document.documentElement.classList.add("js")</script>
-<script src="assets/site.js?v=5" defer></script>
-
+<script>try{var t=localStorage.getItem("earmark-theme"),q=/[?&]theme=(light|dark)/.exec(location.search);if(q)t=q[1];if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t)}catch(e){}document.documentElement.classList.add("js")</script>
+<link rel="stylesheet" href="assets/site.css?v=9">
+<script src="assets/site.js?v=9" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
+<svg class="sprite" aria-hidden="true" focusable="false"><defs>
+<symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V3m0 0L8 7m4-4 4 4M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></symbol>
+<symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.5 2.7-6 6-6s6 2.5 6 6M16 5.2a3.2 3.2 0 0 1 0 5.6M18 14.3c2 .8 3 2.7 3 5.7"/></symbol>
+<symbol id="i-caption" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="12" rx="3"/><path d="M8 21h8M12 17v4M8 10h8M8 13h5"/></symbol>
+<symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
+<symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18"/></symbol>
+<symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+<symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16zM14 6l4 4"/></symbol>
+<symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M11 3l1.8 5.2L18 10l-5.2 1.8L11 17l-1.8-5.2L4 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+<symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 20h16"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+<symbol id="i-video" viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3"/></symbol>
+<symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></symbol>
+<symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></symbol>
+<symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></symbol>
+<symbol id="i-net" viewBox="0 0 24 24"><path d="M7 4v16m0 0-3-3m3 3 3-3M17 20V4m0 0-3 3m3-3 3 3"/></symbol>
+</defs></svg>
 <header class="nav" id="nav">
   <div class="wrap">
     <a class="brand" href="index.html" aria-label="Earmark home"><img src="favicon-32.png" srcset="favicon-32.png 1x, assets/icons/icon-64.png 2x" width="28" height="28" alt="">earmark</a>
-    <nav aria-label="Primary"><ul><li><a href="index.html#meetings">Meetings</a></li><li><a href="index.html#editor">Editor</a></li><li><a href="index.html#ai">Choose your AI</a></li><li><a href="index.html#privacy">Privacy</a></li><li><a href="index.html#install">Install</a></li><li><a href="changelog.html" aria-current="page">Changelog</a></li></ul></nav>
-    <button class="theme-toggle" type="button" id="theme-toggle" aria-label="Switch to dark mode"><svg class="i-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg><svg class="i-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
+    <nav class="main" aria-label="Primary"><ul><li><a href="index.html#showcase">Features</a></li><li><a href="index.html#new">What's new</a></li><li><a href="index.html#privacy">Privacy</a></li><li><a href="index.html#install">Install</a></li><li><a href="index.html#faq">FAQ</a></li><li><a href="changelog.html" aria-current="page">Changelog</a></li></ul></nav>
+    <button class="theme-toggle" type="button" id="theme-toggle" aria-label="Switch to dark mode"><svg class="i i-moon" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg><svg class="i i-sun" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
     <a class="btn btn-primary btn-sm" href="index.html#install">Download</a>
+    <details class="menu"><summary>Menu</summary><nav aria-label="Menu"><ul><li><a href="index.html#showcase">Features</a></li><li><a href="index.html#new">What's new</a></li><li><a href="index.html#privacy">Privacy</a></li><li><a href="index.html#install">Install</a></li><li><a href="index.html#faq">FAQ</a></li><li><a href="changelog.html" aria-current="page">Changelog</a></li><li><a href="index.html#install">Download</a></li></ul></nav></details>
   </div>
 </header>
 <main id="main">
-<section class="page-head">
-  <div class="wrap">
-    <p class="eyebrow">Changelog</p>
-    <h1>What changed in Earmark.</h1>
-    <p class="lede">Every release, newest first. Earmark updates itself only if you turn update checks on in Settings.</p>
-    <ul class="jump" aria-label="Releases">
-      <li><a href="#v1-2-5">1.2.5</a></li>
-      <li><a href="#v1-2-4">1.2.4</a></li>
-      <li><a href="#v1-2-3">1.2.3</a></li>
-      <li><a href="#v1-2-2">1.2.2</a></li>
-      <li><a href="#v1-2-1">1.2.1</a></li>
-      <li><a href="#v1-2-0">1.2.0</a></li>
-      <li><a href="#v1-1-3">1.1.3</a></li>
-      <li><a href="#v1-1-2">1.1.2</a></li>
-      <li><a href="#v1-1-1">1.1.1</a></li>
-      <li><a href="#v1-1-0">1.1.0</a></li>
-      <li><a href="#v1-0-1">1.0.1</a></li>
-      <li><a href="#v1-0-0">1.0.0</a></li>
-    </ul>
-  </div>
-</section>
-
-<section class="log">
-  <div class="wrap log-wrap">
-
-    <article class="release" id="v1-2-5">
-      <header>
-        <h2>Earmark 1.2.5</h2>
-        <p class="meta"><span class="tag">Claude Code and Codex</span> <time datetime="2026-12-07">7 December 2026</time> <a href="https://github.com/dsameendra/earmark/releases/tag/v1.2.5">Release page</a></p>
-      </header>
-      <p>Claude Code and Codex can now be chosen for summaries and chat. It is off until you choose it and agree to what is sent.</p>
-      <ul>
-        <li><strong>Claude Code is available.</strong> Earmark runs the copy you installed and signed in to, once per request, with its tools, plugins, hooks, skills and your Claude Code settings switched off. Transcript text, notes and questions go to Anthropic and count against your Claude plan. Audio and video never leave your Mac. Anthropic's terms for apps that run Claude Code on a subscription are unclear, and the consent screen says so.</li>
-        <li><strong>Checked on one Mac.</strong> With Claude Code 2.1.337 the request showed no tools, three hostile transcripts caused no action, your global CLAUDE.md was not read, and cancelling and signing out behaved. </li>
-        <li><strong>Codex is available, in a restricted sandbox.</strong> Codex has a command tool no setting can switch off, so Earmark runs it inside a macOS sandbox: it can start no other program, cannot read anything in your home folder except its own sign-in file (not ~/.ssh, Documents, Desktop, Library or your global AGENTS.md), and can write only to a private temporary folder. The sandbox cannot limit which internet hosts Codex reaches, and Earmark checks it holds each time; if not, nothing is sent. Text goes to OpenAI and counts against your ChatGPT plan or API account; OpenAI's terms for apps that run Codex are not addressed. Checked on one Mac with Codex 0.171.0: the sandbox refused reads and writes outside its folder, hostile transcripts caused no action and cancelling left no process behind. If Codex says you are signed out, run codex once in Terminal.</li>
-        <li><strong>Fixes.</strong> Claude Code's own built-in plugins no longer stop a run as unsafe, and a reply stopped by Anthropic's safety filter shows as declined.</li>
-      </ul>
-    </article>
-
-    <article class="release" id="v1-2-4">
-      <header>
-        <h2>Earmark 1.2.4</h2>
-        <p class="meta"><span class="tag">Meetings and your choice of AI</span> <time datetime="2026-12-07">7 December 2026</time> <a href="https://github.com/dsameendra/earmark/releases/tag/v1.2.4">Release page</a></p>
-      </header>
-      <p>Earmark works on your Mac by default. If you set up another AI provider for summaries or chat, transcript text, and any notes or file text you include, are sent to that provider. Audio and video never leave your Mac.</p>
-      <ul>
-        <li><strong>Choose your AI.</strong> Apple Intelligence stays the default and sends nothing. Claude API and OpenAI API work with your own key, only after you agree to what is sent. The provider is shown beside every summary and answer, and Earmark never switches by itself. Claude Code and Codex are in the app but switched off in this release.</li>
-        <li><strong>A new Meetings page and meeting screen.</strong> Choose microphone, computer audio (including chosen apps) and video before you start, pause transcription, and stop with one button.</li>
-        <li><strong>Video chooser.</strong> Share a window, an app or a screen with the system picker, and change it during the meeting.</li>
-        <li><strong>Resume after connection loss.</strong> A dropped call no longer ends the meeting. Earmark waits, marks the gap and carries on in the same transcript.</li>
-        <li><strong>Automatic slides and chat attachments.</strong> A slide is saved when the shared view changes, and a chat question can carry the current screen or a slide. A picture leaves your Mac only for a cloud provider you agreed to send pictures to.</li>
-        <li><strong>A divider and floating controls you can move.</strong> Drag the divider in the meeting screen and move the floating controls; both remember their place.</li>
-        <li><strong>Better export.</strong> Choose the transcript, notes, chat and slides, in the format you want, alone or as one pack.</li>
-        <li><strong>Library thumbnails.</strong> A video frame, the first slide, a waveform or a text preview, which you can turn off in Settings.</li>
-        <li><strong>Fixes.</strong> Capture problems are shown, notes and names survive a crash, times in chat match the recording, and Stop works while a meeting is starting.</li>
-      </ul>
-      <p class="fine-print">Checked with automated tests and the hosted macOS 26 build. Not every feature has been checked on every Mac, app or call service. Existing installations can update through Settings, General, Check for Updates.</p>
-    </article>
-
-    <article class="release" id="v1-2-3">
-      <header>
-        <h2>Earmark 1.2.3</h2>
-        <p class="meta"><span class="tag">Safer data and polish</span> <time datetime="2026-12-05">5 December 2026</time> <a href="https://github.com/dsameendra/earmark/releases/tag/v1.2.3">Release page</a></p>
-      </header>
-      <p>Fixes for deleting, notes, folders and attachments, plus subtle motion and drag haptics.</p>
-      <ul>
-        <li><strong>Delete Permanently removes everything.</strong> Notes, note history, chat and attached files now go with the transcript. Anything left behind by earlier versions is cleared the next time something is permanently deleted.</li>
-        <li><strong>Notes are safer.</strong> A page that fails to load can no longer be saved over your notes, edits made just before quitting are saved, a summary that finishes late keeps the newer text in History, Undo after a summary behaves, and save errors are shown.</li>
-        <li><strong>Pins, folders and names stay put.</strong> Renaming, tagging, pinning or moving a transcript is no longer reverted when a job, live session or meeting saves it.</li>
-        <li><strong>Moving the library takes attachments with it.</strong> Attached files are now moved and counted in the library size. If you moved your library after attaching files in 1.2.0 to 1.2.2, move the Attachments folder to the new location yourself.</li>
-        <li><strong>Better summaries and chat.</strong> Earmark no longer summarises a file it could not read, one unreadable attachment no longer fails the whole summary, chat ranks passages consistently, a stopped answer stays stopped, and password-protected PDFs are explained.</li>
-        <li><strong>Haptics while you drag.</strong> On a Force Touch trackpad you feel the slide divider snap to its default width, the waveform snap to bookmarks, and a folder accept what you drag onto it.</li>
-        <li><strong>Smoother and more responsive.</strong> Cards and rows answer hover and press, banners and attached files arrive and leave with a short motion (Reduce Motion is respected), and typing in long notes is much faster.</li>
-        <li><strong>Tidier layout.</strong> Slides get more room in short windows by hiding the thumbnail strip, and the language switches in onboarding line up.</li>
-      </ul>
-      <p class="fine-print">Existing installations can update through Settings, General, Check for Updates.</p>
-    </article>
-
-    <article class="release" id="v1-2-2">
-      <header>
-        <h2>Earmark 1.2.2</h2>
-        <p class="meta"><span class="tag">Settings fixes</span> <time datetime="2026-11-27">27 November 2026</time> <a href="https://github.com/dsameendra/earmark/releases/tag/v1.2.2">Release page</a></p>
-      </header>
-      <p>Settings now keep what you choose: the Meetings switches (Record video, Quiet hours and more) work, and several panes are tidier.</p>
-      <ul>
-        <li><strong>Settings switches work again.</strong> In Settings, Meetings (Record video, Quiet hours, the policy picker and the stop timer) could not be turned on: the screen rebuilt its settings every time the app updated and showed the defaults. Settings now keeps its state for as long as the window is open, so every control shows what you chose and keeps it.</li>
-        <li><strong>Per-app meeting settings.</strong> Zoom, Teams, Google Meet and Discord each keep their own Record video, behaviour, quiet hours and excluded words, and each control now has a clear name for VoiceOver.</li>
-        <li><strong>Cleaner permission rows.</strong> Allow and Open System Settings sit side by side instead of stacked, and the microphone and accessibility notices in Audio and Dictation fill the width without a card inside a card.</li>
-        <li><strong>Translation target as a list.</strong> Default target language is now a menu of languages instead of a box that wanted a language code.</li>
-        <li><strong>Keyboard Shortcuts line up.</strong> Every shortcut field is aligned, whether or not the row offers the Fn key.</li>
-      </ul>
-      <p class="fine-print">Existing installations can update through Settings, General, Check for Updates.</p>
-    </article>
-
-    <article class="release" id="v1-2-1">
-      <header>
-        <h2>Earmark 1.2.1</h2>
-        <p class="meta"><span class="tag">Performance and fluidity</span> <time datetime="2026-11-27">27 November 2026</time> <a href="https://github.com/dsameendra/earmark/releases/tag/v1.2.1">Release page</a></p>
-      </header>
-      <p>A general performance release: the transcript page, playback, Notes, Chat, the Library and the Live screen do less work and stay smooth on long recordings.</p>
-      <ul>
-        <li><strong>Fixes a freeze on the transcript page.</strong> The whole page (toolbar, menus, transcript) was being redrawn many times a second while a recording played, and switching to Notes, Chat or Files with slides showing rebuilt the slide stage each time. Both are fixed, so opening Chat or Files after leaving a transcript no longer hangs the app.</li>
-        <li><strong>Smoother playback and editing.</strong> The waveform ribbon, the slide thumbnails and the playhead no longer redo their work on every tick. The playhead redraws at 30 frames a second, and long transcripts, Notes and the Live screen stay responsive.</li>
-        <li><strong>Faster Notes.</strong> Typing and moving the cursor no longer restyle the whole page or recompile the formatting rules.</li>
-        <li><strong>Faster Library.</strong> Grouping by date no longer repeats the calendar work for every transcript.</li>
-        <li><strong>Live and Chat.</strong> The input meter on the Live screen and the streaming answer in Chat now redraw only themselves.</li>
-        <li><strong>Tidier layout.</strong> Chat's footnote is no longer cut off, the Library toolbar keeps Select visible in narrow windows, the filter row keeps Clear Filters in view, the sidebar model chip shows its name, and the Files card, folder cards and Files header have consistent spacing.</li>
-        <li><strong>Safer actions.</strong> Clearing a chat, removing an attached file and clearing slide timings now ask first. Reduce Motion is respected when the chat and thumbnails scroll.</li>
-      </ul>
-      <p class="fine-print">Existing installations can update through Settings, General, Check for Updates.</p>
-    </article>
-
-    <article class="release" id="v1-2-0">
-      <header>
-        <h2>Earmark 1.2.0</h2>
-        <p class="meta"><span class="tag">Notes, summaries, slides, chat and folders</span> <time datetime="2026-11-27">27 November 2026</time> <a href="https://github.com/dsameendra/earmark/releases/tag/v1.2.0">Release page</a></p>
-      </header>
-      <p>Earmark becomes the one place for meetings and lectures: organise recordings, write notes beside them, summarise on your Mac and ask questions.</p>
-      <ul>
-        <li><strong>Folders and pinned items.</strong> Folders are now real: create, rename, give them a named colour (Ember, Teal, Indigo, Amber, Plum, Slate, Blue, Crimson), drag transcripts onto them, and pin a folder or a transcript to keep it under Library in the sidebar. Drag a transcript or a folder onto the sidebar to pin it, drag pinned rows to reorder them, drop a transcript on Library to take it out of its folder or on Recently Deleted to remove it.</li>
-        <li><strong>A new transcript page.</strong> Every transcript now has Transcript, Notes, Chat and Files tabs on the right, with the video or the slides on the left (drag the divider to resize it). Summarise is the one orange button; Export is an ordinary button. The side panel is gone: speakers are in Speakers, and bookmarks, view options, ignored segments and Re-transcribe are in the More menu, so the transcript has the full width.</li>
-        <li><strong>Notes.</strong> Write notes by hand next to the transcript in Markdown: type # for a title, ** for bold, - for a list, - [ ] for a checklist. Lines show formatted as soon as you move off them, Return continues a list, and timestamps jump the recording. Summaries are formatted the same way. Notes autosave and keep a version history.</li>
-        <li><strong>Library.</strong> One click opens a transcript. Select turns on checkmarks (list or grid): pick items, then Delete, Move to folder or Pin, with Undo after a delete. Grouping now works in the grid too, and Date groups read Today, Yesterday, This week, Last week, This month, Last month, then by month and year.</li>
-        <li><strong>Summaries on your Mac.</strong> Summarise writes a structured summary into the notes with Apple Intelligence: for meetings, discussion points, decisions, action items and risks; for lectures, key concepts, definitions, deadlines and review questions. Your own notes are read as part of it, the page as it was is kept in History, and Undo is one click. Nothing leaves your Mac.</li>
-        <li><strong>Slides and files.</strong> Attach a PDF or images, view the slides instead of the video, page with the arrow keys, link slides to moments in the recording, and summarise each file. For PowerPoint or Keynote, export to PDF first.</li>
-        <li><strong>Chat.</strong> Ask questions about a recording, its notes, summary and attached files. Answers say where they came from, with sources you can click, and say so when something is not stated. Choose Everything or Summary and notes only.</li>
-        <li><strong>During a meeting.</strong> While a meeting is being transcribed or recorded you can open Notes and chat from the Meetings page or the menu bar, write notes, add slides and ask about what was said so far. Summarise unlocks when the meeting ends. Everything you add moves to the final transcript.</li>
-        <li><strong>Menu bar and Settings.</strong> Detect meetings is in the menu bar. A new Intelligence pane in Settings shows whether Apple Intelligence is ready and sets summary style, language, automatic summaries and chat history.</li>
-      </ul>
-      <p class="fine-print">After this update an older version of Earmark cannot open your library, so do not downgrade. Existing installations can update through Settings, General, Check for Updates.</p>
-    </article>
-
-    <article class="release" id="v1-1-3">
-      <header>
-        <h2>Earmark 1.1.3</h2>
-        <p class="meta"><span class="tag">Fixes</span> <time datetime="2026-11-26">26 November 2026</time> <a href="https://github.com/dsameendra/earmark/releases/tag/v1.1.3">Release page</a></p>
-      </header>
-      <ul>
-        <li>A call is now listed once on the Meetings page. A Google Meet call used to appear three times: as a detected-meeting banner, as a current-meeting card and under Available now. Names read &quot;Google Meet call detected&quot; and &quot;Discord meeting detected&quot; instead of &quot;Meet meeting detected&quot;.</li>
-        <li>Each meeting now appears once. Recording or transcribing a call used to leave two entries in the Library, a &quot;Live captions&quot; draft and the meeting itself. The draft is no longer listed or searched once the meeting transcript exists, including for meetings you already have.</li>
-        <li>The menu bar says &quot;Discord meeting detected&quot;, &quot;Google Meet call detected&quot; and so on instead of calling everything Zoom or Teams.</li>
-      </ul>
-      <p class="fine-print">Existing installations can update through Settings, General, Check for Updates.</p>
-    </article>
-
-    <article class="release" id="v1-1-2">
-      <header>
-        <h2>Earmark 1.1.2</h2>
-        <p class="meta"><span class="tag">Google Meet, Discord and Detect meetings</span> <time datetime="2026-11-26">26 November 2026</time> <a href="https://github.com/dsameendra/earmark/releases/tag/v1.1.2">Release page</a></p>
-      </header>
-      <ul>
-        <li>Google Meet calls in Chrome, Edge, Brave, Arc, Vivaldi, Opera and Firefox are recognised and can be transcribed or recorded, with no Google account, sign-in or browser extension. Earmark only reads whether the browser is using your microphone and the title of its windows, which needs the Accessibility permission Dictation already asks for.</li>
-        <li>Discord voice and video calls are supported like Zoom and Teams.</li>
-        <li>A new Detect meetings button on the Meetings page looks again right now and lists every call that can be transcribed, including a browser call Earmark could not tie to a service (Safari included). Each row has Transcribe and Transcribe and record. If nothing is found it says what it looked at.</li>
-        <li>One Detection menu on the Meetings page sets what Earmark does for each of Zoom, Teams, Meet and Discord.</li>
-        <li>Meetings and recordings are named after the service: "Discord meeting", "Google Meet", "Browser call" and so on, in the transcript title and in the recording's folder name. Discord calls were wrongly called Teams.</li>
-        <li>A call that is only transcribed (not recorded) is now saved as a meeting under the same name, not as an anonymous live-captions session.</li>
-        <li>The final transcript of a meeting keeps the language that live captions already heard. With language detection on, a short English call could come out in the wrong script.</li>
-        <li>Detect meetings is also in the menu bar.</li>
-        <li>In Meetings, clicking anywhere on a past meeting opens its transcript.</li>
-      </ul>
-      <p class="fine-print">After recording a Meet or Discord meeting, older versions of Earmark cannot open it, so do not downgrade. Existing installations can update through Settings, General, Check for Updates.</p>
-    </article>
-
-    <article class="release" id="v1-1-1">
-      <header>
-        <h2>Earmark 1.1.1</h2>
-        <p class="meta"><span class="tag">Fixes and polish</span> <time datetime="2026-11-26">26 November 2026</time> <a href="https://github.com/dsameendra/earmark/releases/tag/v1.1.1">Release page</a></p>
-      </header>
-      <ul>
-        <li>The last lines of a transcript can now be scrolled into view. In the video layout they used to sit behind the player bar.</li>
-        <li>Speakers, Translate, Re-transcribe, Bookmarks, View options and the inspector cards open their panel right next to the button you used, inside the window. They no longer open somewhere else in the app.</li>
-        <li>Re-transcribe keeps its Start button in view while the options scroll.</li>
-        <li>Home now has the same margins as Queue, Meetings, Live and Library.</li>
-        <li>Buttons on the orange accent are readable in dark mode.</li>
-        <li>Links use Earmark's accent colour instead of system blue.</li>
-        <li>Speaker colours match between the inspector, the transcript and the Library.</li>
-        <li>Replacements has visible text fields and clear option checkboxes.</li>
-        <li>The Export sheet opens on its main action, not inside the preset field.</li>
-        <li>Smaller touches: the Dictation card explains how to set it up, colour swatches are easier to hit, Storage shows 0 KB instead of Zero KB, the Settings window no longer shows a bar at the top, and About Earmark moved to the Help menu.</li>
-      </ul>
-      <p class="fine-print">Existing installations can update through Settings, General, Check for Updates.</p>
-    </article>
-
-    <article class="release" id="v1-1-0">
-      <header>
-        <h2>Earmark 1.1.0</h2>
-        <p class="meta"><span class="tag">Broader languages and translation</span> <a href="https://github.com/dsameendra/earmark/releases/tag/v1.1.0">Release page</a></p>
-      </header>
-      <p>Earmark 1.1.0 adds many more on-device speech and translation models, translates live captions on their own switch, and makes it easier to see what each model can do before you download it.</p>
-
-      <h3>New speech models</h3>
-      <ul>
-        <li><strong>Qwen3-ASR 0.6B and 1.7B</strong> for 30 languages, alongside the Sinhala specialist, which is unchanged.</li>
-        <li><strong>Parakeet</strong> v3, Ultra and Redux for 25 European languages with word timing. Redux compiles on first use, which can take several minutes once.</li>
-        <li><strong>Parakeet EOU</strong>, a small English streaming model that ends each utterance when you pause.</li>
-        <li><strong>Nemotron 3.5 Streaming</strong>: native live captions in 28 languages.</li>
-        <li><strong>Voxtral Mini Realtime</strong>: streaming captions and files in 13 languages (needs a larger Mac).</li>
-        <li><strong>Cohere Transcribe</strong>: file transcription in 14 languages.</li>
-        <li><strong>Canary 1B v2</strong>: file transcription in 25 European languages. Recognition only; it never translates.</li>
-      </ul>
-
-      <h3>New translation models</h3>
-      <ul>
-        <li><strong>NLLB-200</strong> now covers around 200 languages and scripts instead of six. It remains experimental and non-commercial.</li>
-        <li><strong>MADLAD-400</strong> now runs natively, for 27 languages including Sinhala.</li>
-        <li><strong>OPUS direction packs</strong> for English with German, French and Spanish, in both directions. Pick a source and target, and see the combined size first.</li>
-        <li><strong>Hy-MT2</strong> (1.8B and 7B) and <strong>TranslateGemma</strong> (4B and 12B). Each offers only the directions that passed Earmark's quality checks: English with German, French and Spanish, and Japanese and Chinese into English. Hy-MT2 7B also does English to Japanese. TranslateGemma shows the Gemma terms and asks you to accept them before downloading.</li>
-      </ul>
-
-      <h3>Live translation and routing</h3>
-      <ul>
-        <li>Live has an independent <strong>Translate captions</strong> switch with source and target pickers and a readiness message, instead of depending on the caption appearance preset.</li>
-        <li>Your chosen translation engine is now honored everywhere, and translation lag is bounded: stale partial captions are dropped, finals are kept, and the original caption stays if translation fails.</li>
-        <li>Apple Speech readiness is checked for the language you actually selected, with Apple Translation packs shown separately from speech assets.</li>
-      </ul>
-
-      <h3>Models page</h3>
-      <ul>
-        <li>A compact page with recommendations and installed models, plus a searchable <strong>Add models</strong> browser grouped by family. Each entry shows its languages, streaming mode, size, memory needs and licence.</li>
-        <li><strong>Add from Hugging Face</strong> accepts links to the exact reviewed checkpoints only, pinned to a fixed revision. Unknown repositories and branches are refused before anything downloads.</li>
-        <li>Custom licences such as Gemma and OpenMDW are named plainly and need your acknowledgement before a download starts.</li>
-        <li>Large models are loaded one at a time, so starting one releases idle ones.</li>
-      </ul>
-
-      <p class="fine-print">Requires macOS 26 or later on Apple silicon. Existing installations can update through Settings, General, Check for Updates.</p>
-    </article>
-
-    <article class="release" id="v1-0-1">
-      <header>
-        <h2>Earmark 1.0.1</h2>
-        <p class="meta"><span class="tag">Fixes</span> <time datetime="2026-11-23">23 November 2026</time> <a href="https://github.com/dsameendra/earmark/releases/tag/v1.0.1">Release page</a></p>
-      </header>
-      <ul>
-        <li>Zoom and Teams policy menus update their labels and selected options immediately.</li>
-        <li>Transcripts saved without audio or video show “No recording” with a clear explanation. Relink is reserved for recordings that went missing.</li>
-        <li>Removed the unwanted sidebar toggle and its empty background from the main window and Settings, including after reopening.</li>
-        <li>Compatibility fixes for building with the macOS 26 SDK.</li>
-      </ul>
-    </article>
-
-    <article class="release" id="v1-0-0">
-      <header>
-        <h2>Earmark 1.0.0</h2>
-        <p class="meta"><span class="tag">First release</span> <time datetime="2026-11-23">23 November 2026</time> <a href="https://github.com/dsameendra/earmark/releases/tag/v1.0.0">Release page</a></p>
-      </header>
-      <p>Private, on-device transcription for Mac: files, live captions, dictation and meetings.</p>
-      <ul>
-        <li>Transcribe audio and video in batches, choosing language, model and speakers before each run.</li>
-        <li>Live captions overlay, dictation into any app, and Zoom and Teams capture with an ask-first default.</li>
-        <li>Editor with a waveform scrubber, speaker and bookmark markers, original, translated and bilingual views, and find and replace.</li>
-        <li>Speaker identification you can re-run without losing edits, and re-transcribe in one or several languages.</li>
-        <li>Multilingual, including Sinhala (experimental), with optional voice processing for noisy recordings.</li>
-        <li>Export to TXT, Markdown, DOCX, PDF, JSON, CSV, SRT and VTT.</li>
-      </ul>
-    </article>
-  </div>
-</section>
+<section class="page-head"><div class="wrap">
+  <p class="eyebrow">Changelog</p>
+  <h1>Every release, <em>in order.</em></h1>
+  <p class="lede">What changed in each Earmark release, newest first. The same history is in <code>CHANGELOG.md</code> in the repository.</p>
+</div></section>
+<div class="wrap">
+<!-- releases:start -->
+<nav class="jump" aria-label="Jump to a release"><a href="#v1-2-6">1.2.6</a> <a href="#v1-2-5">1.2.5</a> <a href="#v1-2-4">1.2.4</a> <a href="#v1-2-3">1.2.3</a> <a href="#v1-2-2">1.2.2</a> <a href="#v1-2-1">1.2.1</a> <a href="#v1-2-0">1.2.0</a> <a href="#v1-1-3">1.1.3</a> <a href="#v1-1-2">1.1.2</a> <a href="#v1-1-1">1.1.1</a> <a href="#v1-1-0">1.1.0</a> <a href="#v1-0-1">1.0.1</a> <a href="#v1-0-0">1.0.0</a></nav>
+<section class="release" id="v1-2-6" aria-labelledby="h-1-2-6"><header><h2 id="h-1-2-6">1.2.6</h2><time datetime="2026-12-11">11 December 2026</time></header><div class="body"><p>Earmark 1.2.6 adds video export, a place of your choice for meeting videos, optional cleanup of old recordings, formatted chat answers, and a round of speed and tidiness fixes.</p>
+<h3>Tidier and faster</h3>
+<ul><li><strong>Every tile in a row is the same height.</strong> The Library grid, the folder cards and New Folder tile, Recently Deleted, the Meetings cards and the Home cards no longer stagger when their contents differ. The New Folder tile is centred with a plus.</li><li><strong>Meetings has one Detect meetings button</strong> and one place, on the page, to choose what happens when a Zoom, Teams, Meet or Discord call starts; the duplicate Detection menu in the toolbar is gone.</li><li><strong>Faster to open and to scroll.</strong> A database upgrade at launch no longer freezes the window (it shows "Opening library…"), slides and chat pictures render off the main thread, Library filters stop refetching on every keystroke, and opening a long one-speaker transcript is much quicker (a 10,000-segment recording went from 1.8 s to 5 ms to lay out in a Debug build).</li><li><strong>More reliable.</strong> Several timing-sensitive tests were made deterministic. FluidAudio is updated to 0.18.5 and GRDB to 7.12.1.</li></ul>
+<h3>Meeting videos: where they are, and clearing out old ones</h3>
+<ul><li><strong>Choose where meeting videos are saved.</strong> Settings, Meetings, Meeting videos shows the full folder path (select and copy it), a Show in Finder button and a Choose Folder button. Only videos go to the folder you pick; the transcript database, audio, notes and the rest of the library stay where they are. A change affects new recordings, and Earmark offers (never forces) to move the earlier ones, with progress and Cancel. Earmark still records into its own folder first and moves the video once the meeting is saved, so a missing, unplugged, read-only or full folder can never lose a recording: the video stays put and Settings shows a warning. Earmark checks that the folder can be written to and has room before it accepts it.</li><li><strong>Show the video in Finder</strong> from a meeting card (right-click) and from the transcript's More menu, with the file size.</li><li><strong>Automatic cleanup of old recordings, off by default.</strong> Pick an age (7, 14, 30, 60, 90 or 180 days, or your own number) and what goes: only the video (the default; the meeting's audio stays and keeps playing), or all media for the meeting. Transcripts, notes, slides, chat and summaries are never removed. Switching it on first shows what it will do, with a dry run of how many files and how much space it would affect right now and the oldest few meetings; nothing happens until you confirm. Pinned meetings are kept (meetings in folders are cleaned like any other), and so is anything being recorded, processed, exported or open in the player. It also applies to recordings made before you turned it on.</li><li><strong>Honest about space.</strong> Removed files go to the Trash, so the space comes back when you empty it; the log says "moved to the Trash", not "freed". On a disk with no Trash, cleanup skips the files and offers to delete them for good only if you agree. Cleanup runs when Earmark opens and then once a day, quietly in the background and never during a meeting. Clean Up Now runs it at once. Settings shows the last run.</li><li><strong>Checked for data safety.</strong> An adversarial review of the new delete and move code led to 15 fixes: a video move to another disk is flushed and verified before the original is removed, permanent delete is offered only when the disk really has no Trash and only for the files you were shown, a video attached late is not removed at once, meetings whose processing failed are protected, and moving, cleanup and export never touch the same file at the same time.</li><li><strong>A removed video says so.</strong> The transcript shows "Video removed to save space" (or "Recording removed to save space") instead of "Media file not found", with no Relink button.</li></ul>
+<h3>Better chat answers</h3>
+<ul><li><strong>Answers are formatted.</strong> Chat answers (in the editor and in a meeting) and file summaries now show paragraphs, bullet and numbered lists, bold and italic, code and headings instead of raw dashes and asterisks. Text stays selectable, Copy on an answer copies clean text (Copy as Markdown is in its menu), and half-written answers do not jump while they stream. Links are shown only if they are <code>https</code> and ask before opening.</li><li><strong>A question the transcript does not answer is no longer a dead end.</strong> The transcript still comes first and is the only source of anything quoted or timestamped. If it does not say (for example, who proposed an idea), the answer says so in one sentence and then adds a short paragraph labelled "General knowledge, not from this transcript", written to be honest about uncertainty and to name sources, papers or authors only when the model is confident. Source chips (timestamps) appear only for what the transcript says, never for the general-knowledge part. This applies to Apple Intelligence, Claude API, OpenAI API, Claude Code and Codex. Apple Intelligence's small model is held to a stricter rule: it states a general fact only when it passes its own certainty checks, otherwise it says "I'm not sure" and suggests choosing another provider in Settings; its label adds "May be wrong, check it". It also no longer talks about itself.</li><li><strong>Summaries are unchanged</strong>: they still use only the transcript, your notes and your files.</li><li><strong>Privacy is unchanged.</strong> Nothing new is sent to a provider: still only transcript text, notes and your question, and only to the provider you chose and agreed to.</li></ul>
+<h3>Export</h3>
+<ul><li><strong>Video can now be exported.</strong> The Export sheet has a Video item that saves the recording itself (the file as it was recorded or imported, not re-encoded) into the folder or zip. It is off unless you choose it, the Meeting pack preset leaves it unchecked, and the new Video only preset selects just the video. The size is shown before you export, a zip over 1 GB of video is warned about, free space is checked first, and a folder on the same disk is copied instantly. You can also save the captions as a .srt file beside it (never burned in). It is greyed out with the reason when there is no video: no recording, audio only, or media missing. Cancelling or a failure leaves nothing behind.</li></ul></div></section>
+<section class="release" id="v1-2-5" aria-labelledby="h-1-2-5"><header><h2 id="h-1-2-5">1.2.5</h2><time datetime="2026-12-07">7 December 2026</time></header><div class="body"><h3>Claude Code and Codex are available</h3>
+<ul><li><strong>Claude Code can now be switched on</strong> as an AI provider for summaries and chat, in Settings, Intelligence. Earmark runs the copy of Claude Code you installed and signed in to, once per request, with its tools, plugins, hooks, skills, slash commands and your Claude Code settings switched off, in an empty temporary folder. Your transcript text, notes and questions go to Anthropic, counted against your Claude plan; audio and video never leave your Mac. It is off until you choose it and agree to the consent screen, and Earmark never switches provider by itself.</li><li><strong>How it was checked.</strong> A real run on one Mac (Claude Code 2.1.337, a claude.ai subscription) showed the request has no tools, that three hostile transcripts (asking it to read files, run commands, fetch a link and write a file) caused no action, that your global CLAUDE.md file is not read this way, that streaming, cancelling and signed-out all behave, and that no process is left behind. This is a small check, not a guarantee for every Mac or Claude Code version.</li><li><strong>Anthropic's terms for apps that run Claude Code on a subscription are unclear</strong>; the consent screen says so. </li><li><strong>Codex can now be switched on too</strong>, with the same consent and the same rule that nothing is sent until you agree. Codex has a command tool that no setting can switch off, so Earmark runs it inside a restricted macOS sandbox (<code>sandbox-exec</code> with a generated profile): it can start no other program, cannot read anything in your home folder except its own sign-in file (not <code>~/.ssh</code>, Documents, Desktop, Library or your global <code>AGENTS.md</code>), and can write only to a private temporary folder. The sandbox cannot limit which internet hosts Codex reaches, and Earmark checks that it holds on every status check; if it does not, nothing is sent. Text goes to OpenAI and counts against your ChatGPT plan or API account. OpenAI's terms for apps that run Codex are not addressed; the consent screen says so. Checked on one Mac with Codex 0.171.0 (a ChatGPT plan): the sandbox refused every read and write outside its folder in independent tests, hostile transcripts caused no action, cancelling left no process behind, and a signed-out Codex is reported as signed out. Two limits: a token refresh cannot be saved from inside the sandbox, so if Codex says you are signed out run <code>codex</code> once in Terminal; and installs that are a script rather than a program (for example some npm installs) are refused.</li><li><strong>Sign in with ChatGPT is removed.</strong> It was never available; the option and its code are gone. A saved choice of it falls back to Apple Intelligence with a notice, and any stored sign-in is deleted.</li><li><strong>Fixes found by that check.</strong> Claude Code 2.1.337 lists four plugins built into itself, which Earmark wrongly treated as unsafe; only those are now accepted. A reply stopped by Anthropic's safety filter now shows as declined instead of unsafe.</li></ul></div></section>
+<section class="release" id="v1-2-4" aria-labelledby="h-1-2-4"><header><h2 id="h-1-2-4">1.2.4</h2><time datetime="2026-12-07">7 December 2026</time></header><div class="body"><h3>Meetings, your choice of AI, and a lot more</h3>
+<p>Earmark 1.2.4 redesigns Meetings, adds per-app computer audio and a video chooser, and lets you choose which AI writes summaries and answers chat. Earmark still works on your Mac by default: Apple Intelligence stays the default, and nothing is sent anywhere unless you set up another provider and agree.</p>
+<p><strong>How well it has been checked.</strong> The code is covered by automated tests, and the hosted macOS 26 build passes. The new screens were rendered and reviewed, and the owner's hardware checks (real meetings, per-app audio, video, live AI requests) are listed in <code>specs/qa/1.2.4-owner-checks.md</code>. Not every feature has been checked on every Mac, app or call service, so if something behaves oddly, please <a href="https://github.com/dsameendra/earmark/issues">open an issue</a>.</p>
+<h3>Choose your AI</h3>
+<ul><li><strong>Apple Intelligence is still the default</strong> and sends nothing off your Mac. Summaries and chat can instead use <strong>Claude API</strong> or <strong>OpenAI API</strong> with your own key, chosen separately for summaries and for chat.</li><li><strong>Nothing is sent until you agree.</strong> Each provider has its own consent screen saying what is sent (transcript text and speaker names, notes and attached-file text if those switches are on, your questions, and a screen or slide picture only if you include one), to whom, who pays, and a link to its data policy. Audio and video are never sent. Meetings contain other people's words, and the screen says so. Automatic summaries with a cloud provider need a second, separate consent and are off by default.</li><li><strong>You always see which AI is in use.</strong> A cloud symbol and the provider's name sit beside Summarise and the chat box, and each summary and answer records the provider and model that wrote it. Earmark never switches provider by itself: if a request fails it shows why and offers Retry or "Use Apple Intelligence for this one".</li><li><strong>Your keys stay in your Keychain</strong>, are shown only by their last four characters, and can be removed in Settings. A cost estimate is shown before a large cloud request.</li><li><strong>Claude Code, Codex and Sign in with ChatGPT are present in this release but switched off.</strong> The code is there and is covered by tests against fake programs, but they stay off until their safety checks have been run on a real Mac. They are not offered in 1.2.4 and will be switched on in a later release only if those checks pass.</li></ul>
+<h3>Meetings</h3>
+<ul><li><strong>A new Meetings page</strong> with the call that is ready, what each app does when a meeting starts, and past meetings as cards, with a still from the video where there is one.</li><li><strong>A screen for the running meeting:</strong> name, timer, level meters while recording, notes, and transcript, chat and slides beside them, with one Stop. Optional floating controls (off until you turn them on; they may appear if you share your screen). The floating controls can be moved, and remember where you put them.</li><li><strong>Choose before you start:</strong> microphone (or off), computer audio (the meeting app, chosen apps, all apps, or off), video (off, the meeting window, or a window or screen you pick) and the caption language. Listed calls say what they would record. Video sizes are estimates and are shown beside your free space.</li><li><strong>Per-app computer audio</strong> with a picker for choosing the apps to record, and a meeting's live transcript that hears the same audio as its recording.</li><li><strong>Video chooser:</strong> use the system picker to share a window, an app or a screen. Video is joined to the audio and attached to the transcript, and can be turned off, on or moved to another window or screen during a meeting. Older meetings with a silent video offer to attach it, with approximate sync.</li><li><strong>Pause transcription</strong> without pausing the recording. A recorded meeting is transcribed in full afterwards, including what was said while paused.</li><li><strong>Resume after connection loss.</strong> Losing the connection no longer ends the meeting. Earmark shows "Connection lost, waiting to resume", keeps recording, and when the call returns carries on in the same meeting. A real end still stops after a countdown with <strong>Keep recording</strong>. The gap is marked in the transcript and on the timeline.</li><li><strong>A divider you can drag</strong> between the notes and the transcript, chat and slides, which remembers its width, snaps to its default (with a haptic on a Force Touch trackpad) and resets on double-click.</li><li><strong>Automatic slides.</strong> While video records, Earmark can save a slide when the shared view changes to something new and stays still, ignoring the cursor, small animations and gallery tiles. Sensitivity is yours to set, and it can be turned off for a meeting. You can also capture a slide by hand.</li><li><strong>Chat attachments.</strong> Attach the current screen or a slide to a chat question. A picture leaves your Mac only for a cloud provider you agreed to send pictures to; otherwise only the text read from it on your Mac is used, and the message says so.</li><li><strong>The menu bar</strong> offers a detected call with its choices, and shows the running meeting's name, time, sources and video.</li><li><strong>Chat during a meeting</strong>, including "Catch me up", recognised in English only.</li></ul>
+<h3>Library and export</h3>
+<ul><li><strong>Thumbnails in the Library</strong>, in grid and list: a frame from a video, the first slide, a small waveform, or a text preview. They are made in the background, kept on this Mac, and can be turned off in Settings, Storage, which removes them.</li><li><strong>Better export.</strong> Choose what to export and in which format: the transcript, notes and summary, chat (with sources and which AI answered), and slides (attached, captured automatically, or both), alone or together as a meeting pack. Available from the editor, the Library selection and a finished meeting.</li></ul>
+<h3>Fixes</h3>
+<ul><li>Capture problems are shown instead of failing silently; a quiet source is no longer reported as a missing permission.</li><li>Notes, names, bookmarks, highlights and speaker names are carried to the finished transcript, and a crash no longer strands them.</li><li>Times in chat answers and in late notes match the recording. If notes or video could not be moved to the finished transcript, it says so.</li><li>A recovered recording no longer claims computer audio that was only silence.</li><li>Buttons such as Stop stay readable when the Earmark window is not in front.</li><li>Meetings use your language and translation settings, and the Detection menu shows its choice.</li><li>Stop works while a meeting is still starting. A finished meeting says when no computer audio arrived. Automatic summaries wait for captures to end and are not made on 8 GB Macs.</li><li>Stopping captions from Live or the menu bar during a meeting stops the meeting rather than silently ending only its transcript.</li><li>A live captions session saved as a transcript can be named.</li><li>A failed merge while summarising now stops the summary instead of leaving part of it out.</li><li>The microphone and audio usage descriptions now say audio never leaves your Mac.</li></ul>
+<h3>Privacy</h3>
+<p>Earmark works on your Mac by default. If you set up another AI provider for summaries or chat, transcript text, and any notes or file text you include, are sent to that provider. Audio and video never leave your Mac. There is still no Earmark account, no analytics and no cloud transcription.</p></div></section>
+<section class="release" id="v1-2-3" aria-labelledby="h-1-2-3"><header><h2 id="h-1-2-3">1.2.3</h2><time datetime="2026-12-05">5 December 2026</time></header><div class="body"><h3>Safer data and a more polished feel</h3>
+<ul><li><strong>Delete Permanently removes everything.</strong> Notes, note history, chat and attached files now go with the transcript. Anything left behind by earlier versions is cleared the next time something is permanently deleted.</li><li><strong>Notes are safer.</strong> A page that fails to load can no longer be saved over your notes, edits made just before quitting are saved, a summary that finishes late keeps the newer text in History, Undo after a summary behaves, and save errors are shown.</li><li><strong>Pins, folders and names stay put.</strong> Renaming, tagging, pinning or moving a transcript is no longer reverted when a job, live session or meeting saves it.</li><li><strong>Moving the library takes attachments with it.</strong> Attached files are now moved and counted in the library size. If you moved your library after attaching files in 1.2.0 to 1.2.2, move the Attachments folder to the new location yourself.</li><li><strong>Better summaries and chat.</strong> Earmark no longer summarises a file it could not read, one unreadable attachment no longer fails the whole summary, chat ranks passages consistently, a stopped answer stays stopped, and password-protected PDFs are explained.</li><li><strong>Haptics while you drag.</strong> On a Force Touch trackpad you feel the slide divider snap to its default width, the waveform snap to bookmarks, and a folder accept what you drag onto it.</li><li><strong>Smoother and more responsive.</strong> Cards and rows answer hover and press, banners and attached files arrive and leave with a short motion (Reduce Motion is respected), and typing in long notes is much faster.</li><li><strong>Tidier layout.</strong> Slides get more room in short windows by hiding the thumbnail strip, and the language switches in onboarding line up.</li></ul></div></section>
+<section class="release" id="v1-2-2" aria-labelledby="h-1-2-2"><header><h2 id="h-1-2-2">1.2.2</h2><time datetime="2026-11-27">27 November 2026</time></header><div class="body"><h3>Settings fixes</h3>
+<ul><li><strong>Settings switches work again.</strong> In Settings, Meetings (Record video, Quiet hours, the policy picker and the stop timer) could not be turned on: the screen rebuilt its settings every time the app updated and showed the defaults. Settings now keeps its state for as long as the window is open, so every control shows what you chose and keeps it.</li><li><strong>Per-app meeting settings.</strong> Zoom, Teams, Google Meet and Discord each keep their own Record video, behaviour, quiet hours and excluded words, and each control now has a clear name for VoiceOver.</li><li><strong>Cleaner permission rows.</strong> Allow and Open System Settings sit side by side instead of stacked, and the microphone and accessibility notices in Audio and Dictation fill the width without a card inside a card.</li><li><strong>Translation target as a list.</strong> Default target language is now a menu of languages instead of a box that wanted a language code.</li><li><strong>Keyboard Shortcuts line up.</strong> Every shortcut field is aligned, whether or not the row offers the Fn key.</li></ul></div></section>
+<section class="release" id="v1-2-1" aria-labelledby="h-1-2-1"><header><h2 id="h-1-2-1">1.2.1</h2><time datetime="2026-11-27">27 November 2026</time></header><div class="body"><h3>Performance and fluidity</h3>
+<ul><li><strong>Fixes a freeze on the transcript page.</strong> The whole page (toolbar, menus, transcript) was being redrawn many times a second while a recording played, and switching to Notes, Chat or Files with slides showing rebuilt the slide stage each time. Both are fixed, so opening Chat or Files after leaving a transcript no longer hangs the app.</li><li><strong>Smoother playback and editing.</strong> The waveform ribbon, the slide thumbnails and the playhead no longer redo their work on every tick. The playhead redraws at 30 frames a second, and long transcripts, Notes and the Live screen stay responsive.</li><li><strong>Faster Notes.</strong> Typing and moving the cursor no longer restyle the whole page or recompile the formatting rules.</li><li><strong>Faster Library.</strong> Grouping by date no longer repeats the calendar work for every transcript.</li><li><strong>Live and Chat.</strong> The input meter on the Live screen and the streaming answer in Chat now redraw only themselves.</li><li><strong>Tidier layout.</strong> Chat's footnote is no longer cut off, the Library toolbar keeps Select visible in narrow windows, the filter row keeps Clear Filters in view, the sidebar model chip shows its name, and the Files card, folder cards and Files header have consistent spacing.</li><li><strong>Safer actions.</strong> Clearing a chat, removing an attached file and clearing slide timings now ask first. Reduce Motion is respected when the chat and thumbnails scroll.</li></ul></div></section>
+<section class="release" id="v1-2-0" aria-labelledby="h-1-2-0"><header><h2 id="h-1-2-0">1.2.0</h2><time datetime="2026-11-27">27 November 2026</time></header><div class="body"><h3>Workspace: notes, summaries, slides, chat and folders</h3>
+<ul><li><strong>Folders and pinned items.</strong> Folders are now real: create, rename, give them a named colour (Ember, Teal, Indigo, Amber, Plum, Slate, Blue, Crimson), drag transcripts onto them, and pin a folder or a transcript to keep it under Library in the sidebar. Drag a transcript or a folder onto the sidebar to pin it, drag pinned rows to reorder them, drop a transcript on Library to take it out of its folder or on Recently Deleted to remove it.</li><li><strong>A new transcript page.</strong> Every transcript now has Transcript, Notes, Chat and Files tabs on the right, with the video or the slides on the left (drag the divider to resize it). Summarise is the one orange button; Export is an ordinary button. The side panel is gone: speakers are in Speakers, and bookmarks, view options, ignored segments and Re-transcribe are in the More menu, so the transcript has the full width.</li><li><strong>Notes.</strong> Write notes by hand next to the transcript in Markdown: type # for a title, ** for bold, - for a list, - [ ] for a checklist. Lines show formatted as soon as you move off them, Return continues a list, and timestamps jump the recording. Summaries are formatted the same way. Notes autosave and keep a version history.</li><li><strong>Library.</strong> One click opens a transcript. Select turns on checkmarks (list or grid): pick items, then Delete, Move to folder or Pin, with Undo after a delete. Grouping now works in the grid too, and Date groups read Today, Yesterday, This week, Last week, This month, Last month, then by month and year.</li><li><strong>Summaries on your Mac.</strong> Summarise writes a structured summary into the notes with Apple Intelligence: for meetings, discussion points, decisions, action items and risks; for lectures, key concepts, definitions, deadlines and review questions. Your own notes are read as part of it, the page as it was is kept in History, and Undo is one click. Nothing leaves your Mac.</li><li><strong>Slides and files.</strong> Attach a PDF or images, view the slides instead of the video, page with the arrow keys, link slides to moments in the recording, and summarise each file. For PowerPoint or Keynote, export to PDF first.</li><li><strong>Chat.</strong> Ask questions about a recording, its notes, summary and attached files. Answers say where they came from, with sources you can click, and say so when something is not stated. Choose Everything or Summary and notes only.</li><li><strong>During a meeting.</strong> While a meeting is being transcribed or recorded you can open Notes and chat from the Meetings page or the menu bar, write notes, add slides and ask about what was said so far. Summarise unlocks when the meeting ends. Everything you add moves to the final transcript.</li><li><strong>Menu bar and Settings.</strong> Detect meetings is in the menu bar. A new Intelligence pane in Settings shows whether Apple Intelligence is ready and sets summary style, language, automatic summaries and chat history.</li><li>Note: after this update an older version of Earmark cannot open your library, so do not downgrade. Summaries and chat need a Mac with Apple Intelligence turned on and a language it supports (Sinhala and some others are not supported yet); everything else works without it.</li></ul></div></section>
+<section class="release" id="v1-1-3" aria-labelledby="h-1-1-3"><header><h2 id="h-1-1-3">1.1.3</h2><time datetime="2026-11-26">26 November 2026</time></header><div class="body"><h3>Fixes</h3>
+<ul><li>A call is now listed once on the Meetings page. A Google Meet call used to appear three times: as a detected-meeting banner, as a current-meeting card and under Available now. Names read "Google Meet call detected" and "Discord meeting detected" instead of "Meet meeting detected".</li><li>Each meeting now appears once. Recording or transcribing a call used to leave two entries in the Library, a "Live captions" draft and the meeting itself. The draft is no longer listed or searched once the meeting transcript exists, including for meetings you already have.</li><li>The menu bar says "Discord meeting detected", "Google Meet call detected" and so on instead of calling everything Zoom or Teams.</li></ul></div></section>
+<section class="release" id="v1-1-2" aria-labelledby="h-1-1-2"><header><h2 id="h-1-1-2">1.1.2</h2><time datetime="2026-11-26">26 November 2026</time></header><div class="body"><h3>Google Meet, Discord and Detect meetings</h3>
+<ul><li>Google Meet calls in Chrome, Edge, Brave, Arc, Vivaldi, Opera and Firefox are recognised and can be transcribed or recorded, with no Google account, sign-in or browser extension. Earmark only reads whether the browser is using your microphone and the title of its windows, which needs the Accessibility permission Dictation already asks for.</li><li>Discord voice and video calls are supported like Zoom and Teams.</li><li>A new Detect meetings button on the Meetings page looks again right now and lists every call that can be transcribed, including a browser call Earmark could not tie to a service (Safari included). Each row has Transcribe and Transcribe and record. If nothing is found it says what it looked at.</li><li>One Detection menu on the Meetings page sets what Earmark does for each of Zoom, Teams, Meet and Discord.</li><li>Meetings and recordings are named after the service: "Discord meeting", "Google Meet", "Browser call" and so on, in the transcript title and in the recording's folder name. Discord calls were wrongly called Teams.</li><li>A call that is only transcribed (not recorded) is now saved as a meeting under the same name, not as an anonymous live-captions session.</li><li>The final transcript of a meeting keeps the language that live captions already heard. With language detection on, a short English call could come out in the wrong script.</li><li>Detect meetings is also in the menu bar.</li><li>In Meetings, clicking anywhere on a past meeting opens its transcript.</li><li>Note: after recording a Meet or Discord meeting, older versions of Earmark cannot open that meeting, so do not downgrade.</li></ul></div></section>
+<section class="release" id="v1-1-1" aria-labelledby="h-1-1-1"><header><h2 id="h-1-1-1">1.1.1</h2><time datetime="2026-11-26">26 November 2026</time></header><div class="body"><h3>Fixes and polish</h3>
+<ul><li>The last lines of a transcript can now be scrolled into view. In the video layout they used to sit behind the player bar.</li><li>Speakers, Translate, Re-transcribe, Bookmarks, View options and the inspector cards open their panel right next to the button you used, inside the window. They no longer open somewhere else in the app.</li><li>Re-transcribe keeps its Start button in view while the options scroll.</li><li>Home now has the same margins as Queue, Meetings, Live and Library.</li><li>Buttons on the orange accent are readable in dark mode.</li><li>Links use Earmark's accent colour instead of system blue.</li><li>Speaker colours match between the inspector, the transcript and the Library.</li><li>Replacements has visible text fields and clear option checkboxes.</li><li>The Export sheet opens on its main action, not inside the preset field.</li><li>Smaller touches: the Dictation card explains how to set it up, colour swatches are easier to hit, Storage shows 0 KB instead of Zero KB, the Settings window no longer shows a bar at the top, and About Earmark moved to the Help menu.</li></ul></div></section>
+<section class="release" id="v1-1-0" aria-labelledby="h-1-1-0"><header><h2 id="h-1-1-0">1.1.0</h2><time datetime="2026-11-25">25 November 2026</time></header><div class="body"><h3>New speech models</h3>
+<ul><li><strong>Qwen3-ASR 0.6B and 1.7B</strong> for 30 languages, alongside the unchanged Sinhala specialist.</li><li><strong>Parakeet</strong> v3, Ultra and Redux (25 European languages, word timing). Redux compiles on first use, which can take several minutes once.</li><li><strong>Parakeet EOU</strong>: a small English streaming model that ends each utterance when you pause.</li><li><strong>Nemotron 3.5 Streaming</strong>: native live captions in 28 languages.</li><li><strong>Voxtral Mini Realtime</strong>: streaming captions and files in 13 languages (needs a larger Mac).</li><li><strong>Cohere Transcribe</strong>: file transcription in 14 languages.</li><li><strong>Canary 1B v2</strong>: file transcription in 25 European languages. Recognition only.</li></ul>
+<h3>New translation models</h3>
+<ul><li><strong>NLLB-200</strong> now covers about 200 languages and scripts instead of six (experimental, non-commercial).</li><li><strong>MADLAD-400</strong> runs natively, for 27 languages including Sinhala.</li><li><strong>OPUS direction packs</strong> for English with German, French and Spanish, both ways.</li><li><strong>Hy-MT2</strong> (1.8B, 7B) and <strong>TranslateGemma</strong> (4B, 12B), offering only the directions that passed Earmark's quality checks: English with German, French and Spanish, and Japanese and Chinese into English (Hy-MT2 7B also English to Japanese). TranslateGemma requires accepting the Gemma terms.</li></ul>
+<h3>Live translation and routing</h3>
+<ul><li>Live has an independent <strong>Translate captions</strong> switch with source and target pickers and a readiness message.</li><li>Your chosen translation engine is honored everywhere. Translation lag is bounded: stale partials are dropped, finals kept, and the original caption stays if translation fails.</li><li>Apple Speech readiness is checked for the language you selected; Apple Translation packs are shown separately from speech assets.</li></ul>
+<h3>Models page</h3>
+<ul><li>A compact page with recommendations and installed models, plus a searchable <strong>Add models</strong> browser grouped by family showing languages, streaming mode, size, memory and licence.</li><li><strong>Add from Hugging Face</strong> accepts links to the exact reviewed checkpoints only, pinned to a fixed revision.</li><li>Custom licences (Gemma, OpenMDW, NVIDIA Open Model) are named plainly and need your acknowledgement before download.</li><li>Large models load one at a time; starting one releases idle ones.</li></ul>
+<h3>Known limits</h3>
+<ul><li>Most new models are experimental. Accuracy was checked on real recordings, mostly English, so quality in other languages varies.</li><li><strong>Not included:</strong> Seamless M4T v2 and overlapping-speech recognition (Multitalker). Neither has a reliable native Mac runtime or passed its quality bar; both are planned for a later release.</li><li>Hy-MT2 and TranslateGemma do not offer English into Chinese (and only Hy-MT2 7B offers English into Japanese) because those directions did not pass the quality checks.</li><li>Cohere and Canary have no live mode or word timing; Canary never translates speech.</li><li>Physical 8 GB and 32 GB Macs have not been measured, and microphone, system-audio and meeting capture were not re-tested on the signed app for this release.</li></ul>
+<h3>Install</h3>
+<p>Requires macOS 26 or later on Apple silicon. Earmark is self-signed and <strong>not notarized</strong>: open the DMG, drag Earmark to Applications, then approve the first launch with <strong>Open Anyway</strong> in System Settings, Privacy and Security (or <code>xattr -dr com.apple.quarantine /Applications/Earmark.app</code>). Existing installations can update through Settings, General, Check for Updates.</p></div></section>
+<section class="release" id="v1-0-1" aria-labelledby="h-1-0-1"><header><h2 id="h-1-0-1">1.0.1</h2><time datetime="2026-11-23">23 November 2026</time></header><div class="body"><ul><li>Zoom and Teams policy menus update their labels and selected options immediately.</li><li>Transcripts saved without audio or video show "No recording"; Relink is reserved for recordings that went missing.</li><li>Removed the unwanted sidebar toggle and its empty background from the main window and Settings, including after reopening.</li><li>Compatibility fixes for building with the macOS 26 SDK.</li></ul></div></section>
+<section class="release" id="v1-0-0" aria-labelledby="h-1-0-0"><header><h2 id="h-1-0-0">1.0.0</h2><time datetime="2026-11-23">23 November 2026</time></header><div class="body"><p>Private, on-device transcription for Mac: files, live captions, dictation and meetings. Batches with language, model and speaker choices; live captions overlay; dictation; Zoom and Teams capture (ask first by default); a waveform editor with original, translated and bilingual views; speaker identification; Sinhala (experimental); export to TXT, Markdown, DOCX, PDF, JSON, CSV, SRT and VTT.</p></div></section>
+<!-- releases:end -->
+</div>
 </main>
 <footer>
   <div class="wrap">
     <div>
-      <a class="brand" href="index.html" style="margin-bottom:.8rem"><img src="favicon-32.png" srcset="favicon-32.png 1x, assets/icons/icon-64.png 2x" width="28" height="28" alt="">earmark</a>
-      <p>© 2026 Earmark. Released under the <a href="https://github.com/dsameendra/earmark/blob/main/LICENSE">MIT licence</a>.</p>
+      <a class="brand" href="index.html"><img src="favicon-32.png" srcset="favicon-32.png 1x, assets/icons/icon-64.png 2x" width="28" height="28" alt="">earmark</a>
+      <p>Earmark 1.2.6 · Released under the <a href="https://github.com/dsameendra/earmark/blob/main/LICENSE">MIT licence</a>.<br>Self-signed, not notarized. macOS 26 or later, Apple silicon.</p>
     </div>
     <nav aria-label="Footer"><ul>
       <li><a href="changelog.html">Changelog</a></li>
       <li><a href="privacy.html">Privacy</a></li>
+      <li><a href="index.html#install">Install</a></li>
+      <li><a href="index.html#faq">FAQ</a></li>
       <li><a href="https://github.com/dsameendra/earmark">GitHub</a></li>
-      <li><a href="https://github.com/dsameendra/earmark/releases">Releases</a></li>
+      <li><a href="https://github.com/dsameendra/earmark/issues">Report a problem</a></li>
       <li><a href="https://ko-fi.com/dsameendra">Support on Ko-fi</a></li>
     </ul></nav>
   </div>

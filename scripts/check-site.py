@@ -5,6 +5,7 @@ Usage: python3 scripts/check-site.py [SITE_DIR]   (default: docs). Exits 1 with 
 """
 from __future__ import annotations
 
+import re
 import sys
 from html.parser import HTMLParser
 from pathlib import Path
@@ -93,6 +94,34 @@ def main() -> int:
             if not target.resolve().exists():
                 problems.append(f"{page_path.name}: {kind} {ref} does not exist")
     budgets = {"assets/site.css": 45_000, "assets/site.js": 15_000}
+    indexable = [p for p in pages if p.name != "404.html"]
+    # The current version is the one in index.html's JSON-LD; any other 1.x.y on a page outside the changelog is stale.
+    found = re.search(r'"softwareVersion":"([0-9.]+)"', (root / "index.html").read_text(encoding="utf-8")) if (root / "index.html").exists() else None
+    current = found.group(1) if found else ""
+    if not current:
+        problems.append("index.html has no softwareVersion in its JSON-LD")
+    sitemap = (root / "sitemap.xml").read_text(encoding="utf-8") if (root / "sitemap.xml").exists() else ""
+    for page_path in indexable:
+        loc = "https://dsameendra.github.io/earmark/" + ("" if page_path.name == "index.html" else page_path.name)
+        if f"<loc>{loc}</loc>" not in sitemap:
+            problems.append(f"sitemap.xml does not list {loc}")
+        text = page_path.read_text(encoding="utf-8")
+        for needle, label in (('rel="canonical"', "canonical link"), ('property="og:image"', "og:image"), ('name="theme-color"', "theme-color"),
+                              ('name="twitter:card"', "twitter:card"), ('property="og:title"', "og:title")):
+            if needle not in text:
+                problems.append(f"{page_path.name}: missing {label}")
+        # Stale or untrue claims must not come back (version strings are allowed on the changelog only).
+        for stale in ("Sign in with ChatGPT", "100% local", "100 % local", "fully offline", "never connects"):
+            if stale in text and page_path.name != "changelog.html":
+                problems.append(f"{page_path.name}: contains the stale claim {stale!r}")
+        if page_path.name != "changelog.html":
+            for old in re.findall(r"\b1\.[0-9]+\.[0-9]+\b", text):
+                if old != current:
+                    problems.append(f"{page_path.name}: mentions the old version {old}")
+                    break
+    og = root / "assets/og.png"
+    if not og.exists() or og.stat().st_size < 1000:
+        problems.append("assets/og.png is missing")
     for name, limit in budgets.items():
         file = root / name
         if file.exists() and file.stat().st_size > limit:

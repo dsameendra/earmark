@@ -29,6 +29,7 @@ General · Models · Languages · Audio · Meetings · Live Captions · Dictatio
 - SET-AC-17 (UI) Privacy & Permissions: THE SYSTEM SHALL show status for Microphone, System Audio Recording, Screen Recording, Accessibility and Notifications with a deep link to System Settings for each.
 - SET-AC-18 (unit) THE SYSTEM SHALL validate imported JSON rule files and reject malformed input without changing existing rules.
 - SET-AC-19 (integration) THE SYSTEM SHALL make no network request except user-initiated model downloads, update checks/downloads, and automatic update checks after explicit opt-in (PROD-AC-01, SCR-006).
+- SET-AC-20 (UI/storage) Export defaults: THE SYSTEM SHALL show an Obsidian section that names the active vault connected through Obsidian's local CLI when available, and allow users to choose, change or forget a manually selected fallback folder when CLI access is unavailable (SCR-036).
 
 ## Edge cases
 Download failure with Retry; checksum mismatch deletes partial and reports; low disk space warning before download; model in use cannot be deleted without confirmation; non-commercial licence notice shown before download.

@@ -9,6 +9,13 @@ struct NotesView: View {
     @State private var commands = MarkdownEditorCommands()
     @State private var showsSummarizeSheet = false
     @State private var showsHistory = false
+    @State private var showsObsidianSheet = false
+    @State private var obsidian: ObsidianExportModel
+
+    init(workspace: WorkspaceModel) {
+        self.workspace = workspace
+        _obsidian = State(initialValue: ObsidianExportModel(workspace: workspace))
+    }
 
     private var notes: NotesModel { workspace.notes }
 
@@ -34,6 +41,12 @@ struct NotesView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("notes.page")
         .sheet(isPresented: $showsSummarizeSheet) { SummarizeSheet(workspace: workspace) { showsSummarizeSheet = false } }
+        .sheet(isPresented: $showsObsidianSheet) {
+            ObsidianExportSheet(
+                model: obsidian, notes: notes.markdown,
+                canIncludeTranscript: workspace.hasSegments && !workspace.isLive && !workspace.isFinalizing
+            ) { showsObsidianSheet = false }
+        }
     }
 
     // MARK: Formatting
@@ -56,6 +69,11 @@ struct NotesView: View {
                 .disabled(notes.versions.isEmpty)
                 .popover(isPresented: $showsHistory, arrowEdge: .bottom) { NotesHistory(notes: notes) { showsHistory = false } }
                 .accessibilityIdentifier("notes.history")
+            Button { showsObsidianSheet = true } label: { Label("Save to Obsidian", systemImage: "arrow.down.doc") }
+                .labelStyle(.titleAndIcon).buttonStyle(.bordered).controlSize(.small)
+                .disabled(!notes.isLoaded || notes.markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .help("Save these notes or summary to your Obsidian vault")
+                .accessibilityIdentifier("notes.saveToObsidian")
             summarizeButton
         }
         .padding(.horizontal, DSSpacing.md).padding(.vertical, DSSpacing.sm)

@@ -713,6 +713,7 @@ struct TranslationSettingsView: View {
 
 struct ExportDefaultsView: View {
     let model: ExportDefaultsModel
+    let obsidian: ObsidianSettingsModel
     @State private var presetName = ""
 
     var body: some View {
@@ -768,6 +769,7 @@ struct ExportDefaultsView: View {
                 }
                 if let message = model.errorMessage { Text(message).foregroundStyle(DSColor.danger) }
             }
+            ObsidianSettingsSection(model: obsidian)
         }
         .formStyle(.grouped)
         .task { await model.load() }

@@ -144,6 +144,6 @@ struct MeetingsToolbarCoverageTests {
             contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
                 .appendingPathComponent("Sources/FeatureMeetings/MeetingsView.swift"), encoding: .utf8)
         #expect(source.contains("ForEach(MeetingApp.allCases"))
-        #expect(!source.contains("DetectMeetingsButton"), "calls are found automatically, there is no Detect meetings button")
+        #expect(source.contains("DetectMeetingsButton(model: model)"))
     }
 }

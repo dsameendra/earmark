@@ -100,6 +100,18 @@ public enum SettingsKey {
     public static func meetingFinalizationNotice(_ final: TranscriptID) -> String { "meetings.finalizationNotice.\(final)" }
     /// `String`; folder for meeting recordings (empty means the library default).
     public static let meetingStorageLocation = "meetings.storageLocation"
+    /// `String`; a separate folder for meeting videos only (empty means they stay with the other recordings). Issue #44.
+    public static let meetingVideoFolder = "meetings.videoFolder"
+    /// `[String]`; every video folder ever chosen, so videos moved there earlier still resolve after a change.
+    public static let meetingVideoFolderHistory = "meetings.videoFolderHistory"
+    /// `Double` (seconds since 1970); when the current video folder was chosen. Only recordings that start after it move there on their own.
+    public static let meetingVideoFolderSince = "meetings.videoFolderSince"
+    /// `String`; why the last video could not go to the chosen folder (empty when it did).
+    public static let meetingVideoFolderWarning = "meetings.videoFolderWarning"
+    /// `CleanupPolicy` (JSON): automatic cleanup of old recordings. Off by default.
+    public static let meetingCleanupPolicy = "meetings.cleanup.policy"
+    /// `CleanupReport` (JSON): what the last cleanup did.
+    public static let meetingCleanupReport = "meetings.cleanup.lastReport"
     /// `String` (UUID) of the active live-caption preset.
     public static let activeCaptionPreset = "liveCaptions.activePreset"
     /// `Bool`; show the floating caption overlay while a live session runs (default `true`).

@@ -41,7 +41,7 @@ struct InfrastructureTests {
         let reopened = try AppDatabase.open(at: url)
         #expect(try await reopened.transcripts.transcript(t.id)?.title == "persisted")
         #expect(try await reopened.transcripts.search("durable", limit: 5).count == 1)
-        #expect(AppDatabase.migrationIdentifiers == ["v1-initial", "v2-segment-manual-ignore", "v3-segment-user-edited", "v4-workspace"])
+        #expect(AppDatabase.migrationIdentifiers == ["v1-initial", "v2-segment-manual-ignore", "v3-segment-user-edited", "v4-workspace", "v5-media-removal"])
         // No backup is taken when nothing is pending.
         #expect(!FileManager.default.fileExists(atPath: url.appendingPathExtension("premigration.bak").path))
     }
@@ -104,6 +104,36 @@ struct InfrastructureTests {
         let rows = try await upgraded.transcripts.segments(for: t.id)
         #expect(rows.count == 1 && rows[0].isIgnored && !rows[0].ignoreFlagIsManual)
         #expect(FileManager.default.fileExists(atPath: url.appendingPathExtension("premigration.bak").path))
+    }
+
+    @Test func mediaRemovalMigrationKeepsAssetsAndRoundTripsTheMarker() async throws {  // SCR-035
+        let url = tempDBURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let old = MediaAsset(kind: .video, libraryRelativePath: "A/meeting.mov", duration: 30, isOwnedByLibrary: true)
+        do { try await AppDatabase.open(at: url).media.save(old) }
+        // Rewind the file to the v4 shape: no removal columns, the migration not yet recorded.
+        let raw = try DatabaseQueue(path: url.path)
+        try await raw.write { db in
+            try db.execute(sql: "ALTER TABLE mediaAsset DROP COLUMN removalScope")
+            try db.execute(sql: "ALTER TABLE mediaAsset DROP COLUMN removedAt")
+            try db.execute(sql: "DELETE FROM grdb_migrations WHERE identifier = 'v5-media-removal'")
+        }
+        let upgraded = try AppDatabase.open(at: url)
+        let kept = try await upgraded.media.asset(old.id)
+        #expect(kept == old)
+        #expect(kept?.removal == nil)
+        #expect(FileManager.default.fileExists(atPath: url.appendingPathExtension("premigration.bak").path))
+
+        var marked = old
+        marked.kind = .audio
+        marked.libraryRelativePath = "A/mix.m4a"
+        marked.removal = MediaRemoval(scope: .videoOnly, date: Date(timeIntervalSince1970: 1_800_000_000))
+        try await upgraded.media.save(marked)
+        #expect(try await upgraded.media.asset(old.id) == marked)
+        var all = marked
+        all.removal = MediaRemoval(scope: .allMedia, date: Date(timeIntervalSince1970: 1_800_000_100))
+        try await upgraded.media.save(all)
+        #expect(try await upgraded.media.asset(old.id)?.removal?.scope == .allMedia)
     }
 
     @Test func failedMigrationThrowsAndLeavesDataIntact() async throws {

@@ -18,6 +18,8 @@ public final class SettingsEnvironment {
     public let languages: LanguageSelectionModel
     public let audio: AudioSettingsModel
     public let meetings: MeetingsSettingsModel
+    public let meetingVideo: MeetingVideoLocationModel
+    public let meetingCleanup: MeetingCleanupModel
     public let meetingDiagnostics: MeetingDiagnosticsModel
     public let captions: CaptionPresetsModel
     public let overlayPlacement: OverlayPlacementSettingsModel
@@ -62,6 +64,8 @@ public final class SettingsEnvironment {
             microphoneSettingsURL: deps.permissions.settingsURL(for: .microphone), sourceErrors: deps.microphonePreviewErrors,
             permissions: deps.permissions)
         meetings = MeetingsSettingsModel(store: deps.store, audioApps: deps.audioApps, features: deps.captureFeatures)
+        meetingVideo = MeetingVideoLocationModel(store: deps.store, mover: deps.videoMover, recordingsRoot: deps.recordingsRoot)
+        meetingCleanup = MeetingCleanupModel(store: deps.store, service: deps.mediaCleanup)
         meetingDiagnostics = MeetingDiagnosticsModel(source: deps.meetingDiagnostics)
         captions = CaptionPresetsModel(repository: deps.presets, store: deps.store)
         let captionModel = captions
@@ -262,7 +266,9 @@ public struct SettingsRootView: View {
         case .intelligence: IntelligenceSettingsView(model: environment.intelligence, providers: environment.aiProviders)
         case .languages: LanguagesSettingsView(model: environment.languages)
         case .audio: AudioSettingsView(model: environment.audio)
-        case .meetings: MeetingsSettingsView(model: environment.meetings, diagnostics: environment.meetingDiagnostics)
+        case .meetings: MeetingsSettingsView(
+                model: environment.meetings, video: environment.meetingVideo, cleanup: environment.meetingCleanup,
+                diagnostics: environment.meetingDiagnostics)
         case .liveCaptions: LiveCaptionsSettingsView(model: environment.captions, placement: environment.overlayPlacement)
         case .dictation: DictationSettingsView(model: environment.dictation)
         case .transcriptAppearance: AppearanceSettingsView(model: environment.appearance)

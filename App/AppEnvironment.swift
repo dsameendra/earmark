@@ -48,6 +48,7 @@ final class AppEnvironment {
     private let live: LiveRuntime?
     private let dictation: DictationRuntime?
     private let meetings: MeetingRuntime?
+    private let maintenance: MediaMaintenance?
     /// Host state for Apple language-pack installs (nil under `-UseMocks`); `TranslationPackHost` attaches it to a window.
     let translationPacks: ApplePackInstaller?
     /// The Apple-aware router, shared with onboarding so its model recommendations match what live and dictation will use.
@@ -77,6 +78,7 @@ final class AppEnvironment {
         live = composition.live
         dictation = composition.dictation
         meetings = composition.meetings
+        maintenance = composition.maintenance
         translationPacks = composition.translationPacks
         engineRouter = composition.engineRouter ?? DefaultEngineRouter()
         shell = ShellModel(services: services)
@@ -100,6 +102,11 @@ final class AppEnvironment {
         let queue = services.jobQueue
         Task { await queue.resumeInterrupted() }
         startMeetings(composition)
+        if let maintenance {
+            let center = shell.playback
+            composition.playing.set { await MainActor.run { center.session.map { [$0.transcriptID] } ?? [] } }
+            maintenance.start()
+        }
         followActivation()
     }
 
@@ -181,6 +188,8 @@ final class AppEnvironment {
         var live: LiveRuntime?
         var dictation: DictationRuntime?
         var meetings: MeetingRuntime?
+        var maintenance: MediaMaintenance?
+        var playing = PlayingProbe()
         var translationPacks: ApplePackInstaller?
         var engineRouter: (any EngineRouter)?
     }
@@ -314,6 +323,11 @@ final class AppEnvironment {
             database: database, settings: settings, permissions: permissions, jobs: queue, live: live.session, liveAudio: live.audio,
             prompts: meetingPrompter, models: models, features: captureFeatures)
         meetingBusy.withLock { $0 = meetings.controller }
+        // Recordings are found in the recordings folder, then in the video folder (and earlier ones), then the usual places.
+        let videoFolder = VideoFolderSettings(store: settings)
+        let mediaRoots: @Sendable () async -> [URL] = { [recordings = meetings.recordingsRoot] in
+            await [recordings()] + videoFolder.roots() + MediaFiles.defaultRoots
+        }
         let explicitModel: @Sendable () async -> ModelID? = { await PreferredModel.explicitID(for: .file, settings: settings) }
         var services = AppServices(
             jobQueue: queue, transcripts: database.transcripts, meetings: database.meetings, models: models, live: live.session,
@@ -324,7 +338,7 @@ final class AppEnvironment {
             segmentRetranscriber: SegmentRetranscriptionAdapter(
                 router: DefaultEngineRouter(), hardware: hardware, models: models, engines: engines, explicitModel: explicitModel),
             translation: translation.service,
-            mediaRoots: { [recordings = meetings.recordingsRoot] in [await recordings()] + MediaFiles.defaultRoots })
+            mediaRoots: mediaRoots)
         services.captureFeatures = captureFeatures
         services.audioApps = AudioAppDirectory()
         services.videoPicker = meetings.videoPicker
@@ -347,6 +361,14 @@ final class AppEnvironment {
             transcripts: database.transcripts, media: database.media, meetings: database.meetings, roots: services.mediaRoots,
             attachments: services.workspace.attachmentPurge, thumbnails: removeThumbnails)
         settingsDependencies.thumbnails = services.thumbnails
+        let playing = PlayingProbe()
+        let thumbnailsRemoved = removeThumbnails
+        let maintenance = MediaMaintenance.make(
+            database: database, settings: settings, queue: queue, meetings: meetings, playing: playing, roots: services.mediaRoots,
+            thumbnailsChanged: { ids in await thumbnailsRemoved?(ids) })
+        settingsDependencies.mediaCleanup = maintenance.cleanup
+        settingsDependencies.videoMover = maintenance.videoMover
+        settingsDependencies.recordingsRoot = meetings.recordingsRoot
         settingsDependencies.reviewedHuggingFaceModels = { try ReviewedHuggingFaceModels.resolve($0) }
         settingsDependencies.intelligence = services.workspace.intelligence
         settingsDependencies.audioApps = services.audioApps
@@ -368,7 +390,7 @@ final class AppEnvironment {
         settingsDependencies.meetingDiagnostics = MeetingDiagnosticsAdapter(detector: meetings.detector, prompter: meetingPrompter)
         return Composition(
             services: services, settingsDependencies: settingsDependencies, live: live, dictation: dictation, meetings: meetings,
-            translationPacks: translation.packs, engineRouter: router)
+            maintenance: maintenance, playing: playing, translationPacks: translation.packs, engineRouter: router)
     }
 
     /// Folders, notes, attachments and chat, with summaries and chat by the provider chosen in Settings (Apple Intelligence,

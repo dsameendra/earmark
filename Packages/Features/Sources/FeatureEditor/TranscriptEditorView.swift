@@ -660,6 +660,14 @@ private struct EditorMoreMenu: View {
             Button("View options", systemImage: "textformat.size") { present(.options) }  // stock-chrome: view options
             Button("Re-transcribe…", symbol: .retry) { present(.retranscribe) }
                 .disabled(model.actionsAreLocked)
+            if let info = model.mediaFileInfo {
+                Divider()
+                Button("Show Recording in Finder (\(ByteCountFormatter.string(fromByteCount: info.bytes, countStyle: .file)))", symbol: .folder) {
+                    model.revealMediaInFinder()
+                }
+                .help(info.url.path)
+                .accessibilityIdentifier("editor.more.revealMedia")
+            }
         } label: {
             DSToolbarLabel("More", systemImage: "ellipsis", iconOnly: true)  // stock-chrome: overflow
         }

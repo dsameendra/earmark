@@ -485,6 +485,7 @@ struct MeetingCard: View {
     let progress: Double?
     let onOpen: () -> Void
     @State private var thumbnail: CGImage?
+    @State private var videoFile: (url: URL, bytes: Int64)?
     @State private var confirmsAttach = false
     private var canOpen: Bool { row.meeting.transcriptID != nil || row.isInProgress }
     private var hasVideo: Bool { row.meeting.recording?.tracks.contains { $0.role == .video } ?? false }
@@ -572,6 +573,18 @@ struct MeetingCard: View {
         // Not while processing: the joined movie is still being written.
         .task(id: progress == nil ? row.videoPath : nil) {
             thumbnail = progress == nil ? await model.thumbnail(for: row) : nil
+            videoFile = progress == nil ? await model.videoFile(for: row) : nil
+        }
+        .contextMenu {
+            if let videoFile {
+                Button(
+                    "Show Video in Finder (\(ByteCountFormatter.string(fromByteCount: videoFile.bytes, countStyle: .file)))",
+                    symbol: .folder
+                ) {
+                    NSWorkspace.shared.activateFileViewerSelecting([videoFile.url])
+                }
+                .accessibilityIdentifier("meetings.row.\(row.id).revealVideo")
+            }
         }
     }
 

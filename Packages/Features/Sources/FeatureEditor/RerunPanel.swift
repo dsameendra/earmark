@@ -127,9 +127,11 @@ public final class RerunPanelModel {
     /// Why Start is disabled, in words; nil when it is enabled.
     public var startBlockedReason: String? {
         if editor.mediaURL == nil {
-            return editor.playback.mediaState == .absent
-                ? "This transcript has no recording, so there is nothing to re-transcribe."
-                : "The media file is missing, so there is nothing to re-transcribe. Relink it first."
+            switch editor.playback.mediaState {
+            case .absent: return "This transcript has no recording, so there is nothing to re-transcribe."
+            case .removedByCleanup: return "The recording was removed to save space, so there is nothing to re-transcribe."
+            case .loading, .ready, .missing: return "The media file is missing, so there is nothing to re-transcribe. Relink it first."
+            }
         }
         if editor.jobQueue == nil { return "Re-transcribing is unavailable right now." }
         if let locked = editor.lockedHelp { return locked }

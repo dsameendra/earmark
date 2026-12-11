@@ -1,5 +1,6 @@
-import DesignSystem
 import AppCore
+import AppKit
+import DesignSystem
 import FeatureSupport
 import Foundation
 import Observation
@@ -345,12 +346,27 @@ public final class TranscriptEditorModel {
         showWaveform = await settings.value(for: EditorSettingsKey.showWaveform, as: Bool.self) ?? true
     }
 
+    /// The recording file and its size, for "Show Recording in Finder" (nil when it is not on disk).
+    public var mediaFileInfo: (url: URL, bytes: Int64)? {
+        guard let mediaURL, FileManager.default.fileExists(atPath: mediaURL.path) else { return nil }
+        let bytes = (try? mediaURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        return (mediaURL, Int64(bytes))
+    }
+
+    /// Selects the recording in Finder.
+    public func revealMediaInFinder() {
+        guard let url = mediaFileInfo?.url else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
     private func loadMedia(for transcript: Transcript, overrideURL: URL? = nil) async {
         var resolved = overrideURL
+        var removal: MediaRemoval?
         if resolved == nil, let assetID = transcript.mediaAssetID, let media, let asset = try? await media.asset(assetID),
             asset.deletedAt == nil
         {
             resolved = MediaLocator.url(for: asset, roots: await mediaRoots())
+            removal = asset.removal
         }
         mediaURL = resolved
         waveformTask?.cancel()
@@ -360,10 +376,18 @@ public final class TranscriptEditorModel {
         guard let url = resolved else {
             playbackCenter?.stop(transcriptID: transcriptID)
             // Never had media (no asset) is not a broken link: only an existing asset whose file is gone offers Relink.
-            if transcript.mediaAssetID == nil { playback.markAbsent() } else { playback.markMissing() }
+            // Media that cleanup removed on purpose says so and offers no Relink (SCR-035).
+            if transcript.mediaAssetID == nil {
+                playback.markAbsent()
+            } else if let removal {
+                playback.markRemovedByCleanup(removal.scope)
+            } else {
+                playback.markMissing()
+            }
             waveformState = .unavailable
             return
         }
+        let videoRemoved = removal?.scope == .videoOnly
         if let playbackCenter {
             let reusing = playbackCenter.session(for: transcriptID)?.mediaURL == url
             let session = await playbackCenter.open(
@@ -379,12 +403,14 @@ public final class TranscriptEditorModel {
             }
             session.playback.isDetached = false
             playback = session.playback
+            playback.setVideoRemovedByCleanup(videoRemoved)
         } else {
             guard let made = await engineFactory(url) else {
                 playback.markMissing()
                 return
             }
             playback.attach(made.engine, isVideo: made.isVideo)
+            playback.setVideoRemovedByCleanup(videoRemoved)
         }
         playback.setTimeline(WordTimeline(segments: segments))
         syncSessionRibbon()

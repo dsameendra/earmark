@@ -82,6 +82,12 @@ public struct SettingsDependencies: Sendable {
     public var aiProviders: (any AIProviderManaging)?
     /// Deletes every saved chat conversation.
     public var clearAllChats: (@Sendable () async -> Void)?
+    /// Automatic cleanup of old meeting recordings (nil hides that section).
+    public var mediaCleanup: MediaCleanupService?
+    /// Moves meeting videos into the chosen video folder (nil hides the move offer).
+    public var videoMover: MeetingVideoMover?
+    /// The folder new meeting recordings are written to first (the default for videos); nil shows no path.
+    public var recordingsRoot: (@Sendable () async -> URL)?
 
     public init(
         store: any SettingsStore, models: any ModelManaging, hardware: any HardwareTierProviding,

@@ -15,7 +15,8 @@ public struct SQLiteMediaRepository: MediaRepository {
                     MediaAsset(
                         id: MediaAssetID(row.uuid("id")), kind: MediaAsset.Kind(rawValue: row["kind"]) ?? .audio,
                         bookmark: row["bookmark"], libraryRelativePath: row["libraryRelativePath"], duration: row["duration"],
-                        isOwnedByLibrary: row["isOwnedByLibrary"], deletedAt: row.optionalDate("deletedAt"))
+                        isOwnedByLibrary: row["isOwnedByLibrary"], deletedAt: row.optionalDate("deletedAt"),
+                        removal: Self.removal(row))
                 }
             }
         }
@@ -26,15 +27,18 @@ public struct SQLiteMediaRepository: MediaRepository {
             try await writer.write { db in
                 try db.execute(
                     sql: """
-                        INSERT INTO mediaAsset (id, kind, bookmark, libraryRelativePath, duration, isOwnedByLibrary, deletedAt)
-                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        INSERT INTO mediaAsset (id, kind, bookmark, libraryRelativePath, duration, isOwnedByLibrary, deletedAt,
+                          removalScope, removedAt)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                         ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, bookmark = excluded.bookmark,
                           libraryRelativePath = excluded.libraryRelativePath, duration = excluded.duration,
-                          isOwnedByLibrary = excluded.isOwnedByLibrary, deletedAt = excluded.deletedAt
+                          isOwnedByLibrary = excluded.isOwnedByLibrary, deletedAt = excluded.deletedAt,
+                          removalScope = excluded.removalScope, removedAt = excluded.removedAt
                         """,
                     arguments: [
                         asset.id.key, asset.kind.rawValue, asset.bookmark, asset.libraryRelativePath, asset.duration,
-                        asset.isOwnedByLibrary, asset.deletedAt?.epoch,
+                        asset.isOwnedByLibrary, asset.deletedAt?.epoch, asset.removal?.scope.rawValue,
+                        asset.removal?.date.epoch,
                     ])
             }
         }
@@ -42,6 +46,13 @@ public struct SQLiteMediaRepository: MediaRepository {
 
     public func softDelete(_ id: MediaAssetID) async throws {
         try await softDeleteRow(writer, table: "mediaAsset", key: id.key)
+    }
+
+    private static func removal(_ row: Row) -> MediaRemoval? {
+        guard let raw: String = row["removalScope"], let scope = MediaRemoval.Scope(rawValue: raw),
+            let date = row.optionalDate("removedAt")
+        else { return nil }
+        return MediaRemoval(scope: scope, date: date)
     }
 }
 

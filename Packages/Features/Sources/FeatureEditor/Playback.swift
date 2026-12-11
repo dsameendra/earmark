@@ -39,9 +39,16 @@ public enum MediaState: Sendable, Equatable {
     case missing
     /// The transcript never had audio or video (a meeting or live session saved without a recording): nothing to relink.
     case absent
+    /// Automatic cleanup removed the recording to save space (SCR-035). Not a broken link: offers no Relink.
+    case removedByCleanup(MediaRemoval.Scope)
 
-    /// True when there is nothing to play, for either reason.
-    public var isUnavailable: Bool { self == .missing || self == .absent }
+    /// True when there is nothing to play, for any reason.
+    public var isUnavailable: Bool {
+        switch self {
+        case .missing, .absent, .removedByCleanup: true
+        case .loading, .ready: false
+        }
+    }
 }
 
 /// Allowed playback speeds (EDIT-AC-05).
@@ -82,6 +89,8 @@ public enum PlaybackShortcut: Equatable, Sendable {
 public final class PlaybackModel {
     public private(set) var mediaState: MediaState = .loading
     public private(set) var isPlaying = false
+    /// Automatic cleanup removed this meeting's video but kept its audio, which plays (SCR-035).
+    public private(set) var videoRemovedByCleanup = false
     public private(set) var currentTime: TimeInterval = 0
     public private(set) var duration: TimeInterval = 0
     public private(set) var speed: Double = 1
@@ -121,6 +130,16 @@ public final class PlaybackModel {
         mediaState = .absent
         isPlaying = false
     }
+
+    /// Cleanup removed the recording on purpose: say so, and offer no Relink.
+    public func markRemovedByCleanup(_ scope: MediaRemoval.Scope) {
+        if let engine { Self.tearDown(engine) }
+        engine = nil
+        mediaState = .removedByCleanup(scope)
+        isPlaying = false
+    }
+
+    public func setVideoRemovedByCleanup(_ removed: Bool) { videoRemovedByCleanup = removed }
 
     public func markMissing() {
         if let engine { Self.tearDown(engine) }

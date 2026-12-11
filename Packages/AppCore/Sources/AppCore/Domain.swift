@@ -165,6 +165,23 @@ public struct TranscriptDocument: Hashable, Codable, Sendable {
     }
 }
 
+/// SCR-035: why a meeting recording's media is gone on purpose. Set only by automatic cleanup, so the editor can say
+/// "Video removed to save space" instead of "Media missing" and offer no Relink.
+public struct MediaRemoval: Hashable, Codable, Sendable {
+    public enum Scope: String, Codable, Sendable {
+        /// Only the video went; the meeting's audio is kept and still plays.
+        case videoOnly
+        /// The meeting's audio and video both went.
+        case allMedia
+    }
+    public var scope: Scope
+    public var date: Date
+    public init(scope: Scope, date: Date) {
+        self.scope = scope
+        self.date = date
+    }
+}
+
 public struct MediaAsset: Hashable, Codable, Sendable, Identifiable {
     public enum Kind: String, Codable, Sendable { case audio, video }
     public var id: MediaAssetID
@@ -175,10 +192,13 @@ public struct MediaAsset: Hashable, Codable, Sendable, Identifiable {
     public var duration: TimeInterval
     public var isOwnedByLibrary: Bool
     public var deletedAt: Date?
+    /// SCR-035: non-nil when automatic cleanup removed the media on purpose. Absent in data stored before 1.2.6.
+    public var removal: MediaRemoval?
     public init(
         id: MediaAssetID = MediaAssetID(), kind: Kind, bookmark: Data? = nil, libraryRelativePath: String? = nil,
-        duration: TimeInterval = 0, isOwnedByLibrary: Bool = false, deletedAt: Date? = nil
+        duration: TimeInterval = 0, isOwnedByLibrary: Bool = false, deletedAt: Date? = nil, removal: MediaRemoval? = nil
     ) {
+        self.removal = removal
         self.id = id
         self.kind = kind
         self.bookmark = bookmark

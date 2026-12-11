@@ -226,6 +226,8 @@ struct AudioSettingsView: View {
 
 struct MeetingsSettingsView: View {
     let model: MeetingsSettingsModel
+    let video: MeetingVideoLocationModel
+    let cleanup: MeetingCleanupModel
     var diagnostics: MeetingDiagnosticsModel?
 
     var body: some View {
@@ -238,6 +240,8 @@ struct MeetingsSettingsView: View {
             } header: {
                 Text("Video")
             }
+            MeetingVideoLocationSection(model: video)
+            if cleanup.isAvailable { MeetingCleanupSection(model: cleanup) }
             Section {
                 AutoSlidesSettingsRows(model: model)
             } header: {
@@ -255,9 +259,11 @@ struct MeetingsSettingsView: View {
             Section {
                 Toggle("Show a one-time recording consent notice", isOn: model.consentNotice.binding)
                     .accessibilityIdentifier("settings.meetings.consent")
-                LabeledContent("Recordings folder") {
-                    Text(model.storageLocation.value.isEmpty ? "Library default" : model.storageLocation.value).foregroundStyle(
-                        DSColor.secondaryText)
+                LabeledContent("Audio and notes folder") {
+                    Text(model.storageLocation.value.isEmpty ? (video.defaultFolder?.path ?? "Library default") : model.storageLocation.value)
+                        .textSelection(.enabled).multilineTextAlignment(.trailing).foregroundStyle(DSColor.secondaryText)
+                        .lineLimit(3).truncationMode(.middle).fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("settings.meetings.recordingsPath")
                 }
             } header: {
                 Text("Privacy & storage")

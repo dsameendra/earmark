@@ -14,6 +14,8 @@ Local transcription, live captions and an editor for the moments worth keeping.
 
 </div>
 
+https://github.com/user-attachments/assets/679c9f24-2838-49c6-81ed-cfa70a24f63c
+
 Earmark turns audio and video into searchable, editable transcripts on your Mac. Transcribe a recording, follow a live conversation, capture a meeting or dictate into another app, then refine, ask questions of and export the result.
 
 > Earmark works on your Mac by default. If you set up another AI provider for summaries or chat, transcript text, and any notes or file text you include, are sent to that provider. Audio and video never leave your Mac. There is no Earmark account, no analytics and no cloud transcription.

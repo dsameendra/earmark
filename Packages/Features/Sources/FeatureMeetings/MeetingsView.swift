@@ -43,40 +43,26 @@ public struct MeetingsView: View {
     @ToolbarContentBuilder private var policyToolbar: some ToolbarContent {
         // Each control is its own View so it observes the model itself: reading it inside the toolbar builder's closures is
         // not tracked. Written out (not ForEach): Swift 6.3 (Xcode 26.x) cannot resolve a ForEach of ToolbarItems here.
-        ToolbarItem { MeetingPolicyMenu(model: model) }
+        ToolbarItem { DetectMeetingsButton(model: model) }
     }
 }
 
-/// One "Detection" menu for what Earmark does when a meeting starts, per app. Flat sections (no submenus) with a checkmark on
-/// the current choice. Four apps do not fit as four toolbar menus.
-struct MeetingPolicyMenu: View {
+/// "Detect meetings": looks again right now and lists every live call that can be transcribed. For a missed notification,
+/// a muted join, or a call Earmark does not start on its own (Meet in a tab, a Discord channel).
+struct DetectMeetingsButton: View {
     let model: MeetingsModel
 
     var body: some View {
-        let summary = MeetingApp.allCases.map { "\($0.badgeTitle) \(model.policy(for: $0).behavior.title)" }.joined(separator: ", ")
-        Menu {
-            // An inline picker per app: the menu draws its own checkmark on the selected behaviour.
-            ForEach(MeetingApp.allCases, id: \.self) { app in
-                Section(app.title) {
-                    Picker(app.title, selection: Binding(get: { model.policy(for: app).behavior }, set: { model.select($0, for: app) })) {
-                        ForEach(MeetingBehavior.allCases, id: \.self) { behavior in
-                            Text(behavior.title)
-                                .tag(behavior)
-                                .accessibilityIdentifier("meetings.policy.\(app.rawValue).\(behavior.rawValue)")
-                        }
-                    }
-                    .pickerStyle(.inline)
-                    .labelsHidden()
-                }
-            }
+        Button {
+            Task { await model.detect() }
         } label: {
-            DSToolbarLabel("Detection", symbol: MeetingsSymbol.policy)
+            DSToolbarLabel(model.isDetecting ? "Detecting…" : "Detect meetings", symbol: MeetingsSymbol.detect)
         }
         .labelStyle(.titleAndIcon)
         .dsToolbarControl()
-        .accessibilityIdentifier("meetings.policy")
-        .accessibilityValue(summary)
-        .help("What Earmark does when a Zoom, Teams, Meet or Discord meeting starts")
+        .disabled(model.isDetecting)
+        .accessibilityIdentifier("meetings.detect")
+        .help("Look for meetings that are running now (Zoom, Teams, Meet, Discord, other browser calls)")
     }
 }
 

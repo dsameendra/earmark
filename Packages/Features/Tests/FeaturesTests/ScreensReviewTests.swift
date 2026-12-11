@@ -132,18 +132,19 @@ struct ScreensReviewTests {
     }
 }
 
-/// The Meetings toolbar has one Detect button and one Detection menu that lists every watched meeting app.
+/// The Meetings toolbar has one Detect button; what happens when a meeting starts is chosen on the page (no second toolbar menu).
 @Suite("Meetings toolbar coverage")
 struct MeetingsToolbarCoverageTests {
-    @Test func toolbarCoversEveryMeetingApp() throws {
-        // One Detection menu iterates `MeetingApp.allCases` (the apps Earmark watches by itself), so a new app appears in it
-        // without a toolbar edit. `.browser` is manual only and has no policy.
+    @Test func toolbarHasTheDetectButtonOnlyAndThePageCoversEveryMeetingApp() throws {
+        // `.browser` is manual only and has no policy; the page's detection panel iterates `MeetingApp.allCases`.
         #expect(MeetingApp.allCases == [.zoom, .teams, .meet, .discord])
         #expect(!MeetingApp.allCases.contains(.browser))
-        let source = try String(
-            contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-                .appendingPathComponent("Sources/FeatureMeetings/MeetingsView.swift"), encoding: .utf8)
-        #expect(source.contains("ForEach(MeetingApp.allCases"))
-        #expect(!source.contains("DetectMeetingsButton"), "calls are found automatically, there is no Detect meetings button")
+        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/FeatureMeetings")
+        let view = try String(contentsOf: sources.appendingPathComponent("MeetingsView.swift"), encoding: .utf8)
+        let home = try String(contentsOf: sources.appendingPathComponent("MeetingsHomeView.swift"), encoding: .utf8)
+        #expect(view.contains("DetectMeetingsButton(model: model)"))
+        #expect(!view.contains("MeetingPolicyMenu"), "the Detection menu duplicated the page's own choices")
+        #expect(home.contains("ForEach(MeetingApp.allCases"))
     }
 }

@@ -761,12 +761,13 @@ final class EarmarkUITests: XCTestCase {
         hover(app.buttons["live.start"], "live-start")
     }
 
-    /// The Zoom/Teams policy menus in the Meetings toolbar must change their label (and stored policy) when a choice is made.
+    /// The per-app "When a meeting starts" choices on the Meetings page change their label (and the stored policy) when picked.
     func testMeetingPolicyMenusChangeSelection() throws {
         let app = launch(appearance: "dark")
         defer { app.terminate() }
         app.typeKey("3", modifierFlags: .command)
-        let zoom = app.descendants(matching: .any)["meetings.policy"].firstMatch
+        XCTAssertFalse(app.descendants(matching: .any)["meetings.policy"].exists, "there is no second Detection menu in the toolbar")
+        let zoom = app.descendants(matching: .any)["meetings.detection.zoom"].firstMatch
         XCTAssertTrue(zoom.waitForExistence(timeout: 8))
         capture(app, "meetings-policy-before")
         let before = zoom.value as? String ?? ""
@@ -779,7 +780,7 @@ final class EarmarkUITests: XCTestCase {
         auto.click()
         Thread.sleep(forTimeInterval: 1)
         capture(app, "meetings-policy-after")
-        let after = app.descendants(matching: .any)["meetings.policy"].firstMatch.value as? String ?? ""
+        let after = app.descendants(matching: .any)["meetings.detection.zoom"].firstMatch.value as? String ?? ""
         XCTAssertNotEqual(before, after, "label must reflect the new policy (was \(before), now \(after))")
     }
 
@@ -788,12 +789,27 @@ final class EarmarkUITests: XCTestCase {
         let app = launch(appearance: "dark", arguments: ["-EarmarkTestMeetingScan", "found"])
         defer { app.terminate() }
         app.typeKey("3", modifierFlags: .command)
-        XCTAssertFalse(app.buttons["meetings.detect"].exists, "there is no Detect meetings button: calls are found automatically")
+        XCTAssertTrue(app.buttons["meetings.detect"].waitForExistence(timeout: 8))
         let zoom = app.buttons["meetings.available.zoom.transcribe"]
         XCTAssertTrue(zoom.waitForExistence(timeout: 8), "a live Zoom call must be listed")
         XCTAssertTrue(app.buttons["meetings.available.meet.com.google.Chrome.transcribe"].exists, "a Meet call must be listed")
         XCTAssertTrue(app.buttons["meetings.available.browser.org.mozilla.firefox.record"].exists, "a plain browser call must be listed")
         capture(app, "meetings-available-now")
+        app.buttons["meetings.detect"].click()
+        XCTAssertTrue(zoom.waitForExistence(timeout: 5), "Detect keeps the list")
+    }
+
+    /// Detect meetings never fails silently: when nothing is running it says what it looked at.
+    func testDetectMeetingsExplainsWhenNothingIsFound() throws {
+        let app = launch(appearance: "light", arguments: ["-EarmarkTestMeetingScan", "none"])
+        defer { app.terminate() }
+        app.typeKey("3", modifierFlags: .command)
+        let detect = app.buttons["meetings.detect"]
+        XCTAssertTrue(detect.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.descendants(matching: .any)["meetings.available.nothing"].exists)
+        detect.click()
+        XCTAssertTrue(app.descendants(matching: .any)["meetings.available.nothing"].waitForExistence(timeout: 5))
+        capture(app, "meetings-detect-nothing")
     }
 
     func testExpandedLightWorkspace() { expandedWorkspace(appearance: "light") }

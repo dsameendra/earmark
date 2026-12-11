@@ -92,7 +92,8 @@ private func finishedMeeting(folder: String, age: TimeInterval = 0, started: Dat
         #expect(model.existingCount == 1 && model.existingBytes == 2_000)
         if !(model.canMoveExisting) { return }  // a nearly full test disk cannot prove the move
         model.moveExisting()
-        for _ in 0..<200 where model.isMoving { try await Task.sleep(for: .milliseconds(20)) }
+        // `moveExisting()` starts its work in a task, so `isMoving` can still be false right after the call: wait for the result.
+        for _ in 0..<500 where model.lastMoved != 1 { try await Task.sleep(for: .milliseconds(20)) }
         #expect(model.lastMoved == 1 && model.existingCount == 0)
         #expect(FileManager.default.fileExists(atPath: target.appendingPathComponent("A/meeting.mov").path))
         #expect(!FileManager.default.fileExists(atPath: recordings.appendingPathComponent("A/meeting.mov").path))

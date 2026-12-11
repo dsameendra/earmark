@@ -364,6 +364,9 @@ struct ConsentSheet: View {
     @State private var detailsOpen = false
     /// Return accepts only after the details were opened once; a click on Allow always works.
     @State private var reviewed = false
+    private enum Field { case keep, details }
+    /// The sheet opens with focus on the safe choice, so no focus ring sits on Details until someone tabs to it.
+    @FocusState private var focus: Field?
 
     var body: some View {
         let words = ProviderDisclosure(provider: provider)
@@ -379,15 +382,41 @@ struct ConsentSheet: View {
                 }
             }
             .accessibilityIdentifier("settings.intelligence.consent.summary")
-            DisclosureGroup("Details", isExpanded: $detailsOpen) {
-                ScrollView {
-                    details(words).frame(maxWidth: .infinity, alignment: .leading)
+            // Our own disclosure instead of `DisclosureGroup`: the system one draws its keyboard focus ring as a stray box left of
+            // the label. A plain button gets a ring that hugs it, and says "expanded" to VoiceOver.
+            VStack(alignment: .leading, spacing: DSSpacing.sm) {
+                Button {
+                    detailsOpen.toggle()
+                } label: {
+                    HStack(spacing: DSSpacing.xs) {
+                        Image(systemName: "chevron.right").imageScale(.small).foregroundStyle(DSColor.secondaryText)
+                            .rotationEffect(.degrees(detailsOpen ? 90 : 0)).frame(width: 14).accessibilityHidden(true)
+                        Text("Details")
+                    }
+                    .contentShape(Rectangle())
                 }
-                .frame(maxHeight: 260)
+                .buttonStyle(.plain)
+                .padding(.horizontal, DSSpacing.xs).padding(.vertical, DSSpacing.xxs)
+                .focused($focus, equals: .details)
+                // The system ring on a plain button is a heavy box; draw a quiet one that follows our radius instead.
+                .focusEffectDisabled()
+                .overlay {
+                    if focus == .details {
+                        RoundedRectangle(cornerRadius: DSRadius.small).strokeBorder(DSColor.accent.opacity(0.7), lineWidth: 1.5)
+                    }
+                }
+                .accessibilityValue(detailsOpen ? "Expanded" : "Collapsed")
+                .accessibilityHint("Shows exactly what is sent and how it is handled")
+                .accessibilityIdentifier("settings.intelligence.consent.details")
+                if detailsOpen {
+                    ScrollView {
+                        details(words).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxHeight: 260)
+                    .padding(.horizontal, DSSpacing.xs)
+                }
             }
-            // Room for the focus ring, which would otherwise run into the dialog's edge.
-            .padding(.horizontal, DSSpacing.xs)
-            .accessibilityIdentifier("settings.intelligence.consent.details")
+            .dsAnimation(.settle, value: detailsOpen)
             .onChange(of: detailsOpen) { _, open in if open { reviewed = true } }
             if !reviewed {
                 Text("Open Details before pressing Return to allow.").font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
@@ -395,11 +424,18 @@ struct ConsentSheet: View {
             HStack {
                 Spacer()
                 Button("Keep Apple Intelligence") { ai.dismissSheet() }.keyboardShortcut(.cancelAction)
+                    .focused($focus, equals: .keep)
                     .accessibilityIdentifier("settings.intelligence.consent.cancel")
                 Button("Allow and Use") { Task { await ai.acceptConsent() } }
                     .dsProminentButton().keyboardShortcut(reviewed ? KeyboardShortcut.defaultAction : nil)
                     .accessibilityIdentifier("settings.intelligence.consent.allow")
             }
+        }
+        .defaultFocus($focus, .keep)
+        .task {
+            // The window gives its first control focus after the view appears; take it back for the safe choice.
+            try? await Task.sleep(for: .milliseconds(120))
+            focus = .keep
         }
     }
 

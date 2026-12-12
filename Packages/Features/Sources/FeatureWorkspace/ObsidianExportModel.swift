@@ -18,6 +18,8 @@ private enum ObsidianCollisionChoice: Equatable {
 final class ObsidianExportModel {
     static let summaryDirectoryName = "Summary"
     static let transcriptDirectoryName = "Transcript"
+    static let chatDirectoryName = ObsidianChatNote.directoryName
+    let kind: ObsidianExportKind
     private(set) var vaultFolder: URL?
     private(set) var isUsingCLI = false
     private(set) var cliConnectionMessage: String?
@@ -29,6 +31,10 @@ final class ObsidianExportModel {
     private(set) var savedFiles: [URL] = []
     private(set) var lastSavedName = ""
     private(set) var unusedManualFolder: URL?
+    /// Chat answers offered to the sheet, and which of them are saved.
+    private(set) var chatTurns: [ObsidianChatTurn] = []
+    private(set) var chatAnswerID: ChatMessageID?
+    private(set) var chatSelection: ObsidianChatSelection = .conversation
     var hasCollision = false
     private(set) var noteTitle = ""
     var noteName = ""
@@ -38,8 +44,60 @@ final class ObsidianExportModel {
     @ObservationIgnored private var settings: any SettingsStore { workspace.services.settings }
     @ObservationIgnored private var pendingNotes = ""
     @ObservationIgnored private var pendingName = ""
+    @ObservationIgnored private var proposedName = ""
+    @ObservationIgnored private var noteDate = Date()
 
-    init(workspace: WorkspaceModel) { self.workspace = workspace }
+    init(workspace: WorkspaceModel, kind: ObsidianExportKind = .notes) {
+        self.workspace = workspace
+        self.kind = kind
+    }
+
+    /// The chat answers that will be written for the current choice.
+    var selectedChatTurns: [ObsidianChatTurn] {
+        switch chatSelection {
+        case .conversation: chatTurns
+        case .answer(let id): chatTurns.filter { $0.id == id }
+        }
+    }
+
+    func canSave(notes: String) -> Bool {
+        switch kind {
+        case .notes: !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .chat: !selectedChatTurns.isEmpty
+        }
+    }
+
+    /// Starts a chat save. `answerID` is the answer the user chose to save; nil saves the whole conversation.
+    func configureChat(turns: [ObsidianChatTurn], answerID: ChatMessageID?) {
+        chatTurns = turns
+        chatAnswerID = answerID
+        chatSelection = answerID.map { .answer($0) } ?? .conversation
+        savedFiles = []
+        lastSavedName = ""
+        errorMessage = nil
+        hasCollision = false
+        noteName = ""
+        proposedName = ""
+    }
+
+    func selectChat(_ selection: ObsidianChatSelection) {
+        chatSelection = selection
+        proposeName()
+    }
+
+    /// Fills the name unless the user has typed their own.
+    private func proposeName() {
+        guard noteName.isEmpty || noteName == proposedName else { return }
+        let name: String
+        switch kind {
+        case .notes: name = Self.defaultName(title: noteTitle, date: noteDate)
+        case .chat:
+            name = ObsidianChatNote.defaultName(
+                turns: selectedChatTurns, whole: chatSelection == .conversation, recordingTitle: noteTitle)
+        }
+        noteName = name
+        proposedName = name
+    }
 
     var vaultDisplayName: String? { vaultFolder?.lastPathComponent }
     var vaultDisplayPath: String? {
@@ -59,8 +117,9 @@ final class ObsidianExportModel {
         await reloadVault()
         guard noteName.isEmpty else { return }
         let transcript = try? await workspace.services.transcripts.transcript(workspace.transcriptID)
-        noteTitle = transcript?.title ?? "Earmark Note"
-        noteName = Self.defaultName(title: noteTitle, date: transcript?.createdAt ?? Date())
+        noteTitle = transcript?.title ?? (kind == .chat ? "Earmark Chat" : "Earmark Note")
+        noteDate = transcript?.createdAt ?? Date()
+        proposeName()
     }
 
     func reloadVault() async {
@@ -198,7 +257,11 @@ final class ObsidianExportModel {
         savedFiles = []
 
         do {
-            let prepared = try await prepareExport(notes: pendingNotes, includeTranscript: includeTranscript)
+            let prepared: ObsidianPreparedExport
+            switch kind {
+            case .notes: prepared = try await prepareExport(notes: pendingNotes, includeTranscript: includeTranscript)
+            case .chat: prepared = try await prepareChatExport()
+            }
             // Save into the vault the sheet shows. If Obsidian has switched vaults since, stop and let the user check.
             guard let vault = vaultFolder else { throw ObsidianSaveError.noDestination }
             if isUsingCLI, let active = try? await ObsidianCLI.activeVault(),
@@ -244,6 +307,16 @@ final class ObsidianExportModel {
                 errorMessage = "Earmark couldn’t save the Markdown files. Check that the folder is available and writable, then try again."
             }
         }
+    }
+
+    private func prepareChatExport() async throws -> ObsidianPreparedExport {
+        let turns = selectedChatTurns
+        guard !turns.isEmpty else { throw ObsidianSaveError.noContent }
+        let transcript = try await workspace.services.transcripts.transcript(workspace.transcriptID)
+        let title = transcript?.title ?? noteTitle
+        return ObsidianPreparedExport(
+            summaryBody: ObsidianChatNote.document(turns: turns, recordingTitle: title), transcript: nil,
+            directory: Self.chatDirectoryName)
     }
 
     private func prepareExport(notes: String, includeTranscript: Bool) async throws -> ObsidianPreparedExport {
@@ -301,7 +374,7 @@ final class ObsidianExportModel {
         return filename.addingPercentEncoding(withAllowedCharacters: allowed) ?? filename
     }
 
-    private static func dateStamp(_ date: Date) -> String {
+    static func dateStamp(_ date: Date) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_CA_POSIX")
         formatter.calendar = Calendar(identifier: .gregorian)
@@ -411,6 +484,8 @@ final class ObsidianExportModel {
 struct ObsidianPreparedExport {
     var summaryBody: String
     var transcript: Data?
+    /// The folder the note goes into: `Summary` for Notes, `Chat` for chat answers.
+    var directory = ObsidianExportModel.summaryDirectoryName
 
     func outputs(baseName: String) -> [ObsidianOutput] {
         var body = summaryBody
@@ -419,7 +494,7 @@ struct ObsidianPreparedExport {
                 "../\(ObsidianExportModel.transcriptDirectoryName)/\(baseName) - Transcript.md")
             body += "\n## Transcript\n\n[Open the transcript](\(link))\n"
         }
-        var result = [ObsidianOutput(directory: ObsidianExportModel.summaryDirectoryName, suffix: "", data: Data(body.utf8))]
+        var result = [ObsidianOutput(directory: directory, suffix: "", data: Data(body.utf8))]
         if let transcript {
             result.append(
                 ObsidianOutput(directory: ObsidianExportModel.transcriptDirectoryName, suffix: " - Transcript", data: transcript))
@@ -447,7 +522,7 @@ private enum ObsidianSaveError: Error {
 
     var message: String {
         switch self {
-        case .noContent: "There are no notes to save yet."
+        case .noContent: "There is nothing to save yet."
         case .noDestination: "Open Obsidian and enable Command line interface in Settings → General, or choose a vault folder manually."
         case .unavailable: "The Obsidian folder is unavailable. Choose it again in Settings."
         case .transcriptUnavailable: "The transcript is not ready to export. Wait for the recording to finish, then try again."
@@ -475,7 +550,9 @@ struct ObsidianExportSheet: View {
             VStack(alignment: .leading, spacing: DSSpacing.xs) {
                 Text("Save to Obsidian").font(DSTypography.title)
                 Text(
-                    "Save a Markdown copy under Summary/ and Transcript/ folders inside your selected vault folder. Earmark keeps its own notes and transcript unchanged."
+                    model.kind == .chat
+                        ? "Save a Markdown copy of chat answers under a Chat/ folder inside your selected vault folder. Earmark keeps its own chat unchanged."
+                        : "Save a Markdown copy under Summary/ and Transcript/ folders inside your selected vault folder. Earmark keeps its own notes and transcript unchanged."
                 )
                 .foregroundStyle(DSColor.secondaryText)
             }
@@ -542,13 +619,28 @@ struct ObsidianExportSheet: View {
             if !model.savedFiles.isEmpty {
                 LabeledContent("Saved as", value: model.lastSavedName)
             }
-            LabeledContent("Save notes or summary") { Image(systemName: "checkmark").foregroundStyle(DSColor.success) }
-            Toggle("Also save the transcript", isOn: $model.includeTranscript)
-                .disabled(!canIncludeTranscript || model.isSaving)
-                .accessibilityIdentifier("obsidian.includeTranscript")
-            if !canIncludeTranscript {
-                Text("Transcript export is available after the recording has finished and transcript segments are ready.")
-                    .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+            if model.kind == .chat {
+                if model.chatAnswerID != nil {
+                    Picker("Save", selection: Binding(get: { model.chatSelection }, set: { model.selectChat($0) })) {
+                        Text("This answer").tag(model.chatAnswerID.map(ObsidianChatSelection.answer) ?? .conversation)
+                        Text("Whole conversation").tag(ObsidianChatSelection.conversation)
+                    }
+                    .pickerStyle(.segmented)
+                    .disabled(model.isSaving)
+                    .accessibilityIdentifier("obsidian.chatSelection")
+                }
+                let count = model.selectedChatTurns.count
+                LabeledContent("Includes") { Text(count == 1 ? "1 answer" : "\(count) answers") }
+                    .accessibilityIdentifier("obsidian.chatCount")
+            } else {
+                LabeledContent("Save notes or summary") { Image(systemName: "checkmark").foregroundStyle(DSColor.success) }
+                Toggle("Also save the transcript", isOn: $model.includeTranscript)
+                    .disabled(!canIncludeTranscript || model.isSaving)
+                    .accessibilityIdentifier("obsidian.includeTranscript")
+                if !canIncludeTranscript {
+                    Text("Transcript export is available after the recording has finished and transcript segments are ready.")
+                        .font(DSTypography.caption).foregroundStyle(DSColor.secondaryText)
+                }
             }
 
             if let error = model.errorMessage {
@@ -583,7 +675,7 @@ struct ObsidianExportSheet: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
-                .disabled(model.vaultFolder == nil || model.isSaving || notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(model.vaultFolder == nil || model.isSaving || !model.canSave(notes: notes))
                 .accessibilityIdentifier("obsidian.save")
                 if !model.savedFiles.isEmpty {
                     Button("Done", action: dismiss)

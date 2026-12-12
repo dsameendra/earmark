@@ -1,5 +1,7 @@
 # 19 — Obsidian export (OBS)
 
+Covers the Notes page (SCR-036) and chat answers (SCR-037).
+
 Status: Implemented (PR #59). Owners: Workspace and Settings.
 
 ## Purpose
@@ -23,6 +25,14 @@ Save the current Notes page as ordinary Markdown in the active Obsidian vault. E
 - OBS-AC-12 (refresh) Refreshing the active vault SHALL query Obsidian CLI again and show visible progress or a result, including when the active vault path has not changed.
 - OBS-AC-12a (robustness) Earmark SHALL stop waiting for the Obsidian CLI after 5 seconds and report that Obsidian did not respond. Settings and the sheet SHALL tell the user when a manually chosen folder is not used because the CLI reports a vault. A save SHALL go to the vault shown in the sheet; if Obsidian has since switched vaults, Earmark SHALL refresh the destination and not write until the user saves again. A remembered destination subfolder SHALL apply only to the vault it was chosen in.
 - OBS-AC-13 (errors) Unavailable, read-only, or unwritable destinations SHALL show a useful recoverable message with a way to choose another location or retry. CLI setup failures SHALL explain that Obsidian must be running and CLI access enabled, and SHALL retain the manual folder fallback.
+
+## Chat answers (SCR-037)
+
+- OBS-AC-14 (UI) Each chat answer SHALL offer **Save to Obsidian** (a button and a context-menu item), and the Chat header SHALL offer it for the whole conversation. The header action SHALL be disabled until there is an answer.
+- OBS-AC-15 (UI) The save sheet opened from an answer SHALL offer **This answer** and **Whole conversation**, show the number of answers included, and have no transcript option. Opened from the header it SHALL save the whole conversation.
+- OBS-AC-16 (format) The note SHALL be written under `Chat/` of the destination folder, with frontmatter (title, date, source, tag `earmark-chat`, recording, providers), a heading, and for each answer its question as a heading, the answer, and a line naming the provider and the sources. Questions that were never answered SHALL be left out.
+- OBS-AC-17 (honesty) A general-knowledge paragraph SHALL keep its label, with the "may be wrong" caution for on-device answers, so it is never taken for something the recording said.
+- OBS-AC-18 (naming) The proposed name SHALL follow the question for one answer and the recording for the whole conversation, and SHALL follow the choice until the user types their own. Collisions, replacement and rollback follow OBS-AC-09 and OBS-AC-10.
 
 ## Non-goals
 

@@ -8,7 +8,7 @@
 
 Local transcription, live captions and an editor for the moments worth keeping.
 
-**macOS 26+ · Apple silicon · Works on your Mac by default · Version 1.2.6**
+**macOS 26+ · Apple silicon · Works on your Mac by default · Version 1.2.7**
 
 [Website](https://dsameendra.github.io/earmark/) · [Features](#features) · [Screenshots](#screenshots) · [Privacy](#privacy-and-permissions) · [Getting started](#getting-started) · [Changelog](CHANGELOG.md) · [Build](#building-from-source)
 
@@ -32,7 +32,7 @@ Earmark turns audio and video into searchable, editable transcripts on your Mac.
 - **Models that explain themselves.** Pick a model per use (files, live, dictation) from the sidebar. Each model lists what it supports, unsupported choices are greyed out with a reason, and the best option for your Mac is marked Recommended. Downloads check disk space and licences first.
 - **A useful library.** Search titles and transcript text, organize with folders and tags, restore recently deleted items and relink missing media. Ignore rules and replacements preserve the source.
 - **Flexible export.** TXT, Markdown, DOCX, PDF, JSON, CSV, SRT and VTT, or a whole meeting pack (transcript, notes and summary, chat with sources, slides and, since 1.2.6, the video), as a folder or zip, with reusable presets such as Meeting pack and Video only. Notes, and chat answers, can also be saved as Markdown into the active Obsidian vault, with the transcript as a separate linked file.
-- **Obsidian notes.** Save notes and summaries as Markdown into the active Obsidian vault through Obsidian's official local CLI. Browse existing folders or create a new destination from the save sheet. Earmark keeps summaries in `Summary/`, optional transcripts in `Transcript/` (linked from the summary note) and chat answers in `Chat/`. If the CLI is unavailable, users can choose a local vault folder manually. No Obsidian account sign-in or upload is involved.
+- **Save to Obsidian (1.2.7).** Save notes, summaries and chat answers as Markdown into the open Obsidian vault through Obsidian's official local CLI (or a folder you choose in Settings, Export Defaults). Browse existing folders or create one from the save sheet. Earmark keeps summaries in `Summary/`, optional transcripts in `Transcript/` (linked from the summary note) and chat answers in `Chat/`, never overwrites silently, and leaves its own notes, transcript and chat unchanged. No Obsidian account, plugin or upload is involved.
 - **Smooth on long recordings (1.2.1).** The transcript page, playback, Notes, Chat, the Library and Live captions do less work on every frame, so hour-long recordings stay responsive.
 - **Notes, summaries, slides, chat and folders (1.2).** Write notes beside any transcript, attach PDF slides, summarise a meeting or lecture with Apple Intelligence on your Mac (the default), and ask questions with sources. Pin folders and transcripts in the sidebar. Works during a live meeting too. In 1.2.4 you can choose another AI for summaries and chat; see below.
 - **More models, honestly labelled (1.1).** Speech: Apple Speech, Whisper, Qwen3-ASR, Parakeet (v3, Ultra, Redux, EOU), Nemotron 3.5, Voxtral Realtime, Cohere Transcribe and Canary. Translation: Apple Translation, NLLB-200, MADLAD-400, OPUS packs, Hy-MT2 and TranslateGemma. Live captions translate with their own switch. Most new models are experimental and list only the languages and directions that were verified. See the [changelog](CHANGELOG.md).
@@ -65,7 +65,7 @@ Earmark asks for permissions only when a feature needs them: microphone, system 
 
 ## Getting started
 
-1. Download `Earmark-1.2.6.dmg` (the latest DMG) from the [Releases page](https://github.com/dsameendra/earmark/releases/latest), open it, drag **Earmark** into **Applications**, then launch it. Because the app is self-signed and not notarized, macOS blocks the first launch. Either:
+1. Download `Earmark-1.2.7.dmg` (the latest DMG) from the [Releases page](https://github.com/dsameendra/earmark/releases/latest), open it, drag **Earmark** into **Applications**, then launch it. Because the app is self-signed and not notarized, macOS blocks the first launch. Either:
    - open **System Settings → Privacy & Security**, scroll to the Earmark message and click **Open Anyway** (then confirm); or
    - run `xattr -dr com.apple.quarantine /Applications/Earmark.app` in Terminal, then open it normally.
 

@@ -1267,6 +1267,7 @@ final class EarmarkUITests: XCTestCase {
 
         let answerButton = app.buttons["chat.message.saveToObsidian"].firstMatch
         XCTAssertTrue(answerButton.waitForExistence(timeout: 5))
+        capture(app, "chat-save-to-obsidian-buttons")
         answerButton.click()
         XCTAssertTrue(element(app, "obsidian.exportSheet").waitForExistence(timeout: 5))
         XCTAssertTrue(element(app, "obsidian.chatSelection").exists, "one answer or the whole conversation")

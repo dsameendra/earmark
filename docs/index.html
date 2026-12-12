@@ -30,7 +30,7 @@
 <script>try{var t=localStorage.getItem("earmark-theme"),q=/[?&]theme=(light|dark)/.exec(location.search);if(q)t=q[1];if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t)}catch(e){}document.documentElement.classList.add("js")</script>
 <link rel="stylesheet" href="assets/site.css?v=9">
 <script src="assets/site.js?v=9" defer></script>
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Earmark","applicationCategory":"MultimediaApplication","operatingSystem":"macOS 26 or later (Apple silicon)","softwareVersion":"1.2.6","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"description":"Transcription that runs on your Mac: files, meetings, live captions, dictation, translation and an editor. Audio and video never leave the Mac.","url":"https://dsameendra.github.io/earmark/","license":"https://github.com/dsameendra/earmark/blob/main/LICENSE","downloadUrl":"https://github.com/dsameendra/earmark/releases/latest","releaseNotes":"https://dsameendra.github.io/earmark/changelog.html"}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Earmark","applicationCategory":"MultimediaApplication","operatingSystem":"macOS 26 or later (Apple silicon)","softwareVersion":"1.2.7","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"description":"Transcription that runs on your Mac: files, meetings, live captions, dictation, translation and an editor. Audio and video never leave the Mac.","url":"https://dsameendra.github.io/earmark/","license":"https://github.com/dsameendra/earmark/blob/main/LICENSE","downloadUrl":"https://github.com/dsameendra/earmark/releases/latest","releaseNotes":"https://dsameendra.github.io/earmark/changelog.html"}</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -65,7 +65,7 @@
 <section class="hero" id="top" aria-labelledby="h-hero">
   <div class="wrap">
     <div class="hero-copy">
-      <p class="pill reveal"><span class="dot"></span><b>Earmark 1.2.6</b> for macOS 26 and Apple silicon</p>
+      <p class="pill reveal"><span class="dot"></span><b>Earmark 1.2.7</b> for macOS 26 and Apple silicon</p>
       <h1 id="h-hero"><span class="ln reveal" style="--i:1">Listen once.</span> <span class="ln reveal" style="--i:2"><em>Keep what matters.</em></span></h1>
       <p class="lede reveal" style="--i:3">Earmark turns recordings, meetings and live conversations into text you can search, edit and ask questions of. It runs on your Mac, and your audio and video never leave it.</p>
       <div class="cta reveal" style="--i:4">
@@ -144,7 +144,7 @@
     <p class="eyebrow">Export</p>
     <h3 class="display" style="font-size:clamp(1.7rem,3vw,2.3rem)">Take exactly what you need.</h3>
     <p>Choose what goes out and in which format, from one sheet, from the editor, the Library selection or a finished meeting.</p>
-    <ul class="ticks"><li><b>Eight formats.</b> <span>TXT, Markdown, DOCX, PDF, JSON, CSV, SRT and VTT.</span></li><li><b>A meeting pack.</b> <span>Transcript, notes and summary, chat with sources and which AI answered, and slides, alone or together, as a folder or a zip.</span></li><li><b>Video, new in 1.2.6.</b> <span>Save the recording itself, with a Video only preset. Off unless you choose it; the size is shown first.</span></li><li><b>Presets.</b> <span>Keep the combinations you use.</span></li></ul>
+    <ul class="ticks"><li><b>Eight formats.</b> <span>TXT, Markdown, DOCX, PDF, JSON, CSV, SRT and VTT.</span></li><li><b>A meeting pack.</b> <span>Transcript, notes and summary, chat with sources and which AI answered, and slides, alone or together, as a folder or a zip.</span></li><li><b>Video.</b> <span>Save the recording itself, with a Video only preset. Off unless you choose it; the size is shown first.</span></li><li><b>Obsidian, new in 1.2.7.</b> <span>Save notes, summaries, transcripts and chat answers into your vault as Markdown.</span></li><li><b>Presets.</b> <span>Keep the combinations you use.</span></li></ul>
   </div>
   <div class="frame"><picture><source data-dark media="(prefers-color-scheme: dark)" srcset="assets/screens/export-dark-800.webp 800w, assets/screens/export-dark.webp 1600w" sizes="(min-width: 900px) 760px, 94vw"><img src="assets/screens/export-light.webp" srcset="assets/screens/export-light-800.webp 800w, assets/screens/export-light.webp 1600w" sizes="(min-width: 900px) 760px, 94vw" width="1600" height="1000" loading="lazy" decoding="async" alt="The Earmark Export sheet: choices for Transcript, Notes and summary, Chat, Slides you added, Slides captured automatically and Video, a Presets menu, Folder or Zip, and a list of what will be saved."></picture></div>
 </div>
@@ -164,18 +164,17 @@
   <div class="wrap">
     <div class="new">
       <div class="sec-head" style="margin:0">
-        <p class="eyebrow reveal"><span class="tag">New in 1.2.6</span></p>
-        <h2 id="h-new" class="reveal" style="--i:1">Your videos, <em>your folder.</em></h2>
-        <p class="lede reveal" style="--i:2">Earmark 1.2.6 adds video export, a folder of your choice for meeting videos, optional cleanup of old recordings and better chat answers, and it is faster to open.</p>
+        <p class="eyebrow reveal"><span class="tag">New in 1.2.7</span></p>
+        <h2 id="h-new" class="reveal" style="--i:1">Your notes, <em>in your vault.</em></h2>
+        <p class="lede reveal" style="--i:2">Earmark 1.2.7 adds Save to Obsidian: notes, summaries, transcripts and chat answers go into your vault as ordinary Markdown files.</p>
         <div class="new-list">
-          <div class="new-item reveal"><span class="ic"><svg class="i" aria-hidden="true"><use href="#i-video"/></svg></span><h3>Export video, and a Video only preset</h3><p>Save the recording as it was recorded, not re-encoded, into the folder or zip, with captions as an .srt beside it if you like.</p></div>
-          <div class="new-item reveal" style="--i:1"><span class="ic"><svg class="i" aria-hidden="true"><use href="#i-folder"/></svg></span><h3>Choose where meeting videos are saved</h3><p>Pick a folder in Settings, see the full path, and use Show in Finder from a meeting card or the transcript's More menu. A missing or full folder can never lose a recording.</p></div>
-          <div class="new-item reveal" style="--i:2"><span class="ic"><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg></span><h3>Optional cleanup, off by default</h3><p>Remove only the video of meetings older than an age you choose. Files go to the Trash; transcripts, notes, slides, chat and summaries are never removed. You see a dry run first.</p></div>
-          <div class="new-item reveal" style="--i:3"><span class="ic"><svg class="i" aria-hidden="true"><use href="#i-chat"/></svg></span><h3>Formatted answers, and general knowledge when the transcript is silent</h3><p>Chat answers show lists, bold and code properly. When the transcript does not answer, a labelled general-knowledge paragraph follows, never mixed into the sources.</p></div>
-          <div class="new-item reveal" style="--i:4"><span class="ic"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg></span><h3>Tidier and faster</h3><p>Tiles in a row share one height, and launching, slides and the Library do less work.</p></div>
+          <div class="new-item reveal"><span class="ic"><svg class="i" aria-hidden="true"><use href="#i-pen"/></svg></span><h3>Notes, summaries and transcripts</h3><p>Save to Obsidian on the Notes page puts the note under Summary and, if you tick it, the transcript under Transcript, linked from the note. Pick any folder in the vault or make a new one.</p></div>
+          <div class="new-item reveal" style="--i:1"><span class="ic"><svg class="i" aria-hidden="true"><use href="#i-chat"/></svg></span><h3>Chat answers</h3><p>Save one answer or the whole conversation. Each question becomes a heading, with who answered and the sources, and a general-knowledge paragraph keeps its label.</p></div>
+          <div class="new-item reveal" style="--i:2"><span class="ic"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg></span><h3>No sign-in, nothing online</h3><p>Earmark finds your open vault through Obsidian's own command line interface, or you choose a folder. It writes Markdown files on your Mac: no account, no plugin, no upload.</p></div>
+          <div class="new-item reveal" style="--i:3"><span class="ic"><svg class="i" aria-hidden="true"><use href="#i-shield"/></svg></span><h3>Never overwrites silently</h3><p>If a note with that name exists you choose Replace, Save as a New Copy or Cancel. A failed save puts back what was there, and Earmark's own notes, transcript and chat are never changed.</p></div>
         </div>
       </div>
-      <div class="frame reveal" style="--i:2"><picture><img src="assets/screens/cleanup.webp" srcset="assets/screens/cleanup-800.webp 800w, assets/screens/cleanup.webp 1600w" sizes="(min-width: 900px) 560px, 94vw" width="1600" height="1159" loading="lazy" decoding="async" alt="The confirmation sheet for automatic cleanup in Settings, Meetings: it removes only the video of meetings older than 30 days, never transcripts, notes, slides, chat or summaries, sends files to the Trash and says what would happen right now."></picture></div>
+      <div class="frame reveal" style="--i:2"><picture><img src="assets/screens/obsidian.webp" srcset="assets/screens/obsidian-800.webp 800w, assets/screens/obsidian.webp 1600w" sizes="(min-width: 900px) 560px, 94vw" width="1600" height="1000" loading="lazy" decoding="async" alt="A chat answer in Earmark with the new Save to Obsidian buttons: one beside the answer and one in the Chat header for the whole conversation."></picture></div>
     </div>
   </div>
 </section>
@@ -231,11 +230,11 @@
           <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span>Apple Intelligence turned on, only for on-device summaries and chat</span></li>
           <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span>Disk space for the speech models you choose to download</span></li>
         </ul>
-        <div class="cta reveal" style="--i:4;justify-content:flex-start"><a class="btn btn-primary btn-lg" href="https://github.com/dsameendra/earmark/releases/latest"><svg class="i" aria-hidden="true"><use href="#i-download"/></svg>Download Earmark 1.2.6</a></div>
-        <p class="fine">The file is <code>Earmark-1.2.6.dmg</code>, with a <code>.sha256</code> checksum beside it on the release page.</p>
+        <div class="cta reveal" style="--i:4;justify-content:flex-start"><a class="btn btn-primary btn-lg" href="https://github.com/dsameendra/earmark/releases/latest"><svg class="i" aria-hidden="true"><use href="#i-download"/></svg>Download Earmark 1.2.7</a></div>
+        <p class="fine">The file is <code>Earmark-1.2.7.dmg</code>, with a <code>.sha256</code> checksum beside it on the release page.</p>
       </div>
       <ol class="steps">
-        <li class="step reveal"><h3>Download the DMG</h3><p>Get it from the latest release. To check it, run <code>shasum -a 256 Earmark-1.2.6.dmg</code> and compare the result with the published <code>.sha256</code> file.</p></li>
+        <li class="step reveal"><h3>Download the DMG</h3><p>Get it from the latest release. To check it, run <code>shasum -a 256 Earmark-1.2.7.dmg</code> and compare the result with the published <code>.sha256</code> file.</p></li>
         <li class="step reveal" style="--i:1"><h3>Drag Earmark into Applications</h3><p>Open the DMG and drag <b>Earmark</b> onto the <b>Applications</b> folder, then open it.</p></li>
         <li class="step reveal" style="--i:2"><h3>Approve the first launch</h3><p>macOS blocks the first launch. Either open <b>System Settings, Privacy &amp; Security</b>, scroll to the Earmark message, click <b>Open Anyway</b> and confirm; or run this in Terminal, then open Earmark normally:</p>
           <div class="code"><code id="xattr">xattr -dr com.apple.quarantine /Applications/Earmark.app</code><button type="button" data-copy="#xattr" aria-label="Copy the command">Copy</button></div>
@@ -271,7 +270,7 @@
     <div class="closer reveal">
       <div class="wave" aria-hidden="true"><i style="--n:0"></i><i style="--n:1"></i><i style="--n:2"></i><i style="--n:3"></i><i style="--n:4"></i><i style="--n:5"></i><i style="--n:6"></i><i style="--n:7"></i><i style="--n:8"></i><i style="--n:9"></i><i style="--n:10"></i><i style="--n:11"></i><i style="--n:12"></i><i style="--n:13"></i></div>
       <h2 id="h-end">Listen once. <em>Keep what matters.</em></h2>
-      <p class="lede">Earmark 1.2.6 for macOS 26 and Apple silicon. Free, open source, and yours to keep.</p>
+      <p class="lede">Earmark 1.2.7 for macOS 26 and Apple silicon. Free, open source, and yours to keep.</p>
       <div class="cta"><a class="btn btn-primary btn-lg" href="https://github.com/dsameendra/earmark/releases/latest"><svg class="i" aria-hidden="true"><use href="#i-download"/></svg>Download for macOS</a><a class="btn btn-ghost btn-lg" href="changelog.html">What is new</a></div>
     </div>
   </div>
@@ -281,7 +280,7 @@
   <div class="wrap">
     <div>
       <a class="brand" href="index.html"><img src="favicon-32.png" srcset="favicon-32.png 1x, assets/icons/icon-64.png 2x" width="28" height="28" alt="">earmark</a>
-      <p>Earmark 1.2.6 · Released under the <a href="https://github.com/dsameendra/earmark/blob/main/LICENSE">MIT licence</a>.<br>Self-signed, not notarized. macOS 26 or later, Apple silicon.</p>
+      <p>Earmark 1.2.7 · Released under the <a href="https://github.com/dsameendra/earmark/blob/main/LICENSE">MIT licence</a>.<br>Self-signed, not notarized. macOS 26 or later, Apple silicon.</p>
     </div>
     <nav aria-label="Footer"><ul>
       <li><a href="changelog.html">Changelog</a></li>

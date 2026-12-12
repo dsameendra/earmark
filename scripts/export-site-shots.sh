@@ -39,4 +39,5 @@ export-dark:export-dark
 meetings-light:meetings-slides
 meetings-dark:meetings-running
 cleanup:settings-meetings-cleanup-sheet
+obsidian:chat-save-to-obsidian-buttons
 MAP

@@ -12,7 +12,7 @@ Static site on GitHub Pages: `index.html` (the story: hero, capture, feature tab
 - `?theme=light` or `?theme=dark` forces a theme for previews.
 
 ## Each release
-1. Version string (`1.2.6`) in `index.html` (pill, download card, closing call to action, JSON-LD `softwareVersion`) and the footer of every page; the DMG name in the install steps.
+1. Version string (`1.2.7`) in `index.html` (pill, download card, closing call to action, JSON-LD `softwareVersion`) and the footer of every page; the DMG name in the install steps.
 2. Add the release date to `DATES` in `scripts/build-site-changelog.py`, then `python3 scripts/build-site-changelog.py` to regenerate `changelog.html` from `CHANGELOG.md`.
 3. Refresh screenshots from a UI-test result bundle with `scripts/export-site-shots.sh <ui.xcresult>` when the UI changed (check each image for the grey "Extensions." notification overlay and stale labels before committing).
 4. Update `lastmod` in `sitemap.xml`, bump the `?v=` query on `site.css` and `site.js` when they changed.

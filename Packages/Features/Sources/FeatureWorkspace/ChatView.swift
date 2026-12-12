@@ -10,6 +10,13 @@ struct ChatView: View {
     @FocusState private var inputFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var confirmClear = false
+    @State private var showsObsidianSheet = false
+    @State private var obsidian: ObsidianExportModel
+
+    init(workspace: WorkspaceModel) {
+        self.workspace = workspace
+        _obsidian = State(initialValue: ObsidianExportModel(workspace: workspace, kind: .chat))
+    }
 
     private var chat: ChatModel { workspace.chat }
 
@@ -43,6 +50,9 @@ struct ChatView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat.page")
         .onAppear { workspace.bindChat() }
+        .sheet(isPresented: $showsObsidianSheet) {
+            ObsidianExportSheet(model: obsidian, notes: "", canIncludeTranscript: false) { showsObsidianSheet = false }
+        }
         .confirmationDialog("Clear this conversation?", isPresented: $confirmClear) {
             Button("Clear Conversation", role: .destructive) { Task { await chat.clear() } }
         } message: {
@@ -86,12 +96,14 @@ struct ChatView: View {
                 scopeMenu
                 Spacer(minLength: DSSpacing.sm)
                 reach
+                saveChatButton.labelStyle(.titleAndIcon)
                 clearButton.labelStyle(.titleAndIcon)
             }
             VStack(alignment: .leading, spacing: DSSpacing.xxs) {
                 HStack(spacing: DSSpacing.sm) {
                     scopeMenu
                     Spacer(minLength: DSSpacing.xs)
+                    saveChatButton.labelStyle(.iconOnly)
                     clearButton.labelStyle(.iconOnly)
                 }
                 reach
@@ -106,6 +118,24 @@ struct ChatView: View {
                 .lineLimit(1)
                 .accessibilityIdentifier("chat.reach")
         }
+    }
+
+    private var hasAnswers: Bool { chat.messages.contains { $0.role == .assistant } }
+
+    private var saveChatButton: some View {
+        Button("Save to Obsidian", systemImage: "arrow.down.doc") { openObsidian(saving: nil) }  // stock-chrome: save to Obsidian glyph
+            .buttonStyle(.dsHoverIcon).disabled(!hasAnswers)
+            .help("Save this conversation to your Obsidian vault")
+            .accessibilityIdentifier("chat.saveToObsidian")
+    }
+
+    /// Opens the save sheet for one answer, or for the whole conversation when `answer` is nil.
+    private func openObsidian(saving answer: ChatMessage?) {
+        let turns = ObsidianChatTurn.turns(
+            from: chat.messages, route: { chat.route(of: $0) }, fallbackOnDevice: workspace.chatRoute.provider.isOnDevice)
+        guard !turns.isEmpty else { return }
+        obsidian.configureChat(turns: turns, answerID: answer?.id)
+        showsObsidianSheet = true
     }
 
     private var clearButton: some View {
@@ -150,7 +180,10 @@ struct ChatView: View {
                     if chat.messages.isEmpty && !chat.isAnswering { starter }
                     ForEach(chat.messages) { message in
                         if let notice = chat.switchNotice(before: message) { SwitchNotice(text: notice) }
-                        Bubble(message: message, route: chat.route(of: message), workspace: workspace, note: chat.pictureNotes[message.id]).id(message.id)
+                        Bubble(
+                            message: message, route: chat.route(of: message), workspace: workspace, note: chat.pictureNotes[message.id],
+                            onSaveToObsidian: { openObsidian(saving: message) }
+                        ).id(message.id)
                             .dsTransition(.settle)
                     }
                     if chat.isAnswering { StreamingAnswer(chat: chat, proxy: proxy).id("answering").transition(.opacity) }
@@ -235,6 +268,7 @@ private struct Bubble: View {
     let route: AIRoute?
     let workspace: WorkspaceModel
     let note: ChatPictureNote?
+    let onSaveToObsidian: () -> Void
 
     var body: some View {
         let isUser = message.role == .user
@@ -253,6 +287,8 @@ private struct Bubble: View {
                     .contextMenu {
                         Button("Copy") { AnswerCopy.copy(message.text, markdown: false) }
                         Button("Copy as Markdown") { AnswerCopy.copy(message.text, markdown: true) }
+                        Divider()
+                        Button("Save to Obsidian…", action: onSaveToObsidian)
                     }
             }
             if !message.sources.isEmpty {
@@ -276,6 +312,10 @@ private struct Bubble: View {
                         .labelStyle(.iconOnly).buttonStyle(.dsHoverIcon).controlSize(.small)
                         .help("Copy this answer as plain text")
                         .accessibilityIdentifier("chat.message.copy")
+                    Button("Save to Obsidian", systemImage: "arrow.down.doc", action: onSaveToObsidian)  // stock-chrome: save to Obsidian glyph
+                        .labelStyle(.iconOnly).buttonStyle(.dsHoverIcon).controlSize(.small)
+                        .help("Save this answer to your Obsidian vault")
+                        .accessibilityIdentifier("chat.message.saveToObsidian")
                 }
             }
         }

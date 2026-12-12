@@ -1250,6 +1250,41 @@ final class EarmarkUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Transcript"].waitForExistence(timeout: 5))
     }
 
+    /// A chat answer or the whole conversation can be sent to Obsidian. The test only opens and closes the sheet: it never saves,
+    /// so it cannot write into a real vault on a machine where Obsidian is running.
+    func testChatAnswersOfferSaveToObsidian() throws {
+        let app = launch(appearance: "light")
+        defer { app.terminate() }
+        openWeeklySync(app)
+        app.buttons["Chat"].click()
+        let header = app.buttons["chat.saveToObsidian"]
+        XCTAssertTrue(header.waitForExistence(timeout: 5))
+        XCTAssertFalse(header.isEnabled, "nothing to save before the first answer")
+        let suggestion = app.buttons.matching(identifier: "chat.suggestion").firstMatch
+        XCTAssertTrue(suggestion.waitForExistence(timeout: 5))
+        suggestion.click()
+        XCTAssertTrue(element(app, "chat.message.assistant").waitForExistence(timeout: 8))
+
+        let answerButton = app.buttons["chat.message.saveToObsidian"].firstMatch
+        XCTAssertTrue(answerButton.waitForExistence(timeout: 5))
+        answerButton.click()
+        XCTAssertTrue(element(app, "obsidian.exportSheet").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(app, "obsidian.chatSelection").exists, "one answer or the whole conversation")
+        XCTAssertTrue(element(app, "obsidian.chatCount").exists)
+        XCTAssertFalse(app.checkBoxes["obsidian.includeTranscript"].exists, "chat has no transcript file")
+        XCTAssertTrue(element(app, "obsidian.noteName").exists)
+        capture(app, "chat-save-to-obsidian-answer")
+        app.buttons["obsidian.cancel"].click()
+        XCTAssertFalse(element(app, "obsidian.exportSheet").waitForExistence(timeout: 2))
+
+        XCTAssertTrue(header.isEnabled)
+        header.click()
+        XCTAssertTrue(element(app, "obsidian.exportSheet").waitForExistence(timeout: 5))
+        XCTAssertFalse(element(app, "obsidian.chatSelection").exists, "the header saves the whole conversation")
+        capture(app, "chat-save-to-obsidian-conversation")
+        app.buttons["obsidian.cancel"].click()
+    }
+
     /// Notes are Markdown with a live preview: typing builds the note, Return continues lists, and the saved text stays the Markdown.
     func testNotesTypedAsMarkdownKeepTheTextAndContinueLists() throws {
         let app = launch(appearance: "light")

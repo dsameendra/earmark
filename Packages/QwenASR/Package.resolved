@@ -1,5 +1,5 @@
 {
-  "originHash" : "a2e13896bafdaa09abfba65e12506d0dbf5531c71ee04451cc9c59382a205838",
+  "originHash" : "da5d87f47fe557a5c52185235df33c7d92b38f2b417434f6ff00eb00c46a2a5c",
   "pins" : [
     {
       "identity" : "eventsource",
@@ -23,8 +23,17 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/ml-explore/mlx-swift.git",
       "state" : {
-        "revision" : "7ede4fd6d05f63305c1c0ebf4f8c1909a637c574",
-        "version" : "0.33.0"
+        "revision" : "4838dd67987ffb10bfa75005cdf5f8766171d3e8",
+        "version" : "0.33.1"
+      }
+    },
+    {
+      "identity" : "swift-argument-parser",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/apple/swift-argument-parser",
+      "state" : {
+        "revision" : "6a52f3251125d74daf04fcbd5e6f08a75d074382",
+        "version" : "1.8.2"
       }
     },
     {

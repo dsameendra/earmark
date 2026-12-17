@@ -13,6 +13,10 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    # One PR per dependency across every package that declares it; dependabot-lockfiles.yml refreshes the lock files.
+    groups:
+      swift-packages:
+        group-by: dependency-name
   - package-ecosystem: pip
     directory: /scripts/dmg
     schedule:

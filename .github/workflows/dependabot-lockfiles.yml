@@ -1,0 +1,61 @@
+name: Dependabot lock files
+
+# Dependabot updates each package's own Package.resolved but not Config/Package.resolved (no manifest beside it) or
+# packages that only depend on the change through a local package. CI builds with automatic resolution disabled, so
+# stale lock files fail it. This refreshes them on Dependabot's Swift PRs and re-runs CI on the new commit, because a
+# push made with GITHUB_TOKEN does not trigger pull_request workflows.
+on:
+  pull_request:
+    paths:
+      - "Packages/*/Package.swift"
+      - "Packages/*/Package.resolved"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref }}
+  cancel-in-progress: true
+
+jobs:
+  refresh:
+    name: refresh lock files
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: macos-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.head_ref }}
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          brew install xcodegen
+      - name: Refresh package lock files
+        run: |
+          for resolved in Packages/*/Package.resolved; do
+            swift package resolve --package-path "$(dirname "$resolved")"
+          done
+      - name: Refresh app lock file
+        run: |
+          project="$(scripts/project.sh)"
+          xcodebuild -resolvePackageDependencies -project "$project" -scheme Earmark
+          cp "$project/project.xcworkspace/xcshareddata/swiftpm/Package.resolved" Config/Package.resolved
+      - name: Commit and re-run CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          if git diff --quiet -- Packages Config; then
+            echo "Lock files are already current."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Packages/*/Package.resolved Config/Package.resolved
+          git commit -m "Refresh Package.resolved files"
+          git push origin "HEAD:$BRANCH"
+          gh workflow run ci.yml --ref "$BRANCH"

@@ -16,7 +16,7 @@ let package = Package(
         .package(path: "../AudioCapture"),
         .package(path: "../ModelStore"),
         .package(url: "https://github.com/FluidInference/FluidAudio.git", .upToNextMinor(from: "0.18.7"), traits: ["Diarizer"]),
-        .package(url: "https://github.com/argmaxinc/argmax-oss-swift.git", exact: "1.1.1"),
+        .package(url: "https://github.com/argmaxinc/argmax-oss-swift.git", exact: "1.2.0"),
     ],
     targets: [
         .target(
